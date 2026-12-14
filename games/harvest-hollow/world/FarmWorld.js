@@ -18,7 +18,6 @@ import { Inventory } from '../../../js/objects/Inventory.js';
 import { Object as StObject } from '../../../js/objects/Object.js';
 import { ShippingBin } from '../../../js/buildings/ShippingBin.js';
 import { clamp, makeRandom } from '../../../engine/math.js';
-import { paintProp } from '../render/painters.js';
 import {
   SIM_TILE, ART_TILE, MAP_TILES_X, MAP_TILES_Y, SPAWN, TILE_TYPE, COLORS,
   WATER_TILE, DIGGABLE_TILE, DAY_START_MINUTE, SEED_FOR_TOOL,
@@ -68,11 +67,6 @@ class FarmProp {
    */
   get sortDepth() {
     return this.ty * SIM_TILE + SIM_TILE * 0.8;
-  }
-
-  /** Painted by the location's sorted flush, so this is sim pixels — no camera maths here. */
-  draw(ctx) {
-    paintProp(ctx, this);
   }
 }
 

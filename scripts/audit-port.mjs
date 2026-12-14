@@ -2,9 +2,9 @@
 /**
  * Harvest Hollow — Zero-Dependency Port Audit Script
  *
- * The three-layer import graph (Phase 5): `src/engine/` is the game-agnostic runtime (imports
- * only `src/engine/`, carries no game branding), `src/js/` is the ported sim (imports only
- * `src/js/`, headless — Rules 1-7 govern it), and `src/games/<game>/` is the shell (ruleset,
+ * The three-layer import graph (Phase 5): `engine/` is the game-agnostic runtime (imports
+ * only `engine/`, carries no game branding), `js/` is the ported sim (imports only
+ * `js/`, headless — Rules 1-7 govern it), and `games/<game>/` is the shell (ruleset,
  * render, HUD, world glue; may import the other two). Host detection below covers both host
  * layers plus any `main.js` entry: those files carry no C# counterpart, so Rule 1 and the
  * sim-only Rule 5 import check skip them.
@@ -20,8 +20,8 @@
  *      local manifest and, when the tree changes since the last snapshot, write a
  *      review list of the JS citations that point at the changed files. Run with
  *      --update-source-manifest to re-baseline after reviewing.
- *   7. Engine Boundary: `src/engine/` imports only from inside itself, no game branding.
- *   8. Sim Boundary + Rule 6: `src/js/` imports only from inside itself, and no Canvas/DOM
+ *   7. Engine Boundary: `engine/` imports only from inside itself, no game branding.
+ *   8. Sim Boundary + Rule 6: `js/` imports only from inside itself, and no Canvas/DOM
  *      identifier survives in its code.
  *
  * Usage:
@@ -70,9 +70,9 @@ const BARE_CITATION_RE = /\bL\d+(?:-L?\d+)?\b/;
 
 // Host-side files have no C# counterpart to cite (the engine loop, input polling, the game shell):
 // Rule 1 is skipped for them, and `// audit-ignore-file` remains available for anything else.
-// Phase 5's three-layer graph: `src/engine/` (game-agnostic runtime), `src/js/` (the ported sim —
-// the ONLY layer Rules 1-7 govern), and `src/games/` (per-game shell: ruleset, render, HUD, world).
-// A file is host-side when it is a `main.js` entry or lives under `src/engine/` or `src/games/`
+// Phase 5's three-layer graph: `engine/` (game-agnostic runtime), `js/` (the ported sim —
+// the ONLY layer Rules 1-7 govern), and `games/` (per-game shell: ruleset, render, HUD, world).
+// A file is host-side when it is a `main.js` entry or lives under `engine/` or `games/`
 // (resolved by directory prefix in the main loop, since both roots depend on the CLI target).
 const HOST_FILE_RE = /(?:^|[\\/])main\.js$/i;
 
@@ -607,7 +607,7 @@ function checkInstanceof(file, rawLines, cleanLines) {
 
 // --- Check 3: Import rules (Rules 5 & 7) & graph edges ---
 // Rule 5 (duck-type 'location'/'who', never import the base without extending it) governs the
-// ported sim in `src/js/` only. Host files (`src/engine/`, `src/games/`, any `main.js`) are
+// ported sim in `js/` only. Host files (`engine/`, `games/`, any `main.js`) are
 // glue: they legitimately import ported classes to instantiate or duck-type them, so their
 // imports are collected for cycle detection (Rule 7 / ES Cycle) but not Rule-5-checked.
 function extractImportsAndCheckRules(file, codeWithStrings, codeNoStrings, isHostFile = false) {
@@ -868,11 +868,11 @@ for (const file of allFiles) {
   const simDir = path.resolve(rootDir, 'js');
   const resolvedFile = path.resolve(file);
 
-  // Check 10: the `src/engine/` runtime is game-agnostic — it may only import from inside
-  // `src/engine/`, and it must carry no game branding anywhere (strings or comments included).
+  // Check 10: the `engine/` runtime is game-agnostic — it may only import from inside
+  // `engine/`, and it must carry no game branding anywhere (strings or comments included).
   // A violation means the engine has grown a dependency on the shell and can no longer be lifted
   // into another project untouched. The other two layers are host-side (host detection below)
-  // and one-way by contract: `src/games/` may import the engine and the sim, the sim may import
+  // and one-way by contract: `games/` may import the engine and the sim, the sim may import
   // nothing outside itself (Check 11), and the engine may import neither.
   if (resolvedFile.startsWith(engineDir + path.sep)) {
     const engineImportRe = /\bimport\s+(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]|\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
@@ -885,19 +885,19 @@ for (const file of allFiles) {
         resolved = `${resolved}.js`;
       }
       if (!resolved.startsWith(engineDir + path.sep)) {
-        addError(file, lineNo, 'Engine Boundary', `Engine file imports outside src/engine/: '${spec}'.`);
+        addError(file, lineNo, 'Engine Boundary', `Engine file imports outside engine/: '${spec}'.`);
       }
     }
     const brandingRe = /HARVEST\s+HOLLOW|FARM\s+DEMO/i; // every shipped game's name, past and future
     rawLines.forEach((line, idx) => {
       if (brandingRe.test(line)) {
-        addError(file, idx + 1, 'Engine Boundary', 'Engine file carries game branding; keep src/engine/ game-agnostic.');
+        addError(file, idx + 1, 'Engine Boundary', 'Engine file carries game branding; keep engine/ game-agnostic.');
       }
     });
   }
 
-  // Check 11: the ported sim (`src/js/`) is headless in both senses of the word. Layer half:
-  // it may only import from inside `src/js/` — no upward dependency on the engine or on any game
+  // Check 11: the ported sim (`js/`) is headless in both senses of the word. Layer half:
+  // it may only import from inside `js/` — no upward dependency on the engine or on any game
   // shell (the engine may not see it either; Check 10). Pixel half (Rule 6): ports expose state,
   // never pixels — no Canvas/DOM identifier survives in the sim's code (comments and strings are
   // stripped first, so prose about `SpriteBatch` in a header stays legal).
@@ -912,7 +912,7 @@ for (const file of allFiles) {
         resolved = `${resolved}.js`;
       }
       if (!resolved.startsWith(simDir + path.sep)) {
-        addError(file, lineNo, 'Sim Boundary', `Ported sim imports outside src/js/: '${spec}'.`);
+        addError(file, lineNo, 'Sim Boundary', `Ported sim imports outside js/: '${spec}'.`);
       }
     }
     cleanLines.forEach((line, idx) => {
