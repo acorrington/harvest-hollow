@@ -9,7 +9,7 @@
  *
  * The payload is plain JSON (no Maps, no classes, no `undefined`), shaped as:
  *
- *   { game: 'farm-demo', version: 1,
+ *   { game: 'harvest-hollow', version: 1,
  *     state:   { ...scalar state-bag fields, date, defaultWeather, location },
  *     farmer:  { wallet, skills, inventory, hotbar, forge, position, recipes },
  *     world:   { seed, harvested, shipping, chest, objects, terrainFeatures, resourceClumps },
@@ -50,7 +50,7 @@ import { makeHotbar } from '../world/SeedTool.js';
 import { clearActiveMineShafts } from './commands.js';
 
 /** Payload format tag — `validate` rejects anything else. */
-export const SAVE_GAME_TAG = 'farm-demo';
+export const SAVE_GAME_TAG = 'harvest-hollow';
 /** Payload schema version. Bump + add a migration step when the shape changes. */
 export const SAVE_GAME_VERSION = 1;
 /** The four forge-upgradeable hotbar slots — mirrors ShopOverlay.js L48 `UPGRADE_SLOTS`. The

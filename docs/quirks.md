@@ -1,7 +1,7 @@
-# Farm Demo — C# Quirks & Bug Catalog
+# Harvest Hollow — C# Quirks & Bug Catalog
 
 Per **Porting Rule 3 (Keep the quirks)**, when the decompiled C# in `Source Code/` contains a bug,
-off-by-one error, integer-division truncation, unreachable branch, or subtle side effect, Farm Demo
+off-by-one error, integer-division truncation, unreachable branch, or subtle side effect, Harvest Hollow
 reproduces that exact behavior. Every quirk here looks like a bug in the port until you read the line it
 comes from — most of them look like a bug in the *game*. If a future phase appears to "fix" one of these,
 it has broken a port: the pinning test fails (or the check does not exist yet), so read this file before

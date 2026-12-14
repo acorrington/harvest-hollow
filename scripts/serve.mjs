@@ -67,7 +67,7 @@ const server = createServer(async (req, res) => {
 server.on('clientError', (_error, socket) => socket.destroy());
 
 server.listen(PORT, () => {
-  console.log(`Farm Demo serving ${ROOT}`);
+  console.log(`Harvest Hollow serving ${ROOT}`);
   console.log(`  open  http://localhost:${PORT}/`);
   console.log(`  tests node tests/verify-engine.mjs`);
 });

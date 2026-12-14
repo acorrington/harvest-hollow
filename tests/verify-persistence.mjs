@@ -890,7 +890,7 @@ check('SAVE_GAME -> mutate -> LOAD_GAME restores money, position, tool and stami
 
     const envelope = saves.load('slot1');
     assert.equal(envelope.format, SAVE_FORMAT);
-    assert.equal(envelope.namespace, 'farm-demo');
+    assert.equal(envelope.namespace, 'harvest-hollow');
     assert.equal(envelope.version, SAVE_GAME_VERSION);
     assert.equal(envelope.payload.game, SAVE_GAME_TAG);
     assert.deepEqual(envelope.summary, receipt.summary);

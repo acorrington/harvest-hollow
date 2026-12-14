@@ -107,8 +107,8 @@ export function registerGame(engine) {
   // map silently) and by a fresh MemoryStorage when it is not. The manager is infrastructure,
   // never game state: it rides on the session (`session.saveManager`), out of `session.state`.
   const saves = new SaveManager({
-    storage: createBrowserStorage('farm-demo:'),
-    namespace: 'farm-demo',
+    storage: createBrowserStorage('harvest-hollow:'),
+    namespace: 'harvest-hollow',
     version: SAVE_GAME_VERSION,
   });
 
@@ -1104,7 +1104,7 @@ export function registerGame(engine) {
    *     in the tool branch this `return` skips past.
    *
    * The `Bush` case and the `Object` case of `canGrabSomethingFromHere` — a bush berry, or a forage item and a
-   * chest being picked up — are not ported: bushes do not exist in Farm Demo yet, and picking an object up
+   * chest being picked up — are not ported: bushes do not exist in Harvest Hollow yet, and picking an object up
    * is inventory work.
    *
    * @param {{ x: number, y: number }|null} aim the cursor's world pixel, or `null` for a keyboard swing
@@ -1130,7 +1130,7 @@ export function registerGame(engine) {
     // The grant is the source's own: `Crop.harvest` builds the item at L600-603
     // (`ItemRegistry.Create(indexOfHarvest.Value, 1, cropQuality)`) and hands one to the farmer at
     // L623 (`Game1.player.addItemToInventoryBool(harvestedItem.getOne())`). `ItemRegistry.Create`
-    // resolves the content pack, which Farm Demo has not ported — the demo builds the same
+    // resolves the content pack, which Harvest Hollow has not ported — the demo builds the same
     // `Object` from `CROP_DATA`, with an explicit `type` because the pack that would supply it
     // (Object.cs L894, `data.Type`) is absent and `canBeShipped` (L1624-1632) needs one.
     const harvested = new StObject({

@@ -1,5 +1,5 @@
 /**
- * main.js — Farm Demo bootstrap: the composition root, thin by design.
+ * main.js — Harvest Hollow bootstrap: the composition root, thin by design.
  *
  * Phase 5 decomposed the old 3600-line `src/js/main.js` into this game folder: the orchestrator
  * (`game.js` — systems, draw layers, hotkeys, the sleep/warp seams), the shell modules (`render/`,
@@ -8,15 +8,15 @@
  *   1. `startGame` — the `GameEngine` options (the authored reference view, the fixed timestep, the
  *      buffer layers, the key tracking), the boot tail (status footer, title card, `data-booted`),
  *      and the browser auto-boot guard.
- *   2. The public surface re-export below — the symbols the headless suites and `window.farmDemo`
+ *   2. The public surface re-export below — the symbols the headless suites and `window.harvestHollow`
  *      read. Nothing here re-implements game logic; it re-exports what the decomposed modules own.
  *   3. Nothing else. The engine knows nothing about farming, and this file knows nothing about
  *      either — it only wires them.
  *
- * `src/index.html` loads this module (`./games/farm-demo/main.js`); the auto-boot guard below
+ * `index.html` loads this module (`./games/harvest-hollow/main.js`); the auto-boot guard below
  * keeps it a no-op under Node, where the suites import `startGame` and pass their own canvas.
  *
- * @module games/farm-demo/main
+ * @module games/harvest-hollow/main
  */
 
 import { GameEngine } from '../../engine/GameEngine.js';
@@ -162,7 +162,7 @@ export function startGame(options = {}) {
   canvas.focus?.();
 
   if (typeof document !== 'undefined') document.documentElement.setAttribute('data-booted', '');
-  if (typeof window !== 'undefined') window.farmDemo = { engine, ...game };
+  if (typeof window !== 'undefined') window.harvestHollow = { engine, ...game };
 
   return game;
 
@@ -180,7 +180,7 @@ export function startGame(options = {}) {
 // ---------------------------------------------------------------------------
 
 /**
- * The symbols the headless suites and `window.farmDemo` read. Unchanged from the old `main.js`
+ * The symbols the headless suites and `window.harvestHollow` read. Unchanged from the old `main.js`
  * (L3559-3593) — same names, now re-exported from the decomposed modules instead of declared here.
  * The Phase 11.0 coordinate-space contract lives in `./constants.js`; the ported classes live under
  * `../../js/`; the shell classes (Player, SeedTool, FarmWorld) live in `./world/`.
@@ -235,7 +235,7 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
     try {
       startGame();
     } catch (error) {
-      console.error('[Farm Demo] boot failed:', error);
+      console.error('[Harvest Hollow] boot failed:', error);
       const note = document.getElementById('booting');
       if (note) note.textContent = `Boot failed: ${error?.message ?? error}`;
     }

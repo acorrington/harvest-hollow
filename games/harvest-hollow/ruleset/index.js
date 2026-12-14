@@ -73,7 +73,7 @@ function wireDebrisSeams(location) {
 }
 
 export const stardewDemoRuleset = {
-  id: 'stardew-demo',
+  id: 'harvest-hollow',
   /** Data-driven tables injected into ported classes. The demo overrides nothing: crop phase days,
    *  regrowth timers and item definitions all live in the ported modules with their source numbers. */
   content: {},

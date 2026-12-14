@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Farm Demo — Zero-Dependency Port Audit Script
+ * Harvest Hollow — Zero-Dependency Port Audit Script
  *
  * The three-layer import graph (Phase 5): `src/engine/` is the game-agnostic runtime (imports
  * only `src/engine/`, carries no game branding), `src/js/` is the ported sim (imports only

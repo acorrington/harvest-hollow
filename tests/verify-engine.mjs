@@ -1239,7 +1239,7 @@ check('the demo farm boots, renders and plays a whole day headlessly', () => {
     drive(engine, 3);
     assert.equal(engine.ticks, 0, 'the farm ticked behind the title card');
     const card = engine._bufferSurfaces.get('ui').ctx.calls.fillText.map((call) => call[0]);
-    assert.ok(card.some((text) => /FARM DEMO/.test(text)), 'the card never drew its own name');
+    assert.ok(card.some((text) => /HARVEST HOLLOW/.test(text)), 'the card never drew its own name');
     assert.ok(card.some((text) => /to begin/.test(text)), 'the card never said how to start');
     assert.equal(
       card.includes('PAUSED'),
@@ -1832,7 +1832,7 @@ check('the demo farm boots, renders and plays a whole day headlessly', () => {
     // Waking is the only thing in the demo that restores `Farmer.stamina` (Farmer.cs L532) or clears the day's
     // `exhausted` latch (L6902-6905), so both are asserted here. The watering can is deliberately *not* topped
     // up: a partly full tank survives the night in the shipped game unless it rains, and rain is a location
-    // property Farm Demo does not have yet.
+    // property Harvest Hollow does not have yet.
     assert.equal(player.stamina, player.maxStamina, 'sleeping did not restore energy');
     assert.equal(player.exhausted, false, 'sleeping left the daily exhausted latch set');
     assert.equal(

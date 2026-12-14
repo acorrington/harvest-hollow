@@ -114,9 +114,9 @@ function createTitleLayer({ world, session, state }) {
       // The same trick the menu's own text uses: a dark copy one pixel down and right, so the letters read
       // against the panel without needing a stroke.
       ctx.fillStyle = 'rgba(0,0,0,0.55)';
-      ctx.fillText('FARM DEMO', cx + 2, y + 64);
+      ctx.fillText('HARVEST HOLLOW', cx + 2, y + 64);
       ctx.fillStyle = '#f4ead8';
-      ctx.fillText('FARM DEMO', cx, y + 62);
+      ctx.fillText('HARVEST HOLLOW', cx, y + 62);
 
       ctx.font = '13px ui-monospace, "Cascadia Mono", Consolas, monospace';
       ctx.fillStyle = '#9c8f7d';

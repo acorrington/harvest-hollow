@@ -148,7 +148,7 @@ check('createMineTile / paintStoneGround carry the mine sheet and the Stone type
 // ---------------------------------------------------------------------------
 
 check('ruleset shape: id, empty content, empty middleware', () => {
-  assert.equal(stardewDemoRuleset.id, 'stardew-demo');
+  assert.equal(stardewDemoRuleset.id, 'harvest-hollow');
   assert.deepEqual(stardewDemoRuleset.content, {}); // the faithful demo injects no data tables
   assert.deepEqual(stardewDemoRuleset.middleware, []); // and overrides no rules
 });

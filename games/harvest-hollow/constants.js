@@ -1,5 +1,5 @@
 /**
- * constants.js — Farm Demo's shell-side constants and vocabulary.
+ * constants.js — Harvest Hollow's shell-side constants and vocabulary.
  *
  * Everything here is demo shell state: the coordinate-space contract (SIM / ART / PIXEL_ZOOM /
  * VIEW_SCALE), the farm's tile vocabulary, the hotbar's shape, the day's clock, the hotkey map, and
@@ -282,7 +282,7 @@ const POLLED_CODES = [
 ];
 
 /**
- * Farm Demo's action bindings, handed to `InputManager` through `codeToAction` (Phase 1:
+ * Harvest Hollow's action bindings, handed to `InputManager` through `codeToAction` (Phase 1:
  * the engine's defaults stay generic; the game owns its full map). The action names are what the
  * ported classes poll — `Farmer` reads `'Up'`/`'Right'`/`'Down'`/`'Left'`/`'Run'` — and the rest
  * mirror the shell's own polled vocabulary (`Space`/`KeyE` interact, `KeyC` examine). Merged over

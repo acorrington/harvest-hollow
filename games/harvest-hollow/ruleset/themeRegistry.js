@@ -24,7 +24,7 @@ const BOULDER = { label: 'Boulder', fill: '#8a8f98', stroke: '#4a4e54', shape: '
  * primitives — swapping in sprite sheets later means replacing this registry's `draw` side only.
  */
 export const demoThemeRegistry = {
-  id: 'stardew-demo',
+  id: 'harvest-hollow',
   // The sim runs at the source's 64 px/tile (`main.js` SIM_TILE / `SOURCE_TILE_SIZE`); the art is 16 px
   // (`main.js` ART_TILE). The mini-grid scales cells independently of either, so the number only matters
   // for world-pixel conversions.
