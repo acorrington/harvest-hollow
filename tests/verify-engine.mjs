@@ -1,0 +1,2406 @@
+// Headless verification harness for js/ - NOT part of the game build.
+// Run: npm test   (i.e. `node tests/verify-engine.mjs`, which imports js/*)
+//
+// Installs just enough of `window` / `document` / canvas / requestAnimationFrame for the engine to
+// run unchanged, then drives the loop by hand: the rAF callbacks the engine queues are invoked with
+// a synthetic clock, so every check exercises the real _frame() path, update and render both.
+import assert from 'node:assert/strict';
+import { setMaxListeners } from 'node:events';
+
+// ---------------- minimal DOM stubs ----------------
+/** @type {Array<{ cb: Function, owner: object }>} */
+const rafQueue = [];
+let now = 0;
+
+/** Engines created so far; each check stops the previous ones so queues never interleave. */
+const engines = [];
+
+globalThis.requestAnimationFrame = (cb) => {
+  const id = ++rafId;
+  rafQueue.push({ id, cb, owner: currentOwner });
+  return id;
+};
+globalThis.cancelAnimationFrame = (id) => {
+  const index = rafQueue.findIndex((entry) => entry.id === id);
+  if (index !== -1) rafQueue.splice(index, 1);
+};
+let rafId = 0;
+globalThis.devicePixelRatio = 2;
+
+/** Set by makeEngine() so queued frames remember which engine queued them. */
+let currentOwner = null;
+
+function makeCtx(canvas) {
+  const calls = { clearRect: [], fillRect: [], drawImage: [], fillText: [], setTransform: [], strokeRect: [] };
+  const gradient = { addColorStop() {} };
+  return {
+    canvas,
+    calls,
+    globalAlpha: 1,
+    globalCompositeOperation: 'source-over',
+    imageSmoothingEnabled: true,
+    fillStyle: '',
+    strokeStyle: '',
+    font: '',
+    textAlign: 'left',
+    textBaseline: '',
+    lineWidth: 1,
+    save() {},
+    restore() {},
+    translate() {},
+    rotate() {},
+    scale() {},
+    beginPath() {},
+    closePath() {},
+    moveTo() {},
+    lineTo() {},
+    arc() {},
+    quadraticCurveTo() {},
+    roundRect() {},
+    fill() {},
+    stroke() {},
+    strokeRect(...a) { calls.strokeRect.push(a); },
+    createRadialGradient() { return gradient; },
+    createLinearGradient() { return gradient; },
+    measureText(text) { return { width: String(text).length * 7 }; },
+    setTransform(a, b, c, d, e, f) { calls.setTransform.push([a, b, c, d, e, f]); },
+    clearRect(...a) { calls.clearRect.push(a); },
+    fillRect(...a) { calls.fillRect.push(a); },
+    drawImage(...a) { calls.drawImage.push(a); },
+    fillText(...a) { calls.fillText.push(a); },
+  };
+}
+
+function makeCanvas({ parentWidth = 1600, parentHeight = 900 } = {}) {
+  const canvas = {
+    width: 0,
+    height: 0,
+    style: {},
+    parentElement: {
+      getBoundingClientRect: () => ({ width: parentWidth, height: parentHeight, left: 0, top: 0 }),
+    },
+    getBoundingClientRect: () => canvas._rect,
+    _rect: { left: 0, top: 0, width: 1600, height: 900 },
+    _listeners: new Map(),
+    addEventListener(name, cb) {
+      if (!this._listeners.has(name)) this._listeners.set(name, new Set());
+      this._listeners.get(name).add(cb);
+    },
+    removeEventListener(name, cb) { this._listeners.get(name)?.delete(cb); },
+    dispatch(name, event) {
+      for (const cb of this._listeners.get(name) ?? []) cb(event);
+    },
+    _ctx: null,
+    getContext() {
+      if (!this._ctx) this._ctx = makeCtx(this);
+      return this._ctx;
+    },
+  };
+  return canvas;
+}
+
+class StubTarget extends EventTarget {}
+const win = new StubTarget();
+setMaxListeners(100, win);
+win.innerWidth = 1600;
+win.innerHeight = 900;
+win.matchMedia = undefined;
+globalThis.window = win;
+globalThis.ResizeObserver = undefined;
+
+const doc = new StubTarget();
+setMaxListeners(100, doc);
+doc.hidden = false;
+doc.createElement = (tag) => (tag === 'canvas' ? makeCanvas() : {});
+globalThis.document = doc;
+
+// `event.target` is getter-only on real Events, so key events report `win` as their target,
+// which InputManager._isTextEntry() rejects (no tagName) - the desired "not a text field" case.
+const keys = {
+  down(code) {
+    const event = new Event('keydown');
+    event.code = code;
+    win.dispatchEvent(event);
+  },
+  up(code) {
+    const event = new Event('keyup');
+    event.code = code;
+    win.dispatchEvent(event);
+  },
+};
+
+const originalConsoleError = console.error;
+const originalConsoleWarn = console.warn;
+
+// Run with:  node tests/verify-engine.mjs
+const engineModule = await import('../engine/GameEngine.js');
+const inputModule = await import('../engine/InputManager.js');
+const viewModule = await import('../engine/GameView.js');
+const { GameEngine } = engineModule;
+const { InputManager } = inputModule;
+const { GameView } = viewModule;
+// The demo game last: importing it proves the whole graph parses and touches no DOM at module
+// scope. Its auto-boot guard needs `document.getElementById`, which the stub deliberately omits
+// until the integration check below installs it.
+const mainModule = await import('../games/harvest-hollow/main.js');
+// Step 5's MineShaft render pass imports the host draw functions and the demo ruleset directly:
+// both are pure over a location + a recording context, so the check below needs no running engine.
+// (main.js already pulled the same modules in, so these resolve to the identical instances.)
+const rendererModule = await import('../games/harvest-hollow/render/renderer.js');
+const rulesetModule = await import('../games/harvest-hollow/ruleset/index.js');
+// Phase 1 Step 6: the extracted engine modules, imported directly so the checks below prove they
+// load and run headlessly. Same specifier resolution as main.js's imports, so these are the very
+// instances the shell runs with.
+const cameraModule = await import('../engine/Camera.js');
+const particlesModule = await import('../engine/Particles.js');
+const mathModule = await import('../engine/math.js');
+const hudHelpersModule = await import('../engine/ui/hudHelpers.js');
+
+const results = [];
+function check(name, fn) {
+  for (const engine of engines) engine.stop();
+  rafQueue.length = 0;
+  const warnings = [];
+  const errors = [];
+  console.warn = (message) => warnings.push(String(message));
+  console.error = (message) => errors.push(String(message));
+  try {
+    fn({ warnings, errors });
+    results.push(`PASS  ${name}`);
+  } catch (error) {
+    results.push(`FAIL  ${name}\n        ${error.message.split('\n').join('\n        ')}`);
+  } finally {
+    console.warn = originalConsoleWarn;
+    console.error = originalConsoleError;
+  }
+}
+
+let tokenCounter = 0;
+
+/**
+ * Tags an engine so the frames it queues belong to it, and registers it for the next check's
+ * cleanup. Every engine must pass through here, including ones a module creates internally.
+ */
+function own(engine) {
+  const token = { token: ++tokenCounter };
+  engine._ownerToken = token;
+  const inner = engine._frame;
+  engine._frame = (timestamp) => {
+    currentOwner = token;
+    try {
+      return inner(timestamp);
+    } finally {
+      currentOwner = null;
+    }
+  };
+  engines.push(engine);
+  // start() schedules from outside the wrapper, so keep this engine as the active owner until the
+  // next engine is created; the wrapper re-asserts it on every subsequent frame.
+  currentOwner = token;
+  return engine;
+}
+
+function makeEngine(options = {}) {
+  const canvas = options.canvas ?? makeCanvas();
+  return own(new GameEngine(canvas, { logicalWidth: 1280, logicalHeight: 720, ...options, canvas }));
+}
+
+/** Drives exactly `frames` rAF callbacks belonging to `engine`. */
+function drive(engine, frames, stepMs = 1000 / 60) {
+  for (let driven = 0; driven < frames; driven++) {
+    const index = rafQueue.findIndex((entry) => entry.owner === engine._ownerToken);
+    if (index === -1) throw new Error(`engine queued no further frames after ${driven} of ${frames}`);
+    const [entry] = rafQueue.splice(index, 1);
+    // +1ns per frame. `now` is a synthetic clock that only ever grows, and at the ~64000ms this
+    // suite reaches, a plain `+= 1000/60` can land a delta ~2.4e-12ms under one fixed step —
+    // enough for the engine's `accumulator >= fixedTimestepMs` test to miss by a hair and tick
+    // zero times (the mine check drives exactly two frames after a fresh `start()`, whose first
+    // frame is always delta-0, so one short delta freezes the whole assertion). The epsilon is
+    // ~1000x the worst rounding error at any clock magnitude this suite reaches; the backlog it
+    // leaves (~1e-6ms over 100k frames) is far below one step's resolution, and the step's own
+    // dt comes from `fixedTimestepMs`, not the delta, so simulated time is unaffected.
+    now += stepMs + 1e-9;
+    entry.cb(now);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// GameView
+// ---------------------------------------------------------------------------
+
+check('GameView picks an integer scale and folds dpr into k', () => {
+  const view = new GameView({ logicalWidth: 1280, logicalHeight: 720 });
+  view.resize(1600, 900, 2);
+  assert.equal(view.scale, 1, 'fit of 1600x900 into 1280x720 is 1.25 -> floor to 1');
+  assert.equal(view.bufferWidth, 2560);
+  assert.equal(view.bufferHeight, 1440);
+  assert.equal(view.k, 2, 'k === scale * dpr');
+  view.resize(3200, 1800, 1);
+  assert.equal(view.scale, 2);
+  assert.equal(view.bufferWidth, 2560);
+  assert.deepEqual(view.toLogical(512, 256), { x: 256, y: 128 });
+  assert.equal(view.flipY(10), 710);
+});
+
+check('setZoom marks the view dirty, resize clears the flag', () => {
+  const view = new GameView();
+  view.resize(1600, 900, 1);
+  const before = view.scale;
+  view.setZoom(2);
+  assert.equal(view.dirty, true);
+  view.resize(3200, 1800, 1);
+  assert.equal(view.dirty, false);
+  assert.ok(view.scale > before, `scale grew (${before} -> ${view.scale})`);
+});
+
+check('uiScale < 0 follows zoom like Game1.desiredUIScale', () => {
+  const view = new GameView({ uiScale: -1, zoom: 3 });
+  assert.equal(view.uiScale, 3);
+  view.setUiScale(2);
+  assert.equal(view.uiScale, 2);
+  view.setUiScale(-1);
+  assert.equal(view.uiScale, view.zoom);
+});
+
+// ---------------------------------------------------------------------------
+// GameEngine: setup
+// ---------------------------------------------------------------------------
+
+check('engine sizes the backing store from its parent and dpr', () => {
+  const engine = makeEngine();
+  assert.equal(engine.canvas.width, 2560);
+  assert.equal(engine.canvas.height, 1440);
+  assert.equal(engine.canvas.style.width, '1280px');
+  assert.equal(engine.canvas.style.height, '720px');
+  assert.equal(engine.view.k, 2);
+});
+
+check('clear() covers the whole canvas, not the logical area', () => {
+  const engine = makeEngine();
+  engine.start(GameEngine.GameMode.Playing);
+  drive(engine, 1);
+  const first = engine.ctx.calls.clearRect[0];
+  assert.deepEqual(first, [0, 0, 2560, 1440]);
+  assert.ok(engine.ctx.calls.fillRect.length >= 1, 'background fill performed');
+});
+
+check('buffer clear uses Color.Transparent (no fill)', () => {
+  const engine = makeEngine();
+  engine.addDrawLayer({ id: 'ground', target: 'world', draw: () => {} });
+  engine.start(GameEngine.GameMode.Playing);
+  drive(engine, 1);
+  const surface = engine._bufferSurfaces.get('world');
+  assert.ok(surface, 'world buffer allocated');
+  assert.deepEqual(surface.ctx.calls.clearRect[0], [0, 0, 1280, 720], 'buffer cleared at logical size');
+  assert.equal(surface.ctx.calls.fillRect.length, 0, 'buffers stay transparent');
+});
+
+// ---------------------------------------------------------------------------
+// GameEngine: the loop
+// ---------------------------------------------------------------------------
+
+check('fixed timestep yields ~60 ticks per simulated second', () => {
+  const engine = makeEngine({ fixedTimestepMs: 1000 / 60 });
+  engine.ticks = 0;
+  engine.start(GameEngine.GameMode.Playing);
+  drive(engine, 60);
+  // Frame 1 has no predecessor, so it contributes no time; the rest fill the accumulator.
+  assert.ok(engine.ticks >= 58 && engine.ticks <= 60, `ticks=${engine.ticks}`);
+  assert.ok(engine.interpolationAlpha >= 0 && engine.interpolationAlpha < 1, 'residual stays sub-step');
+});
+
+check('variable timestep yields one tick per frame', () => {
+  const engine = makeEngine({ fixedTimestepMs: 0 });
+  let updates = 0;
+  engine.addSystem({ id: 's', update: () => updates++ });
+  engine.start(GameEngine.GameMode.Playing);
+  drive(engine, 30, 33);
+  assert.equal(updates, 30);
+  assert.ok(Math.abs(engine.deltaTime - 0.033) < 1e-6, `deltaTime=${engine.deltaTime}`);
+});
+
+check('systems update and draw layers render, both by order', () => {
+  const engine = makeEngine();
+  const log = [];
+  engine.addSystem({ id: 'b', update: () => log.push('U:b') }, 2);
+  engine.addSystem({ id: 'a', update: () => log.push('U:a') }, 1);
+  engine.addDrawLayer({ id: 'terrain', order: 1, target: 'world', draw: () => log.push('D:terrain') });
+  engine.addDrawLayer({ id: 'hud', order: 2, target: 'ui', draw: () => log.push('D:hud') });
+  engine.start(GameEngine.GameMode.Playing);
+  drive(engine, 1);
+  assert.deepEqual(log, ['U:a', 'U:b', 'D:terrain', 'D:hud']);
+  assert.equal(engine.ctx.calls.drawImage.length, 2, 'both buffers composited onto the canvas');
+});
+
+check('light buffer composites with multiply', () => {
+  const engine = makeEngine();
+  engine.addBuffer('light');
+  engine.addDrawLayer({ id: 'lamps', target: 'light', draw: () => {} });
+  engine.start(GameEngine.GameMode.Playing);
+  drive(engine, 1);
+  assert.equal(engine.buffers.get('light').composite, 'multiply');
+  const ops = engine.ctx.calls;
+  assert.equal(ops.drawImage.length, 3);
+});
+
+check('setRenderTarget returns a per-buffer context with a logical transform', () => {
+  const engine = makeEngine();
+  const uiCtx = engine.setRenderTarget('ui');
+  assert.notEqual(uiCtx, engine.ctx, 'ui buffer has its own context');
+  assert.deepEqual(uiCtx.calls.setTransform.at(-1), [1, 0, 0, 1, 0, 0], 'buffer k = 1 at logical size');
+  const screenCtx = engine.setRenderTarget('screen');
+  assert.equal(screenCtx, engine.ctx);
+  assert.deepEqual(screenCtx.calls.setTransform.at(-1), [2, 0, 0, 2, 0, 0], 'screen k = 2 at dpr 2');
+});
+
+check('shouldDrawOnBuffer follows which buffers layers actually write to', () => {
+  const engine = makeEngine({ bufferLayers: [] });
+  assert.equal(engine.shouldDrawOnBuffer(), false, 'nothing registered yet');
+  engine.addDrawLayer({ id: 'bg', target: 'screen', draw: () => {} });
+  assert.equal(engine.shouldDrawOnBuffer(), false, 'layers that draw direct need no compositing');
+  engine.addDrawLayer({ id: 'hud', target: 'ui', draw: () => {} });
+  assert.equal(engine.shouldDrawOnBuffer(), true, 'a layer writing into a buffer must be blitted back');
+  engine.removeDrawLayer('hud');
+  assert.equal(engine.shouldDrawOnBuffer(), false, 'unused buffers cost nothing');
+});
+
+check('zoom enlarges the backing store instead of forcing a buffer pass', () => {
+  const canvas = makeCanvas({ parentWidth: 3200, parentHeight: 1800 });
+  const engine = makeEngine({ canvas });
+  engine.view.setZoom(2);
+  engine.resize();
+  assert.equal(engine.view.scale, 2);
+  assert.equal(engine.view.cssWidth, 2560, 'logical 1280 x scale 2');
+  assert.equal(engine.canvas.width, 5120, '...then x dpr 2 for the backing store');
+  assert.equal(engine.view.k, engine.view.scale * engine.view.dpr, 'the transform carries the upscale');
+  assert.equal(engine.shouldDrawOnBuffer(), false, 'upscaling needs no render target in this engine');
+});
+
+check('zoom never exceeds what the container can hold', () => {
+  const engine = makeEngine(); // parent 1600x900 -> fit is 1.25
+  engine.view.setZoom(4);
+  engine.resize();
+  assert.equal(engine.view.scale, 1, 'clamped to the largest integer that fits');
+  assert.ok(engine.view.cssWidth <= 1600, 'canvas cannot overflow its parent');
+  assert.ok(engine.view.cssHeight <= 900);
+});
+
+check('a container smaller than the logical view downscales instead of clipping the world', () => {
+  const canvas = makeCanvas({ parentWidth: 640, parentHeight: 360 });
+  const engine = makeEngine({ canvas });
+  engine.resize();
+  assert.equal(engine.view.scale, 0.5, 'no integer scale fits, so the fit is used as-is');
+  assert.ok(engine.view.cssWidth <= 640, 'a fractional scale must still not overflow the parent');
+  assert.ok(engine.view.cssHeight <= 360);
+  assert.equal(engine.canvas.width, 1280, 'the backing store tracks the fractional css size');
+
+  engine.view.setZoom(1); // asking for 1:1 in a container that cannot hold it
+  engine.resize();
+  assert.equal(engine.view.scale, 0.5, 'a manual zoom-in is clamped back to what fits');
+
+  const point = engine.view.toLogicalFromCss(320, 180, { left: 0, top: 0, width: 640, height: 360 });
+  assert.ok(Math.abs(point.x - 640) < 0.001 && Math.abs(point.y - 360) < 0.001, `got ${JSON.stringify(point)}`);
+});
+
+check('fill mode pins the canvas to the container and moves the visible world instead', () => {
+  const canvas = makeCanvas({ parentWidth: 1600, parentHeight: 1000 }); // 8:5, deliberately not 16:9
+  const engine = makeEngine({ canvas, letterbox: false, integerZoom: false });
+  const view = engine.view;
+  engine.resize();
+
+  assert.equal(view.fitScale, 1.25, 'the width is the binding axis, not 1000/720');
+  assert.equal(view.scale, 1.25, 'auto-fit still resolves to the fit');
+  assert.deepEqual({ w: view.cssWidth, h: view.cssHeight }, { w: 1600, h: 1000 }, 'the canvas covers its parent');
+  assert.deepEqual(
+    { w: view.logicalWidth, h: view.logicalHeight },
+    { w: 1280, h: 800 },
+    'the spare window height becomes extra world rather than a black bar',
+  );
+
+  view.setZoom(2.5); // zoom in: same canvas, less of the world
+  engine.resize();
+  assert.deepEqual({ w: view.cssWidth, h: view.cssHeight }, { w: 1600, h: 1000 }, 'zooming in must not resize the canvas');
+  assert.deepEqual({ w: view.logicalWidth, h: view.logicalHeight }, { w: 640, h: 400 }, 'art pixels got bigger, so fewer fit');
+
+  view.setZoom(0.5); // zoom out: the far-out view, and no fit clamp in fill mode
+  engine.resize();
+  assert.deepEqual({ w: view.cssWidth, h: view.cssHeight }, { w: 1600, h: 1000 }, 'the stage is still covered');
+  assert.deepEqual(
+    { w: view.logicalWidth, h: view.logicalHeight },
+    { w: 3200, h: 2000 },
+    'a fill-mode zoom is not clamped back to the container',
+  );
+
+  // Pointer mapping has to track the new area: the CSS midpoint of the canvas is the logical midpoint.
+  const middle = view.toLogicalFromCss(800, 500, { left: 0, top: 0, width: 1600, height: 1000 });
+  assert.ok(
+    Math.abs(middle.x - view.logicalWidth / 2) < 0.001 && Math.abs(middle.y - view.logicalHeight / 2) < 0.001,
+    `the canvas centre no longer maps to the world centre: ${JSON.stringify(middle)}`,
+  );
+});
+
+check('letterboxing stays the default, so fill mode cannot change the engine silently', () => {
+  const canvas = makeCanvas({ parentWidth: 1600, parentHeight: 1000 });
+  const engine = makeEngine({ canvas, integerZoom: false });
+  engine.resize();
+  assert.equal(engine.view.fitScale, 1.25);
+  assert.equal(engine.view.cssHeight, 900, 'the spare 100 px is a letterbox bar by design');
+  assert.equal(engine.view.logicalHeight, 720, 'a letterboxed logical area is the authored resolution, always');
+});
+
+check('fill mode reports a container resize and resizes the buffers with the view', () => {
+  const canvas = makeCanvas({ parentWidth: 1600, parentHeight: 1000 });
+  const engine = makeEngine({ canvas, letterbox: false, integerZoom: false });
+  engine.view.setZoom(1.5); // an absolute zoom, so the fit cannot move underneath the assertions
+  engine.resize();
+  assert.deepEqual({ w: engine.view.logicalWidth, h: engine.view.logicalHeight }, { w: 1067, h: 667 });
+
+  // Declared buffers default to `resolution: 'logical'`, and the composite blits them onto the canvas,
+  // so they have to follow the visible area — a stale surface would crop the farm after a resize.
+  const surface = engine._ensureBuffer('ui');
+  assert.equal(surface.canvas.width, 1067, 'a buffer is created at the current logical width');
+
+  canvas.parentElement.getBoundingClientRect = () => ({ width: 1200, height: 800, left: 0, top: 0 });
+  assert.equal(engine.resize(), true, 'a window resize changes the visible world, so systems must hear about it');
+  assert.deepEqual({ w: engine.view.logicalWidth, h: engine.view.logicalHeight }, { w: 800, h: 533 });
+  assert.deepEqual({ w: engine.view.cssWidth, h: engine.view.cssHeight }, { w: 1200, h: 800 });
+  assert.equal(surface.canvas.width, 800, 'the existing buffer was not resized to the new view');
+});
+
+check("resolution: 'native' keeps a buffer at the canvas's pixels while the world zooms away", () => {
+  const canvas = makeCanvas({ parentWidth: 1600, parentHeight: 1000 }); // dpr is stubbed at 2
+  const engine = makeEngine({
+    canvas,
+    letterbox: false,
+    integerZoom: false,
+    bufferLayers: [{ id: 'world' }, { id: 'ui', resolution: 'native' }],
+  });
+  assert.equal(engine.buffers.get('world').resolution, 'logical', "'logical' is the default");
+  assert.equal(engine.buffers.get('ui').resolution, 'native');
+  assert.throws(
+    () => engine.addBuffer({ id: 'menu', resolution: 'physical' }),
+    /'logical' or 'native'/,
+    'a typo in a resolution would silently size the surface wrong',
+  );
+
+  engine.view.setZoom(5); // absolute: the world shrinks to a fifth of the window, the canvas does not
+  engine.resize();
+  const view = engine.view;
+  assert.deepEqual({ w: view.logicalWidth, h: view.logicalHeight }, { w: 320, h: 200 });
+  assert.deepEqual({ w: view.cssWidth, h: view.cssHeight }, { w: 1600, h: 1000 });
+  assert.deepEqual({ w: view.bufferWidth, h: view.bufferHeight }, { w: 3200, h: 2000 });
+
+  const world = engine._ensureBuffer('world');
+  const ui = engine._ensureBuffer('ui');
+  assert.deepEqual(
+    { w: world.canvas.width, h: world.canvas.height },
+    { w: 320, h: 200 },
+    'a logical surface is the visible world area, so the farm is magnified 10x on the way out',
+  );
+  assert.deepEqual(
+    { w: ui.canvas.width, h: ui.canvas.height },
+    { w: 3200, h: 2000 },
+    'a native surface must not follow the zoom, or the HUD is rasterised into a thumbnail',
+  );
+
+  // The transforms are the actual fix: one world pixel per surface pixel on `world` (the composite does
+  // the 10x magnification), and `dpr` on `ui`, so a 13 px label is 13 CSS px tall at any zoom and is
+  // blitted to the canvas 1:1 instead of upscaled by k.
+  engine.setRenderTarget('world');
+  assert.deepEqual(world.ctx.calls.setTransform.at(-1), [1, 0, 0, 1, 0, 0]);
+  engine.setRenderTarget('ui');
+  assert.deepEqual(ui.ctx.calls.setTransform.at(-1), [2, 0, 0, 2, 0, 0], 'native drawing units are CSS px');
+  assert.equal(view.k, 10, 'the world transform the composite replaces, for comparison');
+
+  // `pushUIMode()` layers `uiScale` on top of the surface's own multiplier rather than the logical one,
+  // which is the scaled-menu space of `Game1` — now sharp, because the surface is native. (`ui` is still
+  // the active target from the assertion above, so the push lands on it either way.)
+  engine.pushUIMode();
+  const pushed = ui.ctx.calls.setTransform.at(-1);
+  assert.deepEqual(pushed, [2 * view.uiScale, 0, 0, 2 * view.uiScale, 0, 0]);
+  engine.popUIMode();
+});
+
+check('a window resize keeps every buffer at its own resolution', () => {
+  const canvas = makeCanvas({ parentWidth: 1600, parentHeight: 1000 });
+  const engine = makeEngine({
+    canvas,
+    letterbox: false,
+    integerZoom: false,
+    bufferLayers: [{ id: 'world' }, { id: 'light' }, { id: 'ui', resolution: 'native' }],
+  });
+  engine.view.setZoom(2);
+  engine.resize();
+  const surfaces = ['world', 'light', 'ui'].map((id) => engine._ensureBuffer(id));
+  canvas.parentElement.getBoundingClientRect = () => ({ width: 1000, height: 600, left: 0, top: 0 });
+  engine.resize();
+  assert.deepEqual({ w: engine.view.logicalWidth, h: engine.view.logicalHeight }, { w: 500, h: 300 });
+  assert.deepEqual({ w: engine.view.bufferWidth, h: engine.view.bufferHeight }, { w: 2000, h: 1200 });
+  assert.deepEqual(
+    surfaces.map((surface) => `${surface.canvas.width}x${surface.canvas.height}`),
+    ['500x300', '500x300', '2000x1200'],
+    'the light buffer follows the world and the ui buffer follows the canvas',
+  );
+});
+
+// ---------------------------------------------------------------------------
+// Timing edge cases
+// ---------------------------------------------------------------------------
+
+check('a tab-switch delta is clamped', () => {
+  const engine = makeEngine({ fixedTimestepMs: 0, maxDeltaTimeMs: 250 });
+  let steps = 0;
+  engine.addSystem({ id: 's', update: () => steps++ });
+  engine.start(GameEngine.GameMode.Playing);
+  drive(engine, 1, 16);
+  drive(engine, 1, 60_000);
+  assert.equal(steps, 2, 'one step per frame regardless of the gap');
+  assert.ok(engine.deltaTime <= 0.2501, `deltaTime clamped, was ${engine.deltaTime}`);
+  assert.ok(engine.rawDeltaMs > 59_000, 'raw delta still exposed for stats');
+});
+
+check('fixed step caps catch-up and reports dropped steps', () => {
+  const engine = makeEngine({ fixedTimestepMs: 16.6667, maxSteps: 2 });
+  engine.start(GameEngine.GameMode.Playing);
+  drive(engine, 2, 16.7);
+  const before = engine.ticks;
+  drive(engine, 1, 250);
+  assert.ok(engine.droppedSteps > 0, `droppedSteps=${engine.droppedSteps}`);
+  assert.ok(engine.ticks - before <= 2, `ticks advanced by ${engine.ticks - before}`);
+});
+
+check('paused keeps rendering but stops ticks and drains the accumulator', () => {
+  const engine = makeEngine({ fixedTimestepMs: 1000 / 60 });
+  let draws = 0;
+  engine.addDrawLayer({ id: 'x', draw: () => draws++ });
+  engine.start(GameEngine.GameMode.Playing);
+  drive(engine, 10);
+  const ticksBefore = engine.ticks;
+  assert.ok(engine.pause('menu'));
+  drive(engine, 10);
+  assert.equal(engine.ticks, ticksBefore, 'no ticks while paused');
+  assert.equal(draws, 20, 'still drawing every frame');
+  assert.ok(engine.resume('menu'));
+  drive(engine, 5);
+  assert.ok(engine.ticks > ticksBefore, 'ticks resume without a catch-up burst');
+  assert.ok(engine.ticks - ticksBefore <= 5, `burst of ${engine.ticks - ticksBefore}`);
+});
+
+check('pause reasons stack like nested menus', () => {
+  const engine = makeEngine({ fixedTimestepMs: 0 });
+  engine.start(GameEngine.GameMode.Playing);
+  engine.pause('menu');
+  engine.pause('dialogue');
+  engine.resume('dialogue');
+  assert.equal(engine.paused, true, 'still paused by the menu');
+  engine.resume('menu');
+  assert.equal(engine.paused, false);
+});
+
+check('out-of-focus clamps simulation when pauseWhenOutOfFocus is set', () => {
+  const engine = makeEngine({ fixedTimestepMs: 0, pauseWhenOutOfFocus: true });
+  let updates = 0;
+  engine.addSystem({ id: 's', update: () => updates++ });
+  engine.start(GameEngine.GameMode.Playing);
+  drive(engine, 3, 16);
+  const visible = updates;
+  win.dispatchEvent(new Event('blur'));
+  drive(engine, 3, 16);
+  assert.equal(updates, visible, 'no gameplay while the window is blurred');
+  win.dispatchEvent(new Event('focus'));
+  drive(engine, 3, 16);
+  assert.equal(updates, visible + 3, 'gameplay resumes on focus');
+});
+
+check('schedule freezes controls then fires, like pauseThenDoFunctionTimer', () => {
+  const engine = makeEngine({ fixedTimestepMs: 0 });
+  let fired = false;
+  let duringDelay = 0;
+  engine.addSystem({ id: 'player', update: () => { duringDelay++; } });
+  engine.start(GameEngine.GameMode.Playing);
+  engine.schedule(100, () => { fired = true; }, { name: 'fade' });
+  assert.equal(engine.freezeControls, true, 'freezeControls while counting');
+  drive(engine, 2, 40);
+  assert.equal(duringDelay, 0, 'gameplay systems skipped while frozen');
+  // Frame 1 carries no delta (no predecessor), so 100ms elapses on frame 4, not frame 3.
+  drive(engine, 2, 40);
+  assert.equal(fired, true, 'callback ran');
+  assert.equal(engine.freezeControls, false, 'controls released');
+  assert.equal(duringDelay, 1, 'gameplay systems run again on the releasing frame');
+  drive(engine, 1, 40);
+  assert.equal(duringDelay, 2, 'and keep running afterwards');
+});
+
+check('scheduled timers do not count down while paused', () => {
+  const engine = makeEngine({ fixedTimestepMs: 0 });
+  let fired = false;
+  engine.start(GameEngine.GameMode.Playing);
+  engine.schedule(80, () => { fired = true; });
+  engine.pause('menu');
+  drive(engine, 4, 40);
+  assert.equal(fired, false, 'held while paused');
+  engine.resume('menu');
+  drive(engine, 4, 40);
+  assert.equal(fired, true);
+});
+
+check('nextTick defers to the start of the following tick', () => {
+  const engine = makeEngine({ fixedTimestepMs: 0 });
+  const order = [];
+  let armed = false;
+  engine.addSystem({
+    id: 's',
+    update: () => {
+      order.push('update');
+      if (!armed) {
+        armed = true;
+        engine.nextTick(() => order.push('hook'));
+      }
+    },
+  });
+  engine.start(GameEngine.GameMode.Playing);
+  drive(engine, 2, 16);
+  assert.deepEqual(order, ['update', 'hook', 'update']);
+});
+
+// ---------------------------------------------------------------------------
+// Fault tolerance
+// ---------------------------------------------------------------------------
+
+check('a throwing system is isolated and reported every tick', ({ errors }) => {
+  const engine = makeEngine({ fixedTimestepMs: 0 });
+  const reported = [];
+  engine.on('error', (payload) => reported.push(payload.where));
+  let goodRuns = 0;
+  engine.addSystem({ id: 'Bomb', update: () => { throw new Error('boom'); } });
+  engine.addSystem({ id: 'Good', update: () => { goodRuns++; } }, 1);
+  engine.start(GameEngine.GameMode.Playing);
+  drive(engine, 3, 16);
+  assert.equal(goodRuns, 3, 'sibling system keeps running');
+  assert.equal(reported.length, 3, 'error event fired each tick');
+  assert.equal(engine.running, true, 'loop survives');
+});
+
+check('a throwing draw layer still composites and keeps the next frame alive', () => {
+  const engine = makeEngine();
+  let secondRan = 0;
+  engine.addDrawLayer({ id: 'bad', order: 1, draw: () => { throw new Error('bad layer'); } });
+  engine.addDrawLayer({ id: 'good', order: 2, draw: () => secondRan++ });
+  engine.start(GameEngine.GameMode.Playing);
+  drive(engine, 2);
+  assert.equal(secondRan, 2, 'layer after the throwing one still drew');
+  assert.equal(engine.uiModeCount, 0, 'batch depth reset next frame');
+  assert.equal(engine.running, true);
+});
+
+check('stopOnError switches to the error screen and halts', () => {
+  const engine = makeEngine({ fixedTimestepMs: 0, stopOnError: true });
+  engine.addSystem({ id: 'Bomb', update: () => { throw new Error('fatal'); } });
+  engine.start(GameEngine.GameMode.Playing);
+  drive(engine, 1, 16);
+  assert.equal(engine.running, false, 'loop halted');
+  assert.equal(engine.gameMode, GameEngine.GameMode.Error);
+  assert.match(engine.errorMessage, /fatal/);
+});
+
+check('the game phases are the source bytes, not this engine numbering them', () => {
+  // Game1.cs L298-306 declares these as `public const byte`, and L2021 adds `errorLogMode`. The values are
+  // part of the API a future `ExitToTitle` port will assume, so they are pinned to the numbers.
+  assert.deepEqual(
+    { ...GameEngine.GameMode },
+    { Logo: 4, Title: 0, Loading: 1, NewGame: 2, Playing: 3, Error: 11 },
+    'GameMode no longer matches Game1.titleScreenGameMode / loadScreenGameMode / newGameMode / playingGameMode',
+  );
+  // `_gameMode` (L952) is an uninitialized byte, so a fresh `Game1` is in mode 0 before anything calls
+  // `setGameMode` — which is the same thing `ExitToTitle` does at L2132. The port's constructor agrees.
+  assert.equal(new GameEngine(makeCanvas()).gameMode, GameEngine.GameMode.Title);
+});
+
+// ---------------------------------------------------------------------------
+// Input
+// ---------------------------------------------------------------------------
+
+function makeInput(options = {}) {
+  const canvas = options.canvas ?? makeCanvas();
+  return new InputManager({ canvas, target: win, ...options });
+}
+
+check('input tracks held keys and single-tick edges', () => {
+  const input = makeInput();
+  input.updateStates(1);
+  assert.equal(input.isKeyDown('KeyW'), false);
+  keys.down('KeyW');
+  input.updateStates(2);
+  assert.equal(input.isKeyDown('KeyW'), true, 'held after press');
+  assert.equal(input.wasKeyPressed('KeyW'), true, 'rising edge');
+  input.updateStates(3);
+  assert.equal(input.wasKeyPressed('KeyW'), false, 'edge cleared after one tick');
+  assert.equal(input.isKeyDown('KeyW'), true, 'still held');
+  keys.up('KeyW');
+  input.updateStates(4);
+  assert.equal(input.isKeyDown('KeyW'), false, 'released');
+  assert.equal(input.wasKeyReleased('KeyW'), true);
+  input.detach();
+});
+
+check('a sub-frame tap is not swallowed and leaves nothing held', () => {
+  const input = makeInput();
+  input.updateStates(1);
+  keys.down('Space');
+  keys.up('Space');
+  input.updateStates(2);
+  // Queues drain in arrival order, so a tap yields BOTH edges on the same tick: systems see a
+  // press to act on and a release so a "hold to charge" behaviour does not stick.
+  assert.equal(input.wasKeyPressed('Space'), true, 'press edge preserved');
+  assert.equal(input.wasKeyReleased('Space'), true, 'release edge on the same tick');
+  assert.equal(input.isKeyDown('Space'), false, 'not stuck held');
+  input.updateStates(3);
+  assert.equal(input.wasKeyPressed('Space'), false, 'edges do not repeat');
+  input.detach();
+});
+
+check('action names resolve through codeToAction', () => {
+  const input = makeInput();
+  input.updateStates(1);
+  keys.down('Space');
+  input.updateStates(2);
+  assert.equal(input.wasKeyPressed('UseTool'), true);
+  keys.down('Escape');
+  input.updateStates(3);
+  assert.equal(input.isKeyDown('Menus'), true);
+  assert.equal(input.isKeyDown('W'), false);
+  input.detach();
+});
+
+check('rebinding swaps which physical key drives an action', () => {
+  const input = makeInput();
+  input.rebind('UseTool', ['KeyE']);
+  input.updateStates(1);
+  keys.down('Space');
+  input.updateStates(2);
+  assert.equal(input.isKeyDown('UseTool'), false, 'old binding no longer drives the action');
+  keys.up('Space');
+  keys.down('KeyE');
+  input.updateStates(3);
+  assert.equal(input.isKeyDown('UseTool'), true);
+  input.detach();
+});
+
+check('held keys are released on blur and stay released on refocus', () => {
+  const input = makeInput();
+  input.updateStates(1);
+  keys.down('KeyA');
+  input.updateStates(2);
+  assert.equal(input.isKeyDown('KeyA'), true);
+  input.clearAllStates('blur');
+  input.updateStates(3);
+  assert.equal(input.isKeyDown('KeyA'), false, 'released on blur');
+  assert.equal(input.isKeyUp('KeyA'), true, 'no ghost hold after refocus');
+  keys.up('KeyA');
+  keys.down('KeyA');
+  input.updateStates(4);
+  assert.equal(input.isKeyDown('KeyA'), true, 'usable again after a physical release');
+  input.detach();
+});
+
+check('a key held across a focus loss latches until physically released', () => {
+  const input = makeInput();
+  input.updateStates(1);
+  keys.down('ShiftLeft');
+  input.updateStates(2);
+  input.ignoreCurrentlyHeldKeys();
+  input.updateStates(3);
+  assert.equal(input.isKeyDown('ShiftLeft'), false, 'ignored while latched');
+  keys.up('ShiftLeft');
+  input.updateStates(4);
+  assert.equal(input.wasKeyReleased('ShiftLeft'), false, 'the stale release is not reported');
+  keys.down('ShiftLeft');
+  input.updateStates(5);
+  assert.equal(input.isKeyDown('ShiftLeft'), true, 'usable again');
+  input.detach();
+});
+
+check('mouse buttons follow the same edge model', () => {
+  const canvas = makeCanvas();
+  const input = makeInput({ canvas });
+  canvas.dispatch('pointerdown', { clientX: 100, clientY: 200, button: 0, pointerType: 'mouse' });
+  input.updateStates(1);
+  assert.equal(input.mouse.left, true, 'held');
+  assert.equal(input.mouseLeftPressed, true, 'rising edge');
+  input.updateStates(2);
+  assert.equal(input.mouseLeftPressed, false, 'edge cleared after one tick');
+  assert.equal(input.isKeyDown('UseTool'), true, 'UseTool resolves to Space OR LeftMouse');
+  win.dispatchEvent(
+    Object.assign(new Event('pointerup'), { clientX: 100, clientY: 200, button: 0, pointerType: 'mouse' }),
+  );
+  input.updateStates(3);
+  assert.equal(input.mouse.left, false, 'released even when the pointer left the canvas');
+  assert.equal(input.mouseLeftReleased, true, 'falling edge');
+  input.detach();
+});
+
+check('wheel delta is accumulated then reset, exactly once per tick', () => {
+  const canvas = makeCanvas();
+  const input = makeInput({ canvas });
+  canvas.dispatch('wheel', { deltaY: 120, preventDefault() {} });
+  canvas.dispatch('wheel', { deltaY: 30, preventDefault() {} });
+  input.updateStates(1);
+  assert.equal(input.mouse.wheelDelta, 150);
+  input.updateStates(2);
+  assert.equal(input.mouse.wheelDelta, 0, 'consumed');
+  assert.equal(input.isKeyDown('Scroll'), false);
+  assert.equal(input.wasKeyPressed('Scroll'), false);
+  input.detach();
+});
+
+check('pointer position converts to logical game pixels', () => {
+  const engine = makeEngine();
+  const canvas = engine.canvas;
+  canvas._rect = { left: 0, top: 0, width: 1600, height: 900 };
+  engine.input.invalidateCanvasRect();
+  canvas.dispatch('pointermove', { clientX: 800, clientY: 450, pointerType: 'mouse', button: 0 });
+  engine.input.updateStates(1);
+  // The CSS midpoint of a 1600x900 canvas backed by 2560x1440 must land on the logical midpoint of
+  // 1280x720: DPR and integer scale both have to cancel out.
+  assert.ok(Math.abs(engine.input.mouse.x - 640) < 1, `x=${engine.input.mouse.x}`);
+  assert.ok(Math.abs(engine.input.mouse.y - 360) < 1, `y=${engine.input.mouse.y}`);
+  assert.deepEqual(engine.view.toLogicalFromCss(800, 450, canvas._rect), { x: 640, y: 360 });
+});
+
+check('a text field can own a key without leaving it stuck held', () => {
+  const input = makeInput();
+  const unsub = input.addKeyListener((event) => event.code === 'KeyR');
+  input.updateStates(1);
+  const event = new Event('keydown');
+  event.code = 'KeyR';
+  const inputElement = { tagName: 'INPUT', isContentEditable: false };
+  Object.defineProperty(event, 'target', { value: inputElement });
+  win.dispatchEvent(event);
+  input.updateStates(2);
+  assert.equal(input.isKeyDown('KeyR'), false, 'polling state untouched');
+  assert.equal(input.wasKeyPressed('KeyR'), false, 'no gameplay edge from typing');
+  unsub();
+  input.detach();
+});
+
+// ---------------------------------------------------------------------------
+// UI modes / lifecycle
+// ---------------------------------------------------------------------------
+
+check('pushUIMode routes draws to the ui buffer and restores afterwards', () => {
+  const engine = makeEngine();
+  // A layer that really writes into a buffer is what turns the buffer pass on.
+  engine.addDrawLayer({ id: 'world', order: 0, target: 'world', draw: () => {} });
+  const seen = {};
+  engine.addDrawLayer({
+    id: 'probe',
+    order: 1,
+    draw: (worldCtx, eng) => {
+      eng.pushUIMode();
+      const uiCtx = eng._activeCtx(); // pushUIMode returns the depth, like Game1.PushUIMode
+      seen.onUi = eng.activeTarget === 'ui' && uiCtx !== worldCtx;
+      seen.uiTransform = uiCtx.calls.setTransform.at(-1);
+      seen.depth = eng.uiModeCount;
+      seen.followsStack = eng._activeCtx() === uiCtx;
+      eng.popUIMode();
+      seen.restored = eng.activeTarget !== 'ui' && eng._activeCtx() === worldCtx;
+      seen.depthAfter = eng.uiModeCount;
+    },
+  });
+  engine.start(GameEngine.GameMode.Playing);
+  drive(engine, 1);
+  assert.equal(seen.onUi, true);
+  assert.deepEqual(seen.uiTransform, [1, 0, 0, 1, 0, 0], 'uiScale 1 -> identity on a logical buffer');
+  assert.equal(seen.depth, 1);
+  assert.equal(seen.followsStack, true, 'an unqualified beginBatch() follows the active target');
+  assert.equal(seen.restored, true, 'popUIMode restores the pre-push render target');
+  assert.equal(seen.depthAfter, 0);
+  assert.equal(engine.uiModeCount, 0);
+});
+
+check('pushUIMode degrades to scaling the live target when no buffer pass is running', () => {
+  const engine = makeEngine({ bufferLayers: [] });
+  engine.view.setUiScale(2);
+  engine.resize();
+  const seen = {};
+  engine.addDrawLayer({
+    id: 'hud',
+    draw: (ctx, eng) => {
+      eng.pushUIMode();
+      seen.target = eng.activeTarget;
+      seen.transform = ctx.calls.setTransform.at(-1);
+      eng.popUIMode();
+      seen.restored = ctx.calls.setTransform.at(-1);
+    },
+  });
+  engine.start(GameEngine.GameMode.Playing);
+  drive(engine, 1);
+  assert.equal(seen.target, 'screen', 'no ui surface exists to switch to');
+  assert.deepEqual(seen.transform, [4, 0, 0, 4, 0, 0], 'k(2) x uiScale(2) so menus still scale');
+  assert.deepEqual(seen.restored, [2, 0, 0, 2, 0, 0], 'pop restores the unscaled transform');
+});
+
+check('mismatched push/pop is force-corrected and warned', ({ warnings }) => {
+  const engine = makeEngine();
+  engine.addDrawLayer({ id: 'leaky', draw: (ctx, eng) => eng.pushUIMode() });
+  engine.start(GameEngine.GameMode.Playing);
+  drive(engine, 2);
+  assert.equal(engine.uiModeCount, 0, 'depth forced back to zero each frame');
+  assert.equal(warnings.filter((w) => /mismatched UI mode/i.test(w)).length, 2, 'warned once per frame');
+});
+
+check('removeSystem and removeDrawLayer take references or ids', () => {
+  const engine = makeEngine({ fixedTimestepMs: 0 });
+  const system = { id: 's', update: () => {} };
+  engine.addSystem(system);
+  engine.addDrawLayer({ id: 'l', draw: () => {} });
+  assert.equal(engine.removeSystem('s'), true);
+  assert.equal(engine.removeSystem('s'), false);
+  assert.equal(engine.removeDrawLayer('l'), true);
+  assert.equal(engine.systems.length, 0);
+  assert.equal(engine.drawLayers.length, 0);
+});
+
+check('destroy stops the loop, detaches input and clears registrations', () => {
+  const engine = makeEngine();
+  const canvas = engine.canvas;
+  engine.addSystem({ id: 's', update: () => {} });
+  engine.start(GameEngine.GameMode.Playing);
+  drive(engine, 1);
+  engine.destroy();
+  const pendingCanvasListeners = [...canvas._listeners.values()].reduce((sum, set) => sum + set.size, 0);
+  assert.equal(engine.running, false);
+  assert.equal(engine.systems.length, 0);
+  assert.equal(pendingCanvasListeners, 0, 'canvas listeners removed');
+  assert.equal(rafQueue.filter((entry) => entry.owner === engine._ownerToken).length, 0, 'no frames pending');
+});
+
+// ---------------------------------------------------------------------------
+// Profiling, diagnostics, API contracts
+// ---------------------------------------------------------------------------
+
+check('profileSystems times systems and layers for systemTimings / slowestSystems', () => {
+  const engine = makeEngine({ fixedTimestepMs: 0, profileSystems: true });
+  engine.addSystem({ id: 'slow', update: () => { for (let i = 0; i < 2000; i++) Math.sqrt(i); } });
+  engine.addDrawLayer({ id: 'hud', draw: () => {} });
+  engine.start(GameEngine.GameMode.Playing);
+  drive(engine, 3, 16);
+
+  // Timings are published on the real `performance.now()` clock, so flush the window by hand
+  // instead of sleeping 250 ms.
+  engine._sampleSystemTimings(engine._timingsWindowStartMs + 1000);
+
+  const slow = engine.systemTimings.get('slow');
+  const hud = engine.systemTimings.get('hud');
+  assert.ok(slow, 'system sampled');
+  assert.ok(hud, 'draw layer sampled');
+  assert.equal(slow.kind, 'system');
+  assert.equal(hud.kind, 'layer');
+  assert.equal(slow.calls, 3, `system calls=${slow.calls}`);
+  assert.equal(hud.calls, 3, `layer calls=${hud.calls}`);
+  assert.ok(slow.msPerSecond > 0, 'normalised to ms per second');
+
+  const ranked = engine.slowestSystems;
+  assert.equal(ranked.length, 2);
+  assert.ok(ranked[0].msPerSecond >= ranked[1].msPerSecond, 'sorted worst-first');
+
+  const timing = engine.frameTiming;
+  for (const key of ['totalMs', 'updateMs', 'drawMs']) {
+    assert.equal(typeof timing[key], 'number', `${key} present`);
+    assert.ok(timing[key] >= 0 && Number.isFinite(timing[key]), `${key}=${timing[key]}`);
+  }
+  assert.equal(timing.ticks, engine.ticks);
+});
+
+check('profiling is opt-in and costs nothing when off', () => {
+  const engine = makeEngine({ fixedTimestepMs: 0 });
+  engine.addSystem({ id: 's', update: () => {} });
+  engine.start(GameEngine.GameMode.Playing);
+  drive(engine, 2, 16);
+  assert.equal(engine._profileSystems, false);
+  assert.equal(engine.systemTimings.size, 0, 'no timing map built');
+});
+
+check('gameMode Error renders the halt screen', () => {
+  const engine = makeEngine();
+  engine.start(GameEngine.GameMode.Playing);
+  engine.gameMode = GameEngine.GameMode.Error;
+  engine.errorMessage = 'Tilemap index 42 out of range\nsecond line';
+  drive(engine, 1);
+  const text = engine.ctx.calls.fillText.map((call) => call[0]);
+  assert.ok(text.some((line) => /fatal error/i.test(line)), 'header drawn');
+  assert.ok(text.some((line) => /Tilemap index 42/.test(line)), 'message drawn');
+  assert.ok(engine.ctx.calls.clearRect.length > 0, 'frame still cleared and composited');
+});
+
+check('the FPS overlay is opt-in and reports ticks or PAUSED', () => {
+  const quiet = makeEngine();
+  quiet.start(GameEngine.GameMode.Playing);
+  drive(quiet, 1);
+  assert.equal(quiet.ctx.calls.fillText.length, 0, 'nothing drawn by default');
+
+  const loud = makeEngine({ showFps: true });
+  loud.start(GameEngine.GameMode.Playing);
+  drive(loud, 1);
+  const line = loud.ctx.calls.fillText.map((call) => call[0]).find((text) => /fps/.test(text));
+  assert.ok(line, `overlay text drawn: ${JSON.stringify(loud.ctx.calls.fillText)}`);
+  assert.match(line, /t=\d+/);
+  loud.pause('menu');
+  drive(loud, 1);
+  const pausedLine = loud.ctx.calls.fillText.map((call) => call[0]).at(-1);
+  assert.match(pausedLine, /PAUSED/);
+});
+
+check('registration APIs validate their arguments', () => {
+  const engine = makeEngine();
+  assert.throws(() => engine.addSystem({ id: 'no-update' }), TypeError);
+  assert.throws(() => engine.addDrawLayer({ id: 'no-draw' }), TypeError);
+  assert.throws(() => engine.addBuffer('screen'), TypeError, 'screen is reserved');
+  assert.throws(() => engine.addBuffer({ id: '' }), TypeError);
+  // A bare function is a legal draw layer, for one-off debug overlays.
+  let drew = false;
+  engine.addDrawLayer((ctx) => { drew = true; assert.equal(typeof ctx.fillText, 'function'); });
+  engine.start(GameEngine.GameMode.Playing);
+  drive(engine, 1);
+  assert.equal(drew, true);
+});
+
+check('setRenderTarget auto-declares unknown buffer names and removeBuffer drops them', () => {
+  const engine = makeEngine();
+  const ctx = engine.setRenderTarget('sprites');
+  assert.ok(engine.buffers.has('sprites'), 'buffer declared on first use');
+  assert.equal(engine.buffers.get('sprites').order >= 100, true, 'late buffers composite last');
+  ctx.fillRect(0, 0, 8, 8);
+  engine.removeBuffer('sprites');
+  assert.equal(engine.buffers.has('sprites'), false);
+  assert.equal(engine._bufferSurfaces.has('sprites'), false, 'surface released too');
+});
+
+check('the per-tick context mirrors engine timing state', () => {
+  const engine = makeEngine({ fixedTimestepMs: 1000 / 60 });
+  const seen = [];
+  engine.addSystem({
+    id: 'probe',
+    update: (dt, eng) => {
+      const c = eng.context;
+      assert.equal(c.engine, eng);
+      assert.equal(c.view, eng.view);
+      assert.equal(c.input, eng.input);
+      assert.equal(c.canvas, eng.canvas);
+      seen.push([c.deltaTime, c.deltaMs, c.ticks, c.gameModeTicks, c.elapsedTime]);
+    },
+  });
+  engine.start(GameEngine.GameMode.Playing);
+  drive(engine, 3, 16.7);
+  // 3 rendered frames, but the first carries no delta, so the accumulator only fills twice.
+  assert.equal(seen.length, 2, `steps=${seen.length}`);
+  const [dt, dtMs, ticks, gameModeTicks, elapsedTime] = seen[1];
+  assert.ok(Math.abs(dt * 1000 - dtMs) < 1e-9, 'deltaTime is deltaMs / 1000');
+  assert.ok(Math.abs(dtMs - 1000 / 60) < 1e-6, `fixed dtMs=${dtMs}`);
+  assert.equal(ticks, engine.ticks);
+  assert.equal(gameModeTicks, engine.gameModeTicks);
+  assert.ok(Math.abs(elapsedTime - engine.elapsedTime) < 1e-9, 'elapsedTime advances with ticks');
+  assert.ok(elapsedTime > 0.03 && elapsedTime < 0.04, `simulated seconds=${elapsedTime}`);
+  assert.equal(engine.view.logicalWidth, 1280);
+
+  engine.pause('menu');
+  const frozen = engine.elapsedTime;
+  drive(engine, 4, 16.7);
+  assert.equal(engine.elapsedTime, frozen, 'paused time is not simulated');
+});
+
+check('resume only accepts a reason that was actually paused', () => {
+  const engine = makeEngine();
+  assert.equal(engine.resume('never-paused'), false);
+  engine.pause('menu');
+  assert.equal(engine.resume('dialogue'), false, 'wrong reason leaves it paused');
+  assert.equal(engine.paused, true);
+  assert.equal(engine.resume('menu'), true);
+});
+
+check('view.toCss round-trips a logical point through the pointer path', () => {
+  const engine = makeEngine();
+  const rect = { left: 40, top: 20, width: engine.view.cssWidth, height: engine.view.cssHeight };
+  const css = engine.view.toCss(640, 360, rect);
+  assert.ok(Math.abs(css.x - (40 + 640)) < 1e-6, `css.x=${css.x}`);
+  assert.ok(Math.abs(css.y - (20 + 360)) < 1e-6, `css.y=${css.y}`);
+  const back = engine.view.toLogicalFromCss(css.x, css.y, rect);
+  assert.ok(Math.abs(back.x - 640) < 1e-6 && Math.abs(back.y - 360) < 1e-6, 'round trip');
+  assert.equal(engine.view.contains(1279, 719), true);
+  assert.equal(engine.view.contains(1280, 719), false);
+  assert.deepEqual(engine.view.logicalRect(), { x: 0, y: 0, width: 1280, height: 720 });
+});
+
+// ---------------------------------------------------------------------------
+// Integration: the demo game itself
+// ---------------------------------------------------------------------------
+
+check('the demo farm boots, renders and plays a whole day headlessly', () => {
+  const canvas = makeCanvas({ parentWidth: 2560, parentHeight: 1440 });
+  const savedGetElementById = doc.getElementById;
+  const savedDocumentElement = doc.documentElement;
+  doc.getElementById = (id) => (id === 'game' ? canvas : null);
+  doc.documentElement = { setAttribute() {} };
+
+  try {
+    const game = mainModule.startGame({ canvas });
+    assert.ok(game && game.world && game.player && game.camera, 'startGame() must hand back the farm handle');
+    const engine = game.engine;
+    const { world, player } = game;
+    assert.ok(world.terrainCanvas, 'terrain was never pre-rendered');
+    // Worked ground is no longer a tile value, so "the farm is not empty" is now a statement about the
+    // entity dictionaries: `terrainFeatures` holds the `HoeDirt`, the crops stand in it, and the
+    // Phase 12 scatter plants `Tree`/`Grass` features on the grass tiles around the plot.
+    assert.ok(world.terrainFeatures.size > 0, 'the farm has no tilled ground');
+    assert.ok(world.objects.size > 0, 'the farm has no props');
+    assert.ok(
+      [...world.terrainFeatures.values()].every(
+        (f) => f instanceof mainModule.HoeDirt || f instanceof mainModule.Tree || f instanceof mainModule.Grass,
+      ),
+      'a terrain feature is not HoeDirt, Tree or Grass',
+    );
+    assert.ok(
+      [...world.terrainFeatures.values()].some((f) => f instanceof mainModule.Tree),
+      'the Phase 12 scatter planted no trees',
+    );
+    assert.ok(
+      [...world.terrainFeatures.values()].some((f) => f instanceof mainModule.Grass),
+      'the Phase 12 scatter planted no grass',
+    );
+    assert.ok(
+      [...world.terrainFeatures.values()].some((d) => d.crop != null),
+      'the starting plot has nothing planted in it',
+    );
+    assert.equal(world.isSolid(62, 40), false, 'the spawn tile must stay walkable');
+
+    // The chest beside the spawn is host wiring (the demo's own seed contents), so this is the engine
+    // suite's kind of check: it pins that `generate()` places the chest on a real tile with its
+    // contents. The spec must say `y`, not `ty` — `Chest` reads `TileLocation` as a Point (Chest.cs
+    // L233), and a `ty` key silently lands the chest on tile (64, undefined), where nothing can ever
+    // reach it.
+    const chest = world.chest;
+    assert.ok(chest instanceof mainModule.Chest, 'the farm must place a Chest beside the spawn');
+    assert.equal(chest.tx, 64, 'the chest should sit two tiles east of the spawn');
+    assert.equal(chest.ty, 40, 'the chest must share the spawn row — the tile spec needs `y`, not `ty`');
+    assert.equal(world.getObjectAt(64, 40), chest, 'the chest must live in the objects dictionary at its tile');
+    assert.equal(chest.items.count, 1, 'the chest should start with one stack');
+    assert.equal(chest.items.items[0].stack, 3, 'that stack should hold 3 parsnips');
+
+    // The farmer is a ported `Farmer` living inside a ported `GameLocation`. That changes who registers
+    // with the engine: `Game1.Update` ticks `currentLocation`, which ticks `updateCharacters`, so the
+    // engine owns the location and the location owns the farmer — and the farmer is drawn by
+    // `GameLocation.draw`, which depth-sorts it against the trees, rather than by its own layer.
+    assert.ok(player instanceof mainModule.Farmer, 'the farmer should extend Farmer');
+    assert.ok(player instanceof mainModule.Character, 'the farmer should extend Character');
+    assert.ok(world instanceof mainModule.GameLocation, 'the farm should extend GameLocation');
+    assert.equal(engine.systems.includes(world), true, 'the location is not registered as an Updatable');
+    assert.equal(
+      engine.systems.includes(player),
+      false,
+      'the farmer must be driven through the location, not registered directly',
+    );
+    assert.equal(world.characters.includes(player), true, 'the farmer is not in world.characters');
+    assert.equal(
+      engine.drawLayers.includes(player),
+      false,
+      'the farmer must not have its own draw layer any more',
+    );
+    assert.equal(player.facingDirection, mainModule.FACING.DOWN);
+    // Phase 11.0: the sim runs at the source's own 64 px tiles, so the spawn numbers are the
+    // source's: `centerOnTile` gives `(62.5 * 64 - 32, 40.5 * 64 - 32)`, and the farmer's box is
+    // the source's 48x32 (Character.cs L1355), centred on the tile.
+    assert.deepEqual(player.position, { x: 3968, y: 2560 }, 'the spawn should centre the box on tile 62,40');
+    assert.deepEqual(player.getBoundingBox(), { x: 3976, y: 2576, width: 48, height: 32 });
+    assert.deepEqual(player.tile, { x: 62, y: 40 });
+    assert.deepEqual(player.feetTile(), { tx: 62, ty: 40 });
+    assert.equal(player.isMoving(), false, 'a spawned farmer should not be mid-step');
+
+    const engineErrors = [];
+    engine.on('error', ({ where, error }) => engineErrors.push(`${where}: ${error && error.message}`));
+
+    // ---- the title card -----------------------------------------------------------------------
+    //
+    // Not a port — `Game1.NewTitleScreen` is a menu, and menus are out of scope — but it is the host's one
+    // screen, and every rule it has is an assertion: the farm renders and does not tick, the card owns the
+    // keyboard, and the press that lifts it does not also swing the tool.
+    assert.equal(game.state.screen, 'title', 'a fresh game should open on the title card');
+    assert.equal(engine.paused, true, 'the title card must hold the engine paused');
+    assert.equal(
+      engine.gameMode,
+      GameEngine.GameMode.Title,
+      'the boot phase is titleScreenGameMode until the card lifts (Game1.cs L300)',
+    );
+
+    // startGame() started the loop before this check could claim it, so restart under this token.
+    engine.stop();
+    own(engine);
+    engine.start();
+
+    drive(engine, 3);
+    assert.equal(engine.ticks, 0, 'the farm ticked behind the title card');
+    const card = engine._bufferSurfaces.get('ui').ctx.calls.fillText.map((call) => call[0]);
+    assert.ok(card.some((text) => /FARM DEMO/.test(text)), 'the card never drew its own name');
+    assert.ok(card.some((text) => /to begin/.test(text)), 'the card never said how to start');
+    assert.equal(
+      card.includes('PAUSED'),
+      false,
+      'the pause card showed behind the title card — `paused` is not the same as the player pausing',
+    );
+    assert.equal(
+      card.some((text) => /^Day \d+$/.test(text)),
+      false,
+      'the day/time HUD painted itself over a title screen',
+    );
+
+    keys.down('F3');
+    assert.equal(engine.showFps, false, 'a hotkey reached the game through the title card');
+    keys.up('F3');
+
+    keys.down('Enter');
+    keys.up('Enter');
+    assert.equal(game.state.screen, 'playing', 'Enter on the card should start the game');
+    assert.equal(engine.paused, false, 'dismissing the card did not resume the farm');
+    assert.equal(
+      engine.gameMode,
+      GameEngine.GameMode.Playing,
+      'dismissing the card did not reach playingGameMode (Game1.cs L306)',
+    );
+    assert.equal(
+      engine.input.wasKeyPressed('Enter'),
+      false,
+      'the dismissal key also reached the polling edge, so the farmer would take it a second time',
+    );
+
+    drive(engine, 2);
+    assert.ok(engine.ticks > 0, 'the farm stayed frozen after the card lifted');
+    assert.equal(player.usingTool, false, 'the key that lifted the card also swung the tool');
+
+    // The same dismissal by mouse. A key is consumed by the raw listener and never appears as a press, but a
+    // click is recorded by the engine's own pointer listener before the card lifts, so the first playing
+    // frame has to drop it — otherwise the click that starts the game also tills the tile under the cursor.
+    game.showTitle();
+    drive(engine, 1);
+    assert.equal(engine.paused, true, 'the card went back up without pausing the engine');
+    const poke = {
+      clientX: 12,
+      clientY: 12,
+      pointerType: 'mouse',
+      button: 0,
+      buttons: 1,
+      pointerId: 1,
+      isPrimary: true,
+      preventDefault() {},
+    };
+    // A right-click is a cancel in every other screen this project will have, so it must not mean
+    // "new game". Released on the window for the same reason the poke's release is: a stuck right
+    // button would take the edge off every later click.
+    canvas.dispatch('pointerdown', { ...poke, button: 2, buttons: 2 });
+    assert.equal(game.state.screen, 'title', 'a right-click started a new game');
+    const cancel = new Event('pointerup');
+    Object.assign(cancel, poke, { button: 2, buttons: 0 });
+    win.dispatchEvent(cancel);
+    drive(engine, 1);
+
+    canvas.dispatch('pointerdown', poke);
+    assert.equal(game.state.screen, 'playing', 'a click on the card should start the game');
+    drive(engine, 1);
+    assert.equal(player.usingTool, false, 'the click that lifted the card also opened a tool hold');
+    // Up goes on the window, not the canvas: `InputManager` listens for `pointerdown` on the canvas so a press
+    // outside the farm is ignored, and for `pointerup` on the target so a release over the browser chrome still
+    // counts (L218-221). Leaving the button held here would poison every later click check, because the edge
+    // model needs the button to have actually come up.
+    const lift = new Event('pointerup');
+    Object.assign(lift, poke, { buttons: 0 });
+    win.dispatchEvent(lift);
+    drive(engine, 1);
+    assert.equal(engine.input.mouseLeftDown, false, 'the poke never released the left button');
+
+    // From here on the harness runs the farm as a playing game. `start()` is idempotent, and this call only
+    // states the phase the card left the engine in.
+    engine.start(GameEngine.GameMode.Playing);
+
+    drive(engine, 90);
+    assert.ok(engine.ticks > 80, `engine.ticks=${engine.ticks}`);
+    assert.ok(world.clock > 6 * 60, `clock=${world.clock}`);
+    assert.ok(canvas._ctx.calls.drawImage.length > 0, 'nothing was ever blitted to the visible canvas');
+    // The HUD paints into the 'ui' buffer, not the visible canvas, so check that surface directly.
+    const ui = engine._bufferSurfaces.get('ui');
+    assert.ok(ui && ui.ctx.calls.fillText.length > 0, "the 'ui' buffer never got any HUD text");
+    assert.ok(engine._bufferSurfaces.get('world').ctx.calls.drawImage.length > 0, 'the terrain blit never ran');
+    assert.deepEqual(engineErrors, [], `engine errors: ${engineErrors.join('; ')}`);
+
+    // Work the tile the farmer faces: a hotkey-free, polling-driven action through the real system.
+    //
+    // A swing is no longer instantaneous, so *when* the frames are spent is part of the assertion. `Tool
+    // .beginUsing` (Tool.cs L632-636) looks at a stone tool — `upgradeLevel` 0, i.e. everything the demo
+    // starts with — ends the hold on the spot via `EndUsingTool`, and `Tool.endUsing`'s `animateOnce` is what
+    // *starts* the animation, whose third frame runs `Farmer.useTool` 190 ms later (`FarmerSprite.cs`
+    // L1267-1274). So for a stone hoe it is the **press** that puts the tool in motion, the release is a no-op
+    // (`endUsing` cleared `canReleaseTool` at L570), and the tile does not change until the swing clock passes
+    // `fireAt`.
+    player.reset();
+    const facing = player.facingTile();
+    keys.down('Space');
+    drive(engine, 1);
+    assert.equal(player.usingTool, true, 'Space did not open a tool hold');
+    assert.ok(player.toolSwing, 'a stone tool should start its swing on the press, not the release');
+    assert.equal(
+      world.getTerrainFeatureAt(facing.tx, facing.ty),
+      null,
+      'the hoe tilled before its animation reached the use frame',
+    );
+    keys.up('Space');
+    drive(engine, 6); // ~100 ms in: wind-up and swipe frames, still nothing on the ground
+    assert.equal(
+      world.getTerrainFeatureAt(facing.tx, facing.ty),
+      null,
+      'the swing landed more than 90 ms early',
+    );
+    drive(engine, 9); // past the 190 ms use frame
+    // Tilling adds a `HoeDirt` to the location rather than rewriting the map tile, which is how the
+    // shipped game does it: `GameLocation.terrainFeatures` owns worked ground (HoeDirt.cs), so the map
+    // under the hoe is untouched.
+    const tilled = world.getTerrainFeatureAt(facing.tx, facing.ty);
+    assert.ok(
+      tilled instanceof mainModule.HoeDirt,
+      `Space did not till the facing tile ${JSON.stringify(facing)}: ${player.message}`,
+    );
+    assert.equal(tilled.state, mainModule.DIRT_STATE.DRY, 'freshly tilled ground must start dry');
+    assert.equal(tilled.tile.x, facing.tx, 'the dirt does not know which tile it is on');
+    // Energy is `Farmer.stamina` (L532) now, spent inside `Hoe.DoFunction` at L56-59 — `2 * power` with the
+    // power the swing *started* with, so a stone hoe costs 2 whether or not the key was held.
+    assert.ok(player.stamina < player.maxStamina, 'tilling cost no energy');
+    assert.ok(Math.abs(player.maxStamina - player.stamina - 2) < 1e-9, 'a hoe swing did not cost 2 stamina');
+    assert.equal(player.usingTool, true, 'the swing is still animating after the tool hits');
+    drive(engine, 22); // the 475 ms animation ends, and frame 70's behavior gives movement back
+    assert.equal(player.usingTool, false, 'the swing never released the farmer');
+    assert.equal(player.canMove, true, 'Farmer.canMoveNow (L6789) did not run at the end of the swing');
+    assert.deepEqual(facing, { tx: 62, ty: 41 }, 'the spawn should face the tile directly south of it');
+
+    // Walking (Phase 3): the polled key goes through `setMoving(4)` into `movementDirections`, the
+    // chain in `MovePosition` turns it into a step measured from the `speed` stat, and the bounding
+    // box is what collides. Walking is stat 2 (`Farmer.cs` L9134) => `2 * 0.066` source px per ms,
+    // and since Phase 11.0 the sim *is* the source's 64 px-tile scale: 0.132 sim px/ms ~ 132 px/s.
+    player.reset();
+    const start = { ...player.position };
+    const walkStep = player.getMovementSpeed(1000 / 60);
+    keys.down('ArrowDown');
+    drive(engine, 1);
+    assert.deepEqual(
+      player.movementDirections,
+      [mainModule.FACING.DOWN],
+      'the held key never reached movementDirections',
+    );
+    drive(engine, 59);
+    keys.up('ArrowDown');
+    drive(engine, 1);
+    const walked = player.position.y - start.y;
+    // Tolerance: the polling order gives one frame past the release (61 steps, not 60), which at
+    // 64 px tiles is a whole 2.2 px — the 16 px era's `1.2` absorbed its 0.55 px overshoot the
+    // same way, so the tolerance scales with the tile.
+    assert.ok(Math.abs(walked - 60 * walkStep) < 1.2 * mainModule.PIXEL_ZOOM, `walked ${walked}, expected ${60 * walkStep}`);
+    // Sanity range, scaled with the tiles: ~132 sim px (a touch over two tiles) in one second.
+    assert.ok(walked > 120 && walked < 144, `walking south moved ${walked.toFixed(2)} px in one second`);
+    assert.equal(player.position.x, start.x, 'walking south drifted sideways');
+    assert.equal(player.facingDirection, mainModule.FACING.DOWN, 'walking south should face south');
+    assert.equal(player.isMoving(), false, 'releasing the key must clear the direction flags');
+    assert.deepEqual(player.movementDirections, [], 'releasing the key must empty movementDirections');
+    // Collision is the location's question now, and `GameLocation.isCollidingPosition` only tests corners
+    // the character has not stood on yet — so probing the farmer's *current* box would answer `false` no
+    // matter what it overlapped. Ask about the ground it just walked over plus one more step: still clear.
+    const standing = player.getBoundingBox();
+    assert.equal(
+      // 2.25 tiles below the box top — the same tile probe the 16 px era's `+ 36` made, at 64 px tiles.
+      world.isCollidingPosition({ ...standing, y: standing.y + 2.25 * mainModule.SIM_TILE }, player),
+      false,
+      'a step left solid tiles under the path it just took',
+    );
+    // And a box sitting on a tile the farm itself calls solid must always collide: none of its corners are
+    // ones the farmer already stands on, so the current-corner skip cannot save it.
+    let solidTile = null;
+    scan: for (let ty = 0; ty < world.height; ty++) {
+      for (let tx = 0; tx < world.width; tx++) {
+        if (world.isSolid(tx, ty)) {
+          solidTile = { tx, ty };
+          break scan;
+        }
+      }
+    }
+    assert.ok(solidTile, 'this farm has nothing solid on it at all');
+    assert.equal(
+      // The farmer's own box (48x32 at 64 px tiles), planted a few px inside the solid tile —
+      // every corner lands on it, so the current-corner skip cannot save the farm.
+      world.isCollidingPosition(
+        {
+          x: solidTile.tx * mainModule.SIM_TILE + 8,
+          y: solidTile.ty * mainModule.SIM_TILE + 8,
+          width: 48,
+          height: 32,
+        },
+        player,
+      ),
+      true,
+      `the ported collision ignored the solid tile at ${solidTile.tx},${solidTile.ty}`,
+    );
+    assert.equal(
+      player.facingTile().ty,
+      player.feetTile().ty + 1,
+      'the faced tile should stay exactly one tile south of the tile underfoot',
+    );
+
+    // Running is a stat swap, not a multiplier: Shift sets `speed = 5` (L9130) through
+    // `checkForRunButton`, so the same key hold covers 2.5x the ground.
+    player.reset();
+    const runStart = { ...player.position };
+    keys.down('ShiftLeft');
+    drive(engine, 1);
+    assert.equal(player.running, true, 'Shift did not set Farmer.running');
+    assert.equal(player.speed, 5, 'running should set speed = 5 (Farmer.cs L9130)');
+    const runStep = player.getMovementSpeed(1000 / 60);
+    keys.down('ArrowDown');
+    drive(engine, 60);
+    keys.up('ArrowDown');
+    keys.up('ShiftLeft');
+    drive(engine, 2);
+    const ran = player.position.y - runStart.y;
+    assert.ok(Math.abs(ran - 60 * runStep) < 2.2 * mainModule.PIXEL_ZOOM, `ran ${ran}, expected ${60 * runStep}`);
+    // 60 frames at stat 5 = `5 * 0.066` px/ms over ~1000 ms = ~330 sim px at the source's 64 px tiles.
+    assert.ok(ran > 312 && ran < 352, `running south moved ${ran.toFixed(2)} px, expected ~330`);
+    assert.ok(ran > walked * 2.4, `run ${ran.toFixed(2)}px should be 2.5x walk ${walked.toFixed(2)}px`);
+    assert.equal(player.running, false, 'releasing Shift should stop running');
+    assert.equal(player.speed, 2, 'stopping running should restore the walk stat');
+
+    // Diagonals: `MovePositionImpl` steps every held direction in the same frame (it returns false
+    // after moving, L8643), and `getMovementSpeed` has already applied the source's 0.707 factor
+    // (L8114), so each axis covers 70.7% of the straight rate rather than half of it.
+    player.reset();
+    const diagStart = { ...player.position };
+    keys.down('ArrowDown');
+    keys.down('ArrowRight');
+    drive(engine, 1);
+    assert.deepEqual(
+      player.movementDirections,
+      [mainModule.FACING.DOWN, mainModule.FACING.RIGHT],
+      'both keys are held, so both are in the list, newest first (L6915)',
+    );
+    assert.equal(player.isDiagonal(), true, 'two directions is the source diagonal test (L8112)');
+    const diagStep = player.getMovementSpeed(1000 / 60);
+    assert.ok(Math.abs(diagStep - walkStep * 0.707) < 1e-12, `${diagStep} vs ${walkStep * 0.707}`);
+    drive(engine, 59);
+    keys.up('ArrowDown');
+    keys.up('ArrowRight');
+    drive(engine, 1);
+    const diagX = player.position.x - diagStart.x;
+    const diagY = player.position.y - diagStart.y;
+    assert.ok(Math.abs(diagX - 60 * diagStep) < 1.2 * mainModule.PIXEL_ZOOM, `east moved ${diagX}, expected ${60 * diagStep}`);
+    assert.ok(Math.abs(diagX - diagY) < 1e-9, `axes disagree: ${diagX} vs ${diagY}`);
+    assert.ok(diagX < walked, 'a diagonal must be slower per axis than a straight walk');
+    assert.ok(diagX > walked * 0.68, '...but by the 0.707 factor, not by a half');
+    assert.equal(player.facingDirection, mainModule.FACING.RIGHT, 'a horizontal key wins a diagonal');
+    assert.deepEqual(player.movementDirections, [], 'releasing both keys empties the list');
+
+    // The shoreline has to hold, which is a real question in this port and not an obvious one:
+    // `GameLocation.isCollidingPosition` answers "not colliding" for a box that has left the map
+    // (L2502-2513), and its tile corners truncate toward zero like C# integer division, so a box a pixel
+    // off the top is still tested against row 0. The only thing between the farmer and the void is an
+    // edge tile marked impassable, exactly as the shipped farm maps are built. Sprint north-west for two
+    // seconds and stay on the farm.
+    player.centerOnTile(6, 6);
+    keys.down('ShiftLeft');
+    keys.down('ArrowUp');
+    keys.down('ArrowLeft');
+    drive(engine, 120);
+    keys.up('ArrowUp');
+    keys.up('ArrowLeft');
+    keys.up('ShiftLeft');
+    drive(engine, 2);
+    const edgeBox = player.getBoundingBox();
+    assert.equal(world.isSolid(0, 0), true, 'the farm edge must be impassable ground');
+    assert.equal(world.isSolid(1, 1), false, 'and it must be one tile of edge, not a dead border zone');
+    assert.ok(edgeBox.x > 0 && edgeBox.y > 0, `the farmer walked off the map at ${JSON.stringify(edgeBox)}`);
+    assert.ok(
+      player.tile.x >= 1 && player.tile.y >= 1,
+      `the shoreline did not hold: ended up on tile ${player.tile.x},${player.tile.y}`,
+    );
+
+    // `F4` flips the `Character.draw` overlay (Phase 14 moved it off `B`, which is the blacksmith's
+    // now), so the world buffer must contain the box fill in sim pixels — the base class's own
+    // Drawable path, not the placeholder art.
+    keys.down('F4');
+    drive(engine, 1);
+    keys.up('F4');
+    drive(engine, 2);
+    const box = player.getBoundingBox();
+    const fills = engine._bufferSurfaces.get('world').ctx.calls.fillRect;
+    assert.ok(
+      fills.some((c) => c[0] === box.x && c[1] === box.y && c[2] === box.width && c[3] === box.height),
+      `the bounding box ${JSON.stringify(box)} was never filled on the world buffer`,
+    );
+    keys.down('F4');
+    drive(engine, 1);
+    keys.up('F4');
+    assert.equal(player.debugBoxes, false, 'F4 should toggle the overlay back off');
+
+    // Click-to-work must target the HOVERED tile, not the faced one. The pointer arrives through the
+    // real event path: world point -> logical screen point (camera) -> CSS px (view) -> client px.
+    //
+    // The tool here is the watering can rather than the hoe, because a click and a face are now hard to tell
+    // apart with a hoe: `Hoe.DoFunction` leaves an existing `HoeDirt` alone (HoeDirt.cs L743-751 answers false,
+    // which is the shipped game's rule that a hoe will not smooth its own dirt back over), so swinging at
+    // either tile would change nothing. Water is visible on exactly the tile the swing reached.
+    player.reset();
+    drive(engine, 45); // let the camera smooth back onto the farmer before aiming at it
+    const click = { tx: 63, ty: 41 }; // diagonally adjacent: reachable, and never the faced tile
+    world.setTerrainFeature(new mainModule.HoeDirt(mainModule.DIRT_STATE.DRY, world), click.tx, click.ty);
+    world.setTerrainFeature(new mainModule.HoeDirt(mainModule.DIRT_STATE.DRY, world), 62, 41);
+    player.selectTool('can');
+    canvas._rect = { left: 0, top: 0, width: engine.view.cssWidth, height: engine.view.cssHeight };
+    engine.input.invalidateCanvasRect();
+    // Phase 11.0: the tile centre is sim px; the pointer path works in logical px, so subtract the
+    // camera (sim) and scale the view down by VIEW_SCALE — the exact inverse of `logicalToWorld`.
+    const screen = {
+      x: (click.tx * mainModule.SIM_TILE + mainModule.SIM_TILE / 2 - game.camera.x) * mainModule.VIEW_SCALE,
+      y: (click.ty * mainModule.SIM_TILE + mainModule.SIM_TILE / 2 - game.camera.y) * mainModule.VIEW_SCALE,
+    };
+    const css = engine.view.toCss(screen.x, screen.y, canvas._rect);
+    const pointer = {
+      clientX: css.x,
+      clientY: css.y,
+      pointerType: 'mouse',
+      button: 0,
+      pointerId: 1,
+      isPrimary: true,
+      preventDefault() {},
+    };
+    canvas.dispatch('pointerenter', pointer); // `mouse.inside` only turns on when the pointer enters
+    canvas.dispatch('pointermove', pointer);
+    drive(engine, 1);
+    canvas.dispatch('pointerdown', { ...pointer, buttons: 1 });
+    drive(engine, 1); // the press: `beginUsing` runs, the can goes into its charge pose
+    assert.equal(player.usingTool, true, 'a click did not open a tool hold');
+    assert.equal(
+      world.getTerrainFeatureAt(click.tx, click.ty).state,
+      mainModule.DIRT_STATE.DRY,
+      'the click watered before the pour animation ran',
+    );
+    canvas.dispatch('pointerup', { ...pointer, buttons: 0 });
+    drive(engine, 14); // the release starts `animateOnce(164..188)`; its use frame is 175 ms in
+    const watered = world.getTerrainFeatureAt(click.tx, click.ty);
+    assert.equal(
+      watered.state,
+      mainModule.DIRT_STATE.WATERED,
+      `clicking the tilled tile at ${click.tx},${click.ty} did not water it: ${player.message}`,
+    );
+    assert.equal(
+      watered.tile.x,
+      click.tx,
+      'the dirt that got watered is not the dirt that was clicked',
+    );
+    assert.equal(
+      world.getTerrainFeatureAt(62, 41).state,
+      mainModule.DIRT_STATE.DRY,
+      'the click fell back to the faced tile instead of the hovered one',
+    );
+    assert.equal(
+      player.wateringCan.waterLeft,
+      player.wateringCan.waterCanMax - 1,
+      'the can did not spend exactly the power it swung with (WateringCan.cs L189-192)',
+    );
+    assert.deepEqual(player.facingTile(), { tx: 62, ty: 41 }, 'the faced tile should still be straight south at the spawn');
+
+    // Escape is a raw hotkey: it must work while every system is skipped.
+    keys.down('Escape');
+    drive(engine, 1);
+    keys.up('Escape');
+    assert.equal(engine.paused, true, 'Escape did not pause');
+    const frozen = world.clock;
+    drive(engine, 30);
+    assert.equal(world.clock, frozen, 'the clock advanced while paused');
+    keys.down('Escape');
+    drive(engine, 1);
+    keys.up('Escape');
+    assert.equal(engine.paused, false, 'Escape did not resume');
+
+    // P pauses too, and the suite pins it because the bug it fixes is invisible from the game: the raw
+    // listener drops any code missing from `HOTKEY_CODES` before the switch, so a case without an entry
+    // there is dead code — which is exactly how `KeyP` shipped for a phase without ever pausing.
+    keys.down('KeyP');
+    drive(engine, 1);
+    keys.up('KeyP');
+    assert.equal(engine.paused, true, 'P did not pause');
+    keys.down('KeyP');
+    drive(engine, 1);
+    keys.up('KeyP');
+    assert.equal(engine.paused, false, 'P did not resume');
+
+    // Zoom keys must actually move the view. This shipped broken twice: first because integer zoom
+    // floored every request to `min(floor(n), floor(fit))`, pinning the scale in windows that fit between
+    // one and two whole art pixels; then because resizing the *canvas* was mistaken for zooming, which
+    // letterboxed the stage instead of changing the view. Zoom is field of view now: the canvas keeps
+    // covering the parent and the visible world — `world.viewport`, the culling window the location draws
+    // against — is what grows and shrinks. Stub parent is 2560x1440, so the fit is exactly 2 and the
+    // default view is the authored 1280x720 of the farm.
+    const view = engine.view;
+    // Enough of a context for `beginHud`, which saves, pins an absolute transform and hands back the area.
+    const hudTransforms = [];
+    const hudCtx = {
+      save() {},
+      setTransform(a, b, c, d, e, f) { hudTransforms.push([a, b, c, d, e, f]); },
+      restore() {},
+    };
+    const fitScale = view.fitScale;
+    assert.ok(Math.abs(view.scale - 2) < 1e-6, `the fit of a 2560x1440 parent should be 2, got ${view.scale}`);
+    assert.ok(
+      Math.abs(view.cssWidth - 2560) < 1 && Math.abs(view.cssHeight - 1440) < 1,
+      `the canvas must cover its parent before zooming (${view.cssWidth}x${view.cssHeight})`,
+    );
+    const defaultView = { width: world.viewport.width, height: world.viewport.height };
+    // Phase 11.0: the culling window is handed over in sim px — the authored 1280x720 logical view
+    // at `PIXEL_ZOOM` — so the default visible world is 5120x2880 sim px.
+    assert.deepEqual(
+      defaultView,
+      { width: 1280 * mainModule.PIXEL_ZOOM, height: 720 * mainModule.PIXEL_ZOOM },
+      'unexpected default visible world',
+    );
+
+    keys.down('Minus');
+    keys.up('Minus');
+    drive(engine, 1);
+    assert.ok(
+      world.viewport.width > defaultView.width * 1.15 && world.viewport.height > defaultView.height * 1.15,
+      `Minus did not widen the view (${world.viewport.width}x${world.viewport.height})`,
+    );
+    assert.ok(
+      Math.abs(view.cssWidth - 2560) < 1 && Math.abs(view.cssHeight - 1440) < 1,
+      'zooming out must not shrink the canvas — the stage has to stay covered',
+    );
+    const zoomedOut = { width: world.viewport.width, height: world.viewport.height, scale: view.scale };
+
+    keys.down('Equal');
+    keys.up('Equal');
+    drive(engine, 1);
+    assert.ok(
+      world.viewport.width < zoomedOut.width - 1e-6 && view.scale > zoomedOut.scale + 1e-6,
+      `Equal did not bring the world closer (${world.viewport.width}x${world.viewport.height})`,
+    );
+
+    // The whole range has to travel, not just one step: the ceiling and the floor are where the first
+    // bug lived, so press until both ends stop moving and check the extremes are where they belong.
+    for (let i = 0; i < 12; i++) {
+      keys.down('Equal');
+      keys.up('Equal');
+      drive(engine, 1);
+    }
+    // `ZOOM_MAX` in main.js; the range is pinned here rather than imported so retuning it is a decision.
+    const maxZoom = view.scale / fitScale;
+    assert.ok(Math.abs(maxZoom - 4) < 1e-6, `zoom-in ceiling is x${maxZoom.toFixed(2)}, expected x4`);
+    assert.ok(
+      Math.abs(world.viewport.width - 320 * mainModule.PIXEL_ZOOM) < 1,
+      `at the ceiling the view should be 320 logical px (1280 sim px) wide, got ${world.viewport.width}`,
+    );
+    assert.ok(
+      Math.abs(view.cssWidth - 2560) < 1,
+      'the canvas still fills the parent at the ceiling, so zooming in is not a resize',
+    );
+
+    // The bug this pins: at `x4` the visible world is 320x180 logical px, and every buffer used to be
+    // sized with it, so the HUD was rasterised inside that strip and then magnified by `k` on the way to
+    // the screen. The demo declares `ui` as `resolution: 'native'`, so only the world surfaces follow the
+    // zoom now.
+    const surface = (id) => engine._ensureBuffer(id).canvas;
+    assert.deepEqual(
+      { w: surface('world').width, h: surface('world').height },
+      { w: view.logicalWidth, h: view.logicalHeight },
+      'the world surface is the zoomed view, which is what magnifies the farm',
+    );
+    assert.deepEqual(
+      { w: surface('ui').width, h: surface('ui').height },
+      { w: view.bufferWidth, h: view.bufferHeight },
+      `the ui surface must stay at the canvas resolution at x4, got ${surface('ui').width}x${surface('ui').height}`,
+    );
+    assert.ok(
+      Math.abs(surface('ui').width / surface('world').width - view.k) < 1e-9,
+      `the two surfaces differ by the composite upscale (${view.k}) that used to blur the HUD`,
+    );
+
+    for (let i = 0; i < 24; i++) {
+      keys.down('Minus');
+      keys.up('Minus');
+      drive(engine, 1);
+    }
+    const minZoom = view.scale / fitScale;
+    // `ZOOM_MIN` in main.js.
+    assert.ok(Math.abs(minZoom - 0.5) < 1e-6, `zoom-out floor is x${minZoom.toFixed(2)}, expected x0.5`);
+    assert.ok(
+      Math.abs(view.cssWidth - 2560) < 1 && Math.abs(view.cssHeight - 1440) < 1,
+      'and it still fills the parent at the floor',
+    );
+
+    // `0` walks it back to the authored framing.
+    keys.down('Digit0');
+    keys.up('Digit0');
+    drive(engine, 1);
+    assert.ok(Math.abs(view.scale - fitScale) < 1e-6, `Digit0 did not reset the zoom (scale ${view.scale})`);
+    assert.deepEqual(
+      { width: world.viewport.width, height: world.viewport.height },
+      defaultView,
+      'Digit0 did not restore the default visible world',
+    );
+
+    // A zoom pressed while paused must still hand the location its new window: the camera *system* is
+    // what normally calls `syncViewport`, and the engine skips systems while paused, so without the
+    // explicit sync in the hotkey the viewport would stay stale and the ground culled to the old,
+    // narrower rectangle.
+    keys.down('KeyP');
+    drive(engine, 1);
+    keys.up('KeyP');
+    for (let i = 0; i < 4; i++) {
+      keys.down('Minus');
+      keys.up('Minus');
+      drive(engine, 1);
+    }
+    assert.ok(
+      world.viewport.width > defaultView.width * 1.5,
+      `zooming while paused left the culling window at ${world.viewport.width} px`,
+    );
+    keys.down('KeyP');
+    drive(engine, 1);
+    keys.up('KeyP');
+    keys.down('Digit0');
+    keys.up('Digit0');
+    drive(engine, 1);
+    assert.deepEqual(
+      { width: world.viewport.width, height: world.viewport.height },
+      defaultView,
+      'the paused zoom round trip did not land back on the default view',
+    );
+
+    // The HUD is a CSS-pixel space on the native surface, so neither its extent nor the size of its
+    // glyphs can depend on the zoom. The multiplier `beginHud` pins is what matters: at the ceiling the
+    // world transform is `k`, and a HUD sharing it would be painted many times too big — sharing the
+    // logical buffer instead, as it used to, baked it too small and upscaled the result.
+    const hudAtDefault = mainModule.beginHud(hudCtx, engine);
+    assert.deepEqual(hudTransforms.at(-1), [view.dpr, 0, 0, view.dpr, 0, 0], 'the HUD draws in CSS px at dpr');
+    assert.deepEqual(
+      { w: hudAtDefault.w, h: hudAtDefault.h },
+      { w: view.cssWidth, h: view.cssHeight },
+      'the HUD area is the window, not the visible world',
+    );
+    for (let i = 0; i < 4; i++) {
+      keys.down('Equal');
+      keys.up('Equal');
+      drive(engine, 1);
+    }
+    const hudZoomed = mainModule.beginHud(hudCtx, engine);
+    const zoomIn = view.scale / fitScale;
+    assert.ok(
+      view.k > view.dpr * 1.5,
+      `the framing has to be deep enough that the world transform (${view.k}) differs from the HUD's (${view.dpr})`,
+    );
+    assert.deepEqual(
+      hudTransforms.at(-1),
+      [view.dpr, 0, 0, view.dpr, 0, 0],
+      `the HUD transform drifted with the zoom (x${zoomIn.toFixed(2)} -> ${JSON.stringify(hudTransforms.at(-1))})`,
+    );
+    assert.deepEqual(
+      { w: hudZoomed.w, h: hudZoomed.h },
+      { w: hudAtDefault.w, h: hudAtDefault.h },
+      'the HUD space moved with the zoom, so the panel could not keep its corner',
+    );
+    keys.down('Digit0');
+    keys.up('Digit0');
+    drive(engine, 1);
+
+    // Collapse: the clock hits 20:00, the scheduler runs the day rollover behind freezeControls.
+    // Snapshot every planted tile's phase first, so the check can prove the *night* did the growing —
+    // `GameLocation.dayUpdate` → `HoeDirt.dayUpdate` → `Crop.newDay`, with watered soil advancing and
+    // dry soil not. `world.advanceDay` no longer grows anything itself.
+    const phasesBefore = new Map();
+    for (const dirt of world.terrainFeatures.values()) {
+      if (dirt.crop) phasesBefore.set(dirt, dirt.crop.currentPhase);
+    }
+    const wateredBefore = [...world.terrainFeatures.values()].filter((d) => d instanceof mainModule.HoeDirt && d.isWatered()).length;
+    assert.ok(wateredBefore > 0, 'the starting plot has no watered soil to grow anything');
+
+    const staminaBefore = player.stamina;
+    const tankBefore = player.wateringCan.waterLeft;
+    assert.ok(staminaBefore < player.maxStamina, 'no swing spent energy, so a full bar would prove nothing');
+
+    world.clock = 20 * 60 - 0.05;
+    drive(engine, 120);
+    assert.equal(world.day, 2, 'the day never rolled over');
+    // Waking is the only thing in the demo that restores `Farmer.stamina` (Farmer.cs L532) or clears the day's
+    // `exhausted` latch (L6902-6905), so both are asserted here. The watering can is deliberately *not* topped
+    // up: a partly full tank survives the night in the shipped game unless it rains, and rain is a location
+    // property Farm Demo does not have yet.
+    assert.equal(player.stamina, player.maxStamina, 'sleeping did not restore energy');
+    assert.equal(player.exhausted, false, 'sleeping left the daily exhausted latch set');
+    assert.equal(
+      player.wateringCan.waterLeft,
+      tankBefore,
+      'the can refilled overnight, which only rain is allowed to do',
+    );
+    assert.equal(engine.freezeControls, false, 'freezeControls stayed latched after the rollover');
+    assert.deepEqual(engineErrors, [], `engine errors: ${engineErrors.join('; ')}`);
+
+    let advanced = 0;
+    for (const [dirt, phase] of phasesBefore) {
+      if (dirt.crop && dirt.crop.currentPhase > phase) advanced += 1;
+    }
+    assert.ok(advanced > 0, 'no crop advanced a phase through the real day rollover');
+    assert.ok(advanced < phasesBefore.size, 'every crop grew, so the watered check is not being applied');
+    assert.equal(
+      [...world.terrainFeatures.values()].filter((d) => d instanceof mainModule.HoeDirt && d.isWatered()).length,
+      0,
+      'soil stayed watered through the night without fertilizer',
+    );
+
+    engine.destroy();
+  } finally {
+    doc.getElementById = savedGetElementById;
+    doc.documentElement = savedDocumentElement;
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Step 5: the mine entrance — the Farm <-> Mine warps and the host's full-viewport draw pass.
+//
+// Three things are pinned here, in the order the player meets them:
+//   1. `generate()` places the 3x2 PATH warp pad at rows 2-3 of the farm's path column, and walking
+//      down off row 1 onto it dispatches the Farm -> Mine warp (host warp system, order 12 — the
+//      source checks the warp against `nextPosition` before collision, Farmer.cs L8577-8586, and
+//      the pad-overlap branch replicates the observable result one tick later).
+//   2. The mine's full-viewport draw pass: `renderer.js`'s parameterized `drawMineTiles`/`drawMineObjects`
+//      (viewport as an argument, theme from the ruleset) paint every entrance cell — once directly into
+//      a fresh recording context with exact call counts, and once through the engine's live draw seam
+//      (`SceneRenderer.renderLocation`) into the `world` buffer surface.
+//   3. The Mine -> Farm return: the directional probe against the Buildings-layer exit tile
+//      (`TILE_LADDER_UP_EXIT`, MineShaft.cs L848) fires while the farmer is pressed against the
+//      impassable ladder tile, and `WARP_LOCATION` moves him back to the farm spawn facing down
+//      (Game1.warpFarmer's explicit int-facing overload, Game1.cs L9748-9751).
+//
+// Tick math, all at the sim's 64 px tiles and the engine's 1000/60 ms step: walk is 2 * 0.066 *
+// 16.67 ~= 2.2 px/tick, run is 5 * 0.066 * 16.67 ~= 5.5 px/tick (`nextPosition` probes at the
+// `Math.ceil` of that, 3 and 6 — Farmer.js L1159-1161). The farmer's box is the source's 48x32
+// (Character.cs L1355) at offset (8, 16) inside the 64 px tile, so `centerOnTile(tx, ty)` puts the
+// box centre exactly on the tile centre: arrival (23, 8) is position {1472, 512}, and the farm
+// spawn (62, 40) is {3968, 2560} — the same numbers the farm check pins at its spawn assert.
+// ---------------------------------------------------------------------------
+
+check('the mine entrance warps both ways and renders its full viewport headlessly', () => {
+  const canvas = makeCanvas({ parentWidth: 2560, parentHeight: 1440 });
+  const savedGetElementById = doc.getElementById;
+  const savedDocumentElement = doc.documentElement;
+  doc.getElementById = (id) => (id === 'game' ? canvas : null);
+  doc.documentElement = { setAttribute() {} };
+
+  try {
+    const game = mainModule.startGame({ canvas });
+    assert.ok(
+      game && game.world && game.player && game.session,
+      'startGame() must hand back the farm handle with its session',
+    );
+    const engine = game.engine;
+    const { world, player, session } = game;
+    const mine = session.locations.get('Mine');
+    assert.ok(mine, 'the session must register the mine entrance under key "Mine"');
+
+    const engineErrors = [];
+    engine.on('error', ({ where, error }) => engineErrors.push(`${where}: ${error && error.message}`));
+
+    // startGame() started the loop before this check could claim it, so restart under this token.
+    engine.stop();
+    own(engine);
+    engine.start();
+
+    keys.down('Enter');
+    keys.up('Enter');
+    assert.equal(game.state.screen, 'playing', 'Enter on the card should start the game');
+    drive(engine, 2);
+    assert.ok(engine.ticks > 0, 'the farm stayed frozen after the card lifted');
+
+    // ---- the mine entrance ------------------------------------------------------
+    //
+    // Step 5 replaced the warp pad with a single MINE_ENTRANCE tile anchored on the path's row-2
+    // entry (FarmWorld.js L408-410): forced after the random path walk and before the scatter, so
+    // it stays walkable (FarmMap.getTile answers null for the marker) and object-free, and the
+    // column is re-derived each `generate()` rather than a seed-specific constant.
+    const entrance = world.mineEntranceTile;
+    assert.ok(entrance, 'generate() must anchor the Farm -> Mine entrance tile');
+    assert.equal(entrance.y, 2, "the entrance sits on the path's row-2 entry");
+    assert.ok(entrance.x >= 40 && entrance.x <= 52, "the entrance column is the path walk's clamped column");
+    assert.equal(world.tileAt(entrance.x, entrance.y), mainModule.TILE_TYPE.MINE_ENTRANCE, 'the tile is the entrance marker');
+    assert.equal(world.isSolid(entrance.x, entrance.y), false, 'the entrance must be walkable');
+    assert.equal(world.objectAtTile(entrance.x, entrance.y), null, 'the scatter must not plant anything on the entrance');
+
+    // ---- Farm -> Mine: stand beside the entrance and press X --------------------
+    //
+    // tryInteract (game.js L932-938) answers the press when the farmer's tile is within
+    // Chebyshev-1 of the entrance: one WARP_LOCATION moves the farmer between the registered
+    // character maps and switches the active location, so the loop is atomic
+    // (Game1.cs L9694-9721 warpCharacter). The arrival is the Mine entrance's open tile (14, 3)
+    // facing DOWN (FACING.DOWN = 2, the int-facing overload Game1.cs L9748-9751).
+    player.centerOnTile(entrance.x, entrance.y + 1);
+    keys.down('KeyX');
+    drive(engine, 1);
+    keys.up('KeyX');
+    assert.equal(session.activeLocationKey, 'Mine', 'the entrance press never warped onto the mine');
+    assert.equal(mine.characters.includes(player), true, 'the warp must move the farmer into the mine');
+    assert.equal(world.characters.includes(player), false, 'the farm must drop the farmer on the warp');
+    assert.deepEqual(player.position, { x: 896, y: 192 }, 'arrival centres the box on tile (14, 3)');
+    assert.deepEqual(player.tile, { x: 14, y: 3 }, 'the farmer must stand on the arrival tile');
+    assert.equal(player.facingDirection, mainModule.FACING.DOWN, 'the arrival faces the farmer down (explicit int facing)');
+
+    // ---- the full-viewport draw pass, painted directly --------------------------
+    //
+    // Phase 3: the mine draws through `renderer.js`'s parameterized passes — `drawMineTiles` /
+    // `drawMineObjects` take the viewport as an argument (the location stays headless), and the
+    // ruleset supplies the theme. The entrance is 30x12 = 360 cells and every one is floor or wall —
+    // no voids: the perimeter and columns are `block()` walls (sheet-less Back tiles -> the theme's
+    // wallTile), the interior is `paintStoneGround` (Back index 0 on the mine sheet -> the theme's
+    // fallbackTile). Both shapes are 'box': one fillRect + one strokeRect per cell. The `U` at
+    // (14, 2) and the pre-placed `D` at (14, 9) each add their Buildings-layer ladder badge
+    // (index 115 / 173 -> 'ladder': 5 fillRects + 2 strokeRects), so the tile pass is exactly
+    // 370 fillRects and 364 strokeRects.
+    const theme = rulesetModule.stardewDemoRuleset.theme;
+    const vp = { x: 0, y: 0, width: mine.map.layerWidth * mine.tileSize, height: mine.map.layerHeight * mine.tileSize };
+    const rctx = makeCtx();
+    rendererModule.drawMineTiles(rctx, mine, theme, vp);
+    assert.equal(rctx.calls.fillRect.length, 370, 'the mine tile pass must paint 360 boxes plus the two ladder badges');
+    assert.equal(rctx.calls.strokeRect.length, 364, '...and outline all 360 cells plus the four ladder rails');
+
+    // The objects half: the five template stones fall through to the magenta fallback badge
+    // ('box': 1 + 1 each); the entrance boulder (item "78", Mine.cs L15) is a 'rock' polygon —
+    // path calls only, which the recording context no-ops. So +5 fillRects and +5 strokeRects.
+    rendererModule.drawMineObjects(rctx, mine, theme, vp);
+    assert.equal(rctx.calls.fillRect.length, 375, 'the stone badges must paint through drawMineObjects');
+    assert.equal(rctx.calls.strokeRect.length, 369, '...outlined like every other box badge');
+
+    // ---- the same pass through the engine's live draw seam ----------------------
+    //
+    // Phase 3: the 'world' layer paints `session.activeLocation` through
+    // `SceneRenderer.renderLocation` every frame, scaled by VIEW_SCALE; the camera clamp centres the
+    // mine inside the window because the entrance (1920x768 sim px) is smaller than the view, so the
+    // cull covers all 360 cells and the buffer must receive at least the tile pass's 370 fillRects
+    // per frame.
+    const worldBuf = engine._bufferSurfaces.get('world').ctx;
+    const before = worldBuf.calls.fillRect.length;
+    drive(engine, 3);
+    assert.ok(
+      worldBuf.calls.fillRect.length - before >= 370,
+      'the engine draw seam never routed the mine tiles into the world buffer',
+    );
+
+    // ---- Mine -> Farm: the M toggle ---------------------------------------------
+    //
+    // From the entrance hall, KeyM climbs out to the farm and lands on the tile below the entrance
+    // facing up (game.js L522-526) — the same landing the entrance's U arm warps to
+    // (ruleset/commands.js CHECK_ACTION), symmetric with the X arrival below U facing down. The
+    // toggle is a raw hotkey listener, so it fires on the keydown with no frame to drive; the leg
+    // is one atomic WARP_LOCATION (Game1.cs L9694-9721 warpCharacter): character-map move, key
+    // switch, tile, facing.
+    keys.down('KeyM');
+    keys.up('KeyM');
+    assert.equal(session.activeLocationKey, 'Farm', 'the M toggle never climbed back out of the mine');
+    assert.equal(world.characters.includes(player), true, 'the return warp must move the farmer back to the farm');
+    assert.equal(mine.characters.includes(player), false, 'the mine must drop the farmer on the return');
+    assert.deepEqual(player.position, { x: entrance.x * 64, y: 3 * 64 }, 'the return lands below the entrance tile');
+    assert.deepEqual(player.tile, { x: entrance.x, y: entrance.y + 1 }, 'the farmer stands one tile below the entrance');
+    assert.equal(player.facingDirection, mainModule.FACING.UP, 'the return warp faces the farmer up (explicit int facing)');
+
+    assert.deepEqual(engineErrors, [], `engine errors: ${engineErrors.join('; ')}`);
+
+    engine.destroy();
+  } finally {
+    doc.getElementById = savedGetElementById;
+    doc.documentElement = savedDocumentElement;
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Step 5 (plan L111/L244): the headless render pass covers MineShaft too. The generated levels
+// share the entrance's draw path — `drawMineTiles`/`drawMineObjects` are generic over any location
+// carrying a compiled mine map — so every template family (standard, %5 elevator, %10 rest, L120
+// bottom, >120 standard) must paint every cell with no thrown calls. `GameLocation` gives every
+// location the 64-px sim tile (L238), so the viewport below covers each whole map and the cull
+// cannot silently drop cells.
+// ---------------------------------------------------------------------------
+
+check('every MineShaft template family renders through the host draw pass', () => {
+  const { factories, theme } = rulesetModule.stardewDemoRuleset;
+  for (const level of [1, 5, 10, 120, 121]) {
+    const shaft = factories.createMineShaft(level);
+    assert.ok(shaft.map, `createMineShaft(${level}) must compile a template map`);
+    const vp = { x: 0, y: 0, width: shaft.map.layerWidth * shaft.tileSize, height: shaft.map.layerHeight * shaft.tileSize };
+    const rctx = makeCtx();
+    rendererModule.drawMineTiles(rctx, shaft, theme, vp);
+    rendererModule.drawMineObjects(rctx, shaft, theme, vp);
+    const cells = shaft.map.layerWidth * shaft.map.layerHeight;
+    // Every cell is floor or wall — both 'box' shapes: one fillRect + one strokeRect. The exit
+    // ladder (115) and elevator (112) cells paint through their own descriptors (at least one
+    // fillRect each), and every stone adds its fallback badge (1 + 1), so the totals are bounded
+    // below by cells + stones. A void cell or a thrown descriptor would drop below the bound.
+    // (The %10 rest floor and L120 bottom carry zero stones by design — verdict 2 — so the bound
+    // uses the actual object count, never a hardcoded one.)
+    assert.ok(
+      rctx.calls.fillRect.length >= cells + shaft.objects.size,
+      `level ${level}: ${rctx.calls.fillRect.length} fillRects for ${cells} cells + ${shaft.objects.size} stones`,
+    );
+    assert.ok(
+      rctx.calls.strokeRect.length >= cells + shaft.objects.size,
+      `level ${level}: every painted cell and stone must be outlined too`,
+    );
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Phase 1 Step 6: engine-extraction regression tests.
+//
+// Each check pins one behaviour the Phase 1 extraction introduced or fixed, so a future refactor
+// of `engine/` cannot silently undo it:
+//   1. `resize(width, height)` honours explicit sizes instead of dropping them for a measured rect.
+//   2. `destroy()` takes every window listener back down (the anonymous-resize leak).
+//   3. `rebind()` keeps track-all polling intact and registers expanded codes in tracked mode.
+//   4. Single-letter codes expand to `KeyboardEvent.code` form — the demo's Examine `KeyC` path.
+//   5. Camera / Particles / math / hudHelpers import and run headlessly, with the shake asymmetry
+//      and the fixed-capacity pool contract intact.
+//   6. `errorTitle` defaults from `title`, an explicit override wins, and both hooks
+//      (`onDrawError` / `onDrawFps`) replace the built-in screens while the engine still halts.
+// ---------------------------------------------------------------------------
+
+check('resize(width, height) honours explicit sizes over the measured parent', () => {
+  const canvas = makeCanvas({ parentWidth: 1600, parentHeight: 900 });
+  const engine = makeEngine({ canvas, letterbox: false, integerZoom: false });
+  // The constructor already resized from the measured 1600x900 parent.
+  assert.equal(engine.view.cssWidth, 1600);
+  engine.resize(800, 600);
+  assert.equal(engine.view.cssWidth, 800, 'the explicit width won over the measured parent');
+  assert.equal(engine.view.cssHeight, 600, 'the explicit height won over the measured parent');
+  assert.equal(engine.view.bufferWidth, 1600, '800 CSS px at dpr 2');
+  assert.equal(engine.view.bufferHeight, 1200);
+  engine.resize();
+  assert.equal(engine.view.cssWidth, 1600, 'no arguments fall back to the measured rect');
+});
+
+check('destroy() takes every window listener back down', () => {
+  // `EventTarget` exposes no listener count, so shadow add/remove on the stub window and tally
+  // by name. Earlier checks only `stop()` their engines (listeners stay), so absolute counts are
+  // meaningless — the deltas around one engine's create/destroy are the observable.
+  const counts = { resize: 0, keydown: 0, focus: 0, blur: 0 };
+  const originalAdd = win.addEventListener;
+  const originalRemove = win.removeEventListener;
+  win.addEventListener = function (name, cb, opts) {
+    if (name in counts) counts[name]++;
+    return originalAdd.call(this, name, cb, opts);
+  };
+  win.removeEventListener = function (name, cb, opts) {
+    if (name in counts) counts[name]--;
+    return originalRemove.call(this, name, cb, opts);
+  };
+  try {
+    const engine = makeEngine();
+    // GameEngine's autoResize fallback listener + InputManager's rect-invalidation listener.
+    assert.equal(counts.resize, 2, 'the engine registered both resize listeners');
+    assert.equal(counts.keydown, 1, 'InputManager registered keydown');
+    assert.equal(counts.focus, 2, 'engine and input each listen for focus');
+    assert.equal(counts.blur, 2, 'engine and input each listen for blur');
+    engine.destroy();
+    assert.equal(counts.resize, 0, 'destroy() removed both resize listeners');
+    assert.equal(counts.keydown, 0, 'destroy() detached the input listeners');
+    assert.equal(counts.focus, 0);
+    assert.equal(counts.blur, 0);
+  } finally {
+    win.addEventListener = originalAdd;
+    win.removeEventListener = originalRemove;
+  }
+});
+
+check('rebinding in track-all mode keeps every key polled', () => {
+  const input = makeInput();
+  assert.equal(input.trackAllKeys, true, 'no trackedKeys => track-all');
+  input.rebind('Examine', ['KeyC']);
+  assert.equal(input.trackAllKeys, true, 'rebind must not flip track-all off');
+  input.updateStates(1);
+  keys.down('KeyZ');
+  input.updateStates(2);
+  assert.equal(input.isKeyDown('KeyZ'), true, 'an unmapped key still polls in track-all mode');
+  keys.down('KeyC');
+  input.updateStates(3);
+  assert.equal(input.isKeyDown('Examine'), true, 'the rebinding drives the action');
+  input.detach();
+});
+
+check('rebinding in tracked mode registers the expanded codes', () => {
+  const input = makeInput({ trackedKeys: ['KeyW'] });
+  assert.equal(input.trackAllKeys, false);
+  // A legacy single-letter binding must join the poll set in its expanded form, or the real
+  // `KeyboardEvent.code` ('KeyC') would fail the `trackedKeys.has(code)` gate and never fire.
+  input.rebind('Examine', ['C']);
+  assert.ok(input.trackedKeys.has('KeyC'), 'the expanded code joined the poll set');
+  input.updateStates(1);
+  keys.down('KeyC');
+  input.updateStates(2);
+  assert.equal(input.isKeyDown('Examine'), true, 'the legacy binding fires through the gate');
+  input.detach();
+});
+
+check('replaceDefaultActions starts a clean action table with zero inherited defaults', () => {
+  const input = makeInput({ replaceDefaultActions: true, codeToAction: { Fire: ['KeyF'] } });
+  assert.deepEqual(Object.keys(input.codeToAction), ['Fire'], 'only the supplied entries survive');
+  assert.equal(input.codeToAction.Up, undefined, 'no inherited movement defaults');
+  assert.equal(input.codeToAction.Menus, undefined, 'no inherited menu defaults');
+  input.updateStates(1);
+  keys.down('KeyF');
+  input.updateStates(2);
+  assert.equal(input.isKeyDown('Fire'), true, 'the supplied binding still polls');
+  keys.down('KeyW');
+  input.updateStates(3);
+  assert.equal(input.isKeyDown('Up'), false, 'the dropped default no longer fires');
+  input.detach();
+  // Default behavior is unchanged: without the flag the map merges UNDER the defaults.
+  const merged = makeInput({ codeToAction: { Fire: ['KeyF'] } });
+  assert.ok(Array.isArray(merged.codeToAction.Up), 'defaults survive without the flag');
+  assert.ok(Array.isArray(merged.codeToAction.Fire), 'and the supplied map still lands');
+  merged.detach();
+});
+
+check('matchesAction tests a raw event code against an action and follows rebinds', () => {
+  const input = makeInput({ codeToAction: { Pause: ['Escape'], Confirm: ['KeyP'] } });
+  assert.equal(input.matchesAction('Escape', 'Pause'), true, 'a bound code matches');
+  assert.equal(input.matchesAction('KeyP', 'Pause'), false, 'another binding is not a match');
+  assert.equal(input.matchesAction('KeyQ', 'Pause'), false, 'an unbound code is not a match');
+  assert.equal(input.matchesAction('KeyP', 'Confirm'), true);
+  assert.equal(input.matchesAction('p', 'Confirm'), true, 'bare letters expand like codesFor');
+  // Rebinding moves the match: the raw listener stays correct without any edits to it.
+  input.rebind('Pause', ['Backquote']);
+  assert.equal(input.matchesAction('Backquote', 'Pause'), true, 'the new binding matches');
+  assert.equal(input.matchesAction('Escape', 'Pause'), false, 'the old binding is gone');
+  input.detach();
+});
+
+check('codesFor expands single letters and passes synthetic codes through', () => {
+  const input = makeInput({ codeToAction: { Examine: ['C'] } });
+  assert.deepEqual(input.codesFor('Examine'), ['KeyC'], 'a mapped single letter expands');
+  assert.deepEqual(input.codesFor('c'), ['KeyC'], 'a bare lowercase letter expands');
+  assert.deepEqual(input.codesFor('LeftMouse'), ['LeftMouse'], 'synthetic mouse codes pass through');
+  assert.deepEqual(input.codesFor('Up'), ['KeyW', 'ArrowUp', 'GamepadDpadUp'], 'defaults stay generic');
+  // The engine defaults carry no game-specific action: Examine is the shell's to define.
+  assert.equal(InputManager.DEFAULT_CODE_TO_ACTION.Examine, undefined);
+  // End to end: the demo's Examine wiring (`['KeyC']`) presses through the real event code.
+  input.updateStates(1);
+  keys.down('KeyC');
+  input.updateStates(2);
+  assert.equal(input.wasKeyPressed('Examine'), true, 'the rising edge reaches the action');
+  input.detach();
+});
+
+check('the engine Camera clamps, centres, and converts with the shake asymmetry', () => {
+  const { Camera } = cameraModule;
+  const view = { logicalWidth: 1280, logicalHeight: 720 };
+  const cam = new Camera({ pixelZoom: 4, defaultBounds: { width: 6144, height: 4608 } });
+  // Window in world px: 1280*4 x 720*4 = 5120 x 2880; the farm map is larger, so clamp to edges.
+  cam.x = 5000;
+  cam.y = 5000;
+  cam.clamp(view);
+  assert.equal(cam.x, 6144 - 5120);
+  assert.equal(cam.y, 4608 - 2880);
+  // A map smaller than the window is centred (Game1's small-location viewport behaviour).
+  cam.clampTo(800, 600, view);
+  assert.equal(cam.x, (800 - 5120) / 2);
+  assert.equal(cam.y, (600 - 2880) / 2);
+  // A live bounds provider wins over defaultBounds while it is set.
+  cam.bounds = () => ({ width: 5120, height: 2880 });
+  cam.x = 999;
+  cam.clamp(view);
+  assert.equal(cam.x, 0, 'the provider clamped instead of the default bounds');
+  cam.bounds = null;
+  // Conversions: worldToLogical ADDS the shake offset (the shaken world moves with it) ...
+  cam.x = 100;
+  cam.y = 50;
+  cam.offsetX = 8;
+  cam.offsetY = 4;
+  assert.deepEqual(cam.worldToLogical(108, 54), { x: (108 - 100 + 8) / 4, y: (54 - 50 + 4) / 4 });
+  // ... while logicalToWorld does NOT subtract it, so mouse aiming stays steady.
+  assert.deepEqual(cam.logicalToWorld(4, 2), { x: 4 * 4 + 100, y: 2 * 4 + 50 });
+  // Round-trip with no shake. `worldToLogical` hands back {x, y}; `logicalToWorld` takes two
+  // numbers, so destructure rather than nest.
+  cam.offsetX = 0;
+  cam.offsetY = 0;
+  const logical = cam.worldToLogical(321, 654);
+  const back = cam.logicalToWorld(logical.x, logical.y);
+  assert.ok(Math.abs(back.x - 321) < 1e-9 && Math.abs(back.y - 654) < 1e-9, 'round-trip is exact');
+  // snapTo frames the player centre on the window.
+  cam.snapTo({ center: () => ({ x: 2560, y: 2304 }) }, view);
+  assert.equal(cam.x, 2560 - 5120 / 2);
+  assert.equal(cam.y, 2304 - 2880 / 2);
+});
+
+check('Camera.snapTo accepts a plain {x, y} target as well as a .center() entity', () => {
+  const { Camera } = cameraModule;
+  const view = { logicalWidth: 1280, logicalHeight: 720 };
+  const cam = new Camera(); // no bounds => clamp is a no-op, so framing is exact
+  cam.snapTo({ x: 1000, y: 800 }, view);
+  assert.equal(cam.x, 1000 - 640);
+  assert.equal(cam.y, 800 - 360);
+  // The same call with an entity keeps working: `.center()` wins when present.
+  cam.snapTo({ center: () => ({ x: 1000, y: 800 }) }, view);
+  assert.equal(cam.x, 360);
+  assert.equal(cam.y, 440);
+});
+
+check('Camera.follow eases toward the target, clamps, and refreshes shake offsets', () => {
+  const { Camera } = cameraModule;
+  const view = { logicalWidth: 1280, logicalHeight: 720 };
+  const cam = new Camera({ defaultBounds: { width: 4000, height: 4000 } });
+  // Four seconds of follow from the corner settles on the target top-left (2000 - 640/360).
+  for (let i = 0; i < 240; i += 1) cam.follow({ x: 2000, y: 2000 }, view, 1 / 60);
+  assert.ok(Math.abs(cam.x - 1360) < 1, `x settled near 1360 (got ${cam.x})`);
+  assert.ok(Math.abs(cam.y - 1640) < 1, `y settled near 1640 (got ${cam.y})`);
+  // One step from rest moves partway — never past — the target.
+  const slow = new Camera();
+  slow.follow({ x: 1000, y: 1000 }, view, 1 / 60, 6.5);
+  assert.ok(slow.x > 0 && slow.x < 1000 - 640, 'one eased step stays between start and target');
+  // Bounds still bite mid-flight: a target beyond the edge clamps the camera.
+  const edge = new Camera({ defaultBounds: { width: 2000, height: 2000 } });
+  edge.follow({ x: 1990, y: 1990 }, view, 1, 1000); // huge rate*dt => effectively this step
+  assert.equal(edge.x, 2000 - 1280);
+  assert.equal(edge.y, 2000 - 720);
+  // Shake: follow refreshes the offsets, so the renderer picks the jitter up. Stubbed random
+  // keeps the assertion deterministic (round(0.4 * 100) = 40 on both axes).
+  const shaken = new Camera();
+  shaken.shake = 100;
+  const origRandom = Math.random;
+  Math.random = () => 0.9;
+  try {
+    shaken.follow({ x: 0, y: 0 }, view, 1 / 60);
+  } finally {
+    Math.random = origRandom;
+  }
+  assert.equal(shaken.offsetX, 40);
+  assert.equal(shaken.offsetY, 40);
+  // A drained shake zeroes the offsets again.
+  shaken.shake = 0;
+  shaken.follow({ x: 0, y: 0 }, view, 1 / 60);
+  assert.equal(shaken.offsetX, 0);
+  assert.equal(shaken.offsetY, 0);
+});
+
+check('the engine Particles pool is fixed-capacity, retires on ttl, and clears', () => {
+  const { Particles } = particlesModule;
+  const pool = new Particles(4);
+  assert.equal(pool.items.length, 4);
+  pool.spawn({ x: 1, color: '#ff0000' });
+  pool.spawn({ x: 2, color: '#00ff00' });
+  pool.spawn({ x: 3, color: '#0000ff' });
+  pool.spawn({ x: 4, color: '#ffffff' });
+  assert.equal(pool.cursor, 0, 'a full pool wrapped the cursor');
+  pool.spawn({ x: 5, color: '#123456' });
+  assert.equal(pool.items.length, 4, 'the pool never grows past capacity');
+  assert.ok(pool.items.every((p) => p.alive), 'every slot stays alive');
+  assert.equal(pool.items[0].x, 5, 'the wrap-around cursor overwrote the oldest slot');
+  // Default ttl is 0.5 s: one 0.5 s step retires everything.
+  pool.update(0.5);
+  assert.ok(pool.items.every((p) => !p.alive), 'ttl retirement works');
+  const cursorBefore = pool.cursor;
+  pool.burst(10, 10, '#fff', 3);
+  assert.equal(pool.cursor, (cursorBefore + 3) % 4, 'burst advanced the wrap-around cursor');
+  assert.ok(
+    pool.items.slice(cursorBefore, cursorBefore + 3).every((p) => p.alive && p.gravity === 120),
+    'burst spawns carry the demo gravity',
+  );
+  pool.clear();
+  assert.ok(pool.items.every((p) => !p.alive), 'clear() retires every particle');
+});
+
+check('the engine math helpers are pure and deterministic', () => {
+  const { clamp, clamp01, smoothing, makeRandom } = mathModule;
+  assert.equal(clamp(5, 0, 3), 3);
+  assert.equal(clamp(-1, 0, 3), 0);
+  assert.equal(clamp(2, 0, 3), 2);
+  assert.equal(clamp01(1.5), 1);
+  assert.equal(clamp01(-0.5), 0);
+  assert.equal(smoothing(10, 0), 0, 'zero dt is zero progress');
+  const sequence = (seed) => {
+    const next = makeRandom(seed);
+    return [next(), next(), next()];
+  };
+  assert.deepEqual(sequence(42), sequence(42), 'the same seed reproduces the sequence');
+  assert.notDeepEqual(sequence(42), sequence(43), 'different seeds diverge');
+});
+
+check('beginHud pins the transform to dpr; panel and drawBar draw plain rects', () => {
+  const { beginHud, panel, drawBar } = hudHelpersModule;
+  const ctx = makeCtx(makeCanvas());
+  const hud = beginHud(ctx, { view: { dpr: 2, cssWidth: 800, cssHeight: 600 } });
+  assert.deepEqual(
+    { w: hud.w, h: hud.h, scale: hud.scale, dpr: hud.dpr },
+    { w: 800, h: 600, scale: 2, dpr: 2 },
+  );
+  assert.deepEqual(ctx.calls.setTransform.at(-1), [2, 0, 0, 2, 0, 0], 'pinned to dpr, not the zoom');
+  hud.restore();
+  panel(ctx, 10, 10, 100, 50);
+  assert.equal(ctx.strokeStyle, 'rgba(160, 140, 110, 0.35)', 'panel keeps the demo palette');
+  drawBar(ctx, 0, 0, 100, 10, 0.5, '#fff');
+  assert.deepEqual(ctx.calls.fillRect.at(-2), [0, 0, 100, 10], 'track behind the fill');
+  assert.deepEqual(ctx.calls.fillRect.at(-1), [0, 0, 50, 10], 'half-full fill');
+  assert.deepEqual(ctx.calls.strokeRect.at(-1), [0.5, 0.5, 99, 9]);
+});
+
+check('errorTitle defaults from the title, and an explicit override wins', () => {
+  const plain = new GameEngine(makeCanvas());
+  assert.equal(plain.errorTitle, 'FATAL ERROR', 'no title => the generic line');
+  const titled = new GameEngine(makeCanvas(), { title: 'Demo Farm' });
+  assert.equal(titled.errorTitle, 'Demo Farm: fatal error', 'the title feeds the default line');
+  const custom = new GameEngine(makeCanvas(), { title: 'Demo Farm', errorTitle: 'Custom halt line' });
+  assert.equal(custom.errorTitle, 'Custom halt line', 'an explicit errorTitle wins');
+  for (const engine of [plain, titled, custom]) engine.destroy();
+});
+
+check('the built-in error screen prints the errorTitle', () => {
+  const engine = makeEngine({ fixedTimestepMs: 0, stopOnError: true });
+  engine.addSystem({ id: 'Bomb', update: () => { throw new Error('fatal'); } });
+  engine.start(GameEngine.GameMode.Playing);
+  drive(engine, 1, 16);
+  assert.equal(engine.gameMode, GameEngine.GameMode.Error);
+  const texts = engine.canvas.getContext('2d').calls.fillText.map((call) => call[0]);
+  assert.ok(texts.includes('FATAL ERROR'), `error screen text: ${texts.join(' | ')}`);
+});
+
+check('onDrawError replaces the built-in screen and the engine still halts', () => {
+  let drawn = 0;
+  const engine = makeEngine({
+    fixedTimestepMs: 0,
+    stopOnError: true,
+    onDrawError: (eng, ctx) => {
+      drawn++;
+      ctx.fillText('custom halt', 0, 0);
+    },
+  });
+  engine.addSystem({ id: 'Bomb', update: () => { throw new Error('fatal'); } });
+  engine.start(GameEngine.GameMode.Playing);
+  drive(engine, 1, 16);
+  assert.equal(engine.gameMode, GameEngine.GameMode.Error);
+  assert.equal(engine.running, false, 'the engine still halts on error');
+  assert.ok(drawn >= 1, 'the game-supplied screen ran instead of the built-in one');
+  const texts = engine.canvas.getContext('2d').calls.fillText.map((call) => call[0]);
+  assert.ok(texts.includes('custom halt'), 'the hook drew its own text');
+  assert.ok(!texts.includes('FATAL ERROR'), 'the built-in title was skipped');
+});
+
+check('onDrawFps replaces the built-in overlay when showFps is on', () => {
+  let drawn = 0;
+  const engine = makeEngine({ showFps: true, onDrawFps: () => drawn++ });
+  engine.start(GameEngine.GameMode.Playing);
+  drive(engine, 2);
+  assert.ok(drawn >= 2, `the hook ran every frame (${drawn} draws)`);
+  assert.equal(engine.running, true, 'a showFps engine keeps running');
+});
+
+// ---------------------------------------------------------------------------
+// Report
+// ---------------------------------------------------------------------------
+
+console.log(results.join('\n'));
+const failed = results.filter((line) => line.startsWith('FAIL')).length;
+console.log(`\n${results.length - failed}/${results.length} checks passed`);
+process.exitCode = failed ? 1 : 0;

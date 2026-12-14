@@ -1,0 +1,1847 @@
+/**
+ * game.js — the orchestrator: wires the engine, the session, the world, the farmer and the draw
+ * layers together, and owns the input surface (hotkeys, the use button, sleep, warps).
+ *
+ * Extracted from the old `registerGame` closure in `src/js/main.js` (L1498-3167) with three
+ * changes beyond imports/exports:
+ *   - the auto-step warp pad system is gone; the Farm <-> Mine loop is now `MINE_ENTRANCE_TILE`
+ *     + `X` (interact), `M` (toggle), and the ruleset's CHECK_ACTION warps (commands.js);
+ *   - the HUD / overlay / title draw layers moved to `render/HudLayer.js` and
+ *     `render/OverlayLayers.js` as deps-injected factories;
+ *   - `hostDayKeys` is gone: `beginSleep` dispatches one `ADVANCE_DAY` and every registered
+ *     location rolls exactly once (Game1.cs L8411-8415), with `FarmWorld.dayUpdate` owning the
+ *     overnight sale + summary.
+ *
+ * @module game
+ */
+import { GameEngine } from '../../engine/GameEngine.js';
+import { AUTO } from '../../engine/GameView.js';
+import { Camera } from '../../engine/Camera.js';
+import { Particles } from '../../engine/Particles.js';
+import { clamp, smoothing } from '../../engine/math.js';
+import { FarmWorld } from './world/FarmWorld.js';
+import { Player } from './world/Player.js';
+import { makeHotbar } from './world/SeedTool.js';
+import {
+  SIM_TILE, ART_TILE, PIXEL_ZOOM, VIEW_SCALE, MAP_TILES_X, MAP_TILES_Y,
+  ZOOM_STEP, ZOOM_MIN, ZOOM_MAX,
+  DAY_START_MINUTE, DAY_END_MINUTE, SECONDS_PER_DAY, SPAWN,
+  TOOL_ORDER, HOTKEY_CODES, TOOLS, COLORS, cap,
+} from './constants.js';
+import {
+  paintPlayerArt, paintMonsterArt, paintProp, paintResourceClump, paintStoneObject,
+  paintChest, paintShippingBin, paintTree, paintGrass, nightAmount,
+} from './render/painters.js';
+import { createHudLayer } from './render/HudLayer.js';
+import { createOverlayLayer, createTitleLayer } from './render/OverlayLayers.js';
+import { SceneRenderer } from './render/SceneRenderer.js';
+import { drawEntity } from './render/renderer.js';
+import { paintDebris } from './render/debrisPainters.js';
+import { createDebugPanel } from './render/DebugPanel.js';
+import { createMinePromptOverlay } from './render/MinePromptOverlay.js';
+import { createShopOverlay } from './render/ShopOverlay.js';
+import { createSaveOverlay } from './render/SaveOverlay.js';
+import { createPrecipitationLayer } from './render/PrecipitationLayer.js';
+import { GameSession } from '../../engine/GameSession.js';
+import { SaveManager, createBrowserStorage } from '../../engine/SaveManager.js';
+import { SAVE_GAME_VERSION } from './ruleset/serializer.js';
+import { stardewDemoRuleset } from './ruleset/index.js';
+import { createDebrisItem, DROP_CATALOG } from './ruleset/itemCatalog.js';
+import { CraftingRecipe } from '../../js/crafting/CraftingRecipe.js';
+import { Object as StObject } from '../../js/objects/Object.js';
+import { FACING } from '../../js/characters/Character.js';
+import { Crop } from '../../js/crops/Crop.js';
+import { BOULDER_INDEX } from '../../js/terrain/ResourceClump.js';
+
+// The Mine lobby's landing tile: the open tile under the entrance's U ladder, facing DOWN toward
+// the hall. Both warp legs use it — `KeyM` walking in and `tryInteract`'s entrance branch — so a
+// template change moves one constant instead of two dispatch sites.
+const MINE_LOBBY_LANDING = { key: 'Mine', x: 14, y: 3, facing: FACING.DOWN };
+
+export function registerGame(engine) {
+  /** @type {FarmWorld} */
+  const world = new FarmWorld().generate();
+  const camera = new Camera({
+    pixelZoom: PIXEL_ZOOM,
+    // Fallback bounds = the farm's own pixel extent; `registerGame` re-points `camera.bounds`
+    // at the session's active location below, so the clamp follows the farmer between maps.
+    defaultBounds: { width: MAP_TILES_X * SIM_TILE, height: MAP_TILES_Y * SIM_TILE },
+  });
+  const player = new Player(world, camera);
+  // Phase 14: the farmer is the canonical wallet (`Farmer.money`, Farmer.cs L1989-2013). Attaching
+  // him to the world adopts its 120g seed through `addUnearnedMoney` (L2036-2039 — the unearned
+  // bypass, so the seed never counts toward `totalMoneyEarned`), and `world.coins` becomes a
+  // forwarding accessor onto his wallet from here on (FarmWorld.js). The session's `farmer` below is
+  // the same instance, so `ADVANCE_DAY`'s `farmer.dayupdate()` upgrade countdown and the HUD's
+  // money read are one farmer.
+  world.farmer = player;
+  const particles = new Particles();
+  const game = { engine, world, player, camera, particles };
+
+  // -------------------------------------------------------------------------
+  // Shell layer (demo-shell skill): the headless `GameSession` command facade and the Debug
+  // Inspector. Step 4 unifies the shell onto the session: the farm and the mine entrance are BOTH
+  // registered locations, `activeLocationKey` starts on the farm, and every location-shaped seam
+  // below (collision, engine tick, camera clamp, viewport, draw, work gating, sleep) asks
+  // `session.activeLocation` — the farm stands in only while nothing is active. Step 3 unifies the day
+  // rollover under the session: one `ADVANCE_DAY` dispatch gives every registered location exactly one
+  // `dayUpdate` (Game1.cs L8411-8415) — the farm's `FarmWorld.dayUpdate` override owns the overnight
+  // sale + summary and returns it, and the mine entrance rolls with the session (Mine.cs L18-22: the
+  // base rollover, then `mushroomLevelsGeneratedToday.Clear()`, L21). No host-owned key is skipped.
+  // `rng` stays null: `BREAK_STONE` hands it to the ported `breakStone`, which builds the source's
+  // day-save RNG itself when none arrives (GameLocation.js L925, the L14881 call-site construction),
+  // and `CHECK_STONES` builds its own (MineShaft.cs L3659). Neither command draws from the bag.
+  // -------------------------------------------------------------------------
+  // Phase 3: the mine is drawn by `SceneRenderer` like every other location — no draw hooks on the
+  // instance any more (porting Rule 6). `renderer.js`'s `drawMineTiles` / `drawMineObjects` take the
+  // viewport as an argument and the ruleset supplies the theme, so the shell routes the whole scene
+  // through one renderer instead of per-location overrides. Characters need no special case: every
+  // warp moves the farmer into `mine.characters` (the `WARP_LOCATION`/mine-entry commands'
+  // character-map move, stardewDemo/commands.js, Game1.cs L9694-9721), and the renderer's actor pass
+  // paints him from there.
+  // -------------------------------------------------------------------------
+  const mine = stardewDemoRuleset.factories.createMine();
+
+  // Phase 15: the persistence layer. One versioned SaveManager for this namespace, backed by
+  // `localStorage` when it is usable (write-probed; private mode falls back to the in-memory
+  // map silently) and by a fresh MemoryStorage when it is not. The manager is infrastructure,
+  // never game state: it rides on the session (`session.saveManager`), out of `session.state`.
+  const saves = new SaveManager({
+    storage: createBrowserStorage('farm-demo:'),
+    namespace: 'farm-demo',
+    version: SAVE_GAME_VERSION,
+  });
+
+  const session = new GameSession({
+    ruleset: stardewDemoRuleset,
+    locations: new Map([
+      ['Farm', world],
+      ['Mine', mine],
+    ]),
+    activeLocationKey: 'Farm',
+    farmer: player,
+    rng: null,
+    saveManager: saves,
+  });
+
+  // Step 4 seam (collision): `Farmer.collides` is a rebindable instance field, called as
+  // `this.collides(box, this)` (Farmer.js L1147), so the session's active location is wired in here —
+  // where `session` and `world` are both in scope — and every warp re-points the farmer's collision
+  // with the location he stands on. The farm stands in while nothing is active (a day rolled over
+  // inside a cleared shaft before the warp-home lands), so the probe never reads null.
+  player.collides = (box, farmer) => (session.activeLocation ?? world).isCollidingPosition(box, farmer);
+
+  const debugPanel = createDebugPanel({ engine, session });
+
+  // Step 5: the mine prompt overlay — the shell's stand-in for the two menus `MineShaft.checkAction`
+  // drives inline and this project does not port (`MineElevatorMenu`, MineShaft.cs L3084, and the
+  // "Jump / Do nothing" dialogue, L3104-3109; menus live in `StardewValley.Menus`). Created here so
+  // its raw key listener folds BEFORE the title-card and hotkey listeners below (InputManager folds
+  // in registration order and breaks at the first `true`, InputManager.js L664-672): while the
+  // prompt is open it swallows every key, so a stray `T` cannot sleep the day out from under the
+  // menu. DOM-safe like the inspector — it answers `null` with no `document.body` (headless tests),
+  // and every call site optional-chains it.
+  const minePrompt = createMinePromptOverlay({ engine, session });
+
+  // -------------------------------------------------------------------------
+  // Demo crafting content — the host's half of the unported `InitShared`
+  // (CraftingRecipe.cs L72-76, `DataLoader`/`Game1.content`): one recipe, put
+  // into the static `CraftingRecipe.craftingRecipes` Map and seeded into the
+  // farmer's own `craftingRecipes` dictionary (Farmer.cs L224) so
+  // {@link Farmer#knowsRecipe} passes. `ItemRegistry` is unported, so the
+  // content string is the demo's own — the `DROP_NAMES` precedent, pinned in
+  // `references/quirks.md`. The field layout is the parser's (CraftingRecipe.js
+  // header): 0 ingredients, 2 output, 3 big-craftable, 5 display name; field 1
+  // is read by nothing in the crafting parser.
+  //   `390 5` — 5x stone `(O)390`: the only reliably obtainable material in
+  //     this world (the mine rocks drop 10 each; no wood, stumps or hollow
+  //     logs are placed), so the shipped recipe's wood cost cannot stand. The
+  //     5-stone cost itself is a demo choice.
+  //   `93 1`  — the Torch, item id "93": `Torch() : base("93", initialStack)`
+  //     (Torch.cs L30-33), confirmed by NPC.cs L6954's `"(O)93"` test. One per
+  //     craft; the basic torch is not a big-craftable (Torch.cs L60-62 tells
+  //     the two apart), so field 3 is `0` — `getBool` accepts only
+  //     "true"/"false" and anything else takes the false default (L173-176).
+  //   `Torch` — the display name (field 5); without it the port falls back to
+  //     the raw output string, because `getItemData` is a stub (L332-337).
+  // -------------------------------------------------------------------------
+  CraftingRecipe.craftingRecipes.set('Torch', '390 5//93 1/0//Torch');
+  // Known, never crafted: `knowsRecipe` only tests presence (Farmer.cs
+  // L5621-5625), and `timesCrafted` seeds from this count (L136-139). The
+  // source's only direct write is DebugCommands.cs L4162 (`= 1`); 0 is the
+  // honest first-day state and the Stats.cs L1030 reader sees the same shape.
+  player.craftingRecipes.set('Torch', 0);
+
+  // The location is the thing the engine ticks: `Game1.Update` calls `currentLocation.Update`, which
+  // reaches `updateCharacters`, so the farmer is driven through the location's `update` rather than
+  // registered on its own. Step 4 seam: the registered Updatable stays the farm instance (the engine
+  // suite pins `engine.systems.includes(world)`), but its tick delegates to the session's ACTIVE
+  // location — the farm until the first warp, then the mine. The prototype tick is captured before
+  // the rebind, so the farm arm cannot recurse into the rebound own property. The farmer is still
+  // added to `world.characters` here, which is what makes the farm depth-sort him against the trees;
+  // every warp carries the membership with it (the commands' character-map move, stardewDemo/
+  // commands.js, Game1.cs L9694-9721).
+  world.addCharacter(player);
+  const farmUpdate = world.update; // the prototype tick, captured before the rebind below
+  world.update = (dt, eng) => {
+    const loc = session.activeLocation ?? world;
+    // Farm arm: the captured prototype tick on the farm instance — exactly the tick the engine has
+    // always run, so farm behaviour does not move. Otherwise: the active location's own tick.
+    return loc === world ? farmUpdate.call(world, dt, eng) : loc.update(dt, eng);
+  };
+  engine.addSystem(world, 10);
+
+
+
+  // Step 5: the warp pad system is gone. The Farm <-> Mine loop is now the entrance tile +
+
+  // `X`/`M` hotkeys below, and the ruleset's CHECK_ACTION warps (ruleset/commands.js).
+
+  // Step 4 seam (camera): the clamp reads the ACTIVE location's display bounds, so the view follows
+  // the farmer into the mine and back. `displayWidth === pixelWidth` on the farm (FarmMap exposes
+  // `layerWidth`/`tileSize` at SIM scale), so nothing moves on the farm. The farm stands in while no
+  // location is active (a day rolled over inside a cleared shaft before the warp-home lands).
+  camera.bounds = () => {
+    const loc = session.activeLocation ?? world;
+    return { width: loc.displayWidth, height: loc.displayHeight };
+  };
+
+  // Step 5: every warp, mine entry and location switch snaps the camera onto the farmer and clears
+  // the particles — the arrival is a different map, and the old map's debris (rock chips, shaft
+  // dust) belongs to it, not to the landing. The four event types are exactly the commands' warps:
+  // `WARPED` (the `WARP_LOCATION` command and the entrance's U arm), `MINE_ENTERED` (every level
+  // entry — ladder, elevator, shaft fall), `LOCATION_SWITCHED` (the exit-to-entrance warp) and
+  // `MINE_LEVEL_GENERATED` (the Debug Inspector's `GENERATE_MINE_LEVEL`, which activates a freshly
+  // built shaft without going through `enterMineLevel`). The listener runs synchronously inside
+  // `dispatch`, so the snap lands before the next draw.
+  session.onEvent((event) => {
+    if (event.type === 'SNAPSHOT_IMPORTED') {
+      // Phase 15: a load landed — `importSnapshot` already ran the ruleset's validate gate
+      // (before any mutation) and the serializer's DOM-free deserialize (whose WARPED queued
+      // the camera snap above). The shell's side effects live here: close the modals first —
+      // each resumes its own pause reason — lift the title card the way `startPlaying` does
+      // when the load came from there, resume anything the pause menu still holds, then reset
+      // the shell-owned transient flags and re-sync the HUD's day/clock counters off the
+      // restored date (the serializer re-syncs `session.state.day`; `world.day` rides it).
+      minePrompt?.close();
+      shopOverlay?.close();
+      saveOverlay?.close();
+      if (state.screen === 'title') {
+        state.screen = 'playing';
+        state.swallowUsePress = true;
+        engine.resume('title');
+        engine.gameMode = GameEngine.GameMode.Playing;
+      }
+      engine.resume('menu');
+      camera.snapTo(player, engine.view);
+      particles.clear();
+      syncViewport(engine);
+      state.readyToHarvest = 0;
+      state.exhaustionTold = false;
+      state.lowEnergyTold = false;
+      if (typeof session.state.date?.dayOfMonth === 'number') world.day = session.state.date.dayOfMonth;
+      // The serializer restores the saved minute-of-day; this only guards a payload that
+      // carried no clock (a world that never ticked) so the HUD never reads a non-number.
+      if (typeof world.clock !== 'number') world.clock = DAY_START_MINUTE;
+      toast('Save loaded.');
+      return;
+    }
+    if (
+      event.type === 'WARPED' ||
+      event.type === 'MINE_ENTERED' ||
+      event.type === 'LOCATION_SWITCHED' ||
+      event.type === 'MINE_LEVEL_GENERATED'
+    ) {
+      camera.snapTo(player, engine.view);
+      particles.clear();
+      // Phase 11.5: a shaft entered for the first time is built lazily by the ruleset factory
+      // (commands.js `enterMineLevel`), which attaches `createDebrisItem` but cannot reach the toast
+      // closure — wire it here on every entry. Idempotent: a cached re-entry or the already-wired
+      // mine/farm keeps the same hook. `WARPED`/`LOCATION_SWITCHED` re-check for the same reason.
+      const entered = session.activeLocation;
+      if (entered != null && typeof entered.onDebrisCollected !== 'function') {
+        entered.onDebrisCollected = onDebrisCollected;
+      }
+      // The camera system hands the location its viewport every tick, but the engine draws every
+      // frame even while paused (GameEngine.js: `_render()` runs regardless of the pause gate on the
+      // update step). A warp dispatched from a raw hotkey (KeyM) or the F2 panel — or from the
+      // overlay, which holds the engine paused under `'prompt'` — therefore lands on a location whose
+      // viewport is still undefined or stale from the previous map. Re-sync here, the same way the
+      // zoom hotkeys do, so the very next draw is against the new map.
+      syncViewport(engine);
+    }
+  });
+
+  /** Runtime-only state, kept out of the systems so they stay stateless. */
+  const state = {
+    // `'title'` until the player dismisses the card, then `'playing'` for good. The engine is paused under
+    // the `'title'` reason while it reads `'title'`, so the farm renders but nothing ticks: this is the
+    // flag every layer and the key listener consult, not `engine.paused`, because Escape pauses too.
+    screen: 'title',
+    // One frame's pardon for the use button. A key that dismisses the card is consumed by the raw listener
+    // and never reaches the polling Sets, but a click cannot be consumed - the engine's own pointer
+    // listener has already recorded it - so the first playing frame drops that press instead.
+    swallowUsePress: false,
+    sleeping: false,
+    fade: 0,
+    fadeTarget: 0,
+    hover: { tx: -1, ty: -1, valid: false },
+    toast: '',
+    toastLife: 0,
+    readyToHarvest: 0,
+    // The two messages `Farmer.checkForExhaustion` raises are once-per-day in the source (its `exhausted`
+    // latch, L6902-6905, and a warning whose 15-point window you only cross once). The farmer owns the
+    // latching; these two flags only stop the toast queue from repeating the same line every swing.
+    exhaustionTold: false,
+    lowEnergyTold: false,
+  };
+
+  camera.snapTo(player, engine.view);
+
+  /**
+   * Hands the active location the window it should render against: `Game1.viewport` in the source.
+   * Phase 3 — the sim is headless, so there is no `setViewport` hook: the viewport is plain host state
+   * written onto the location, read per frame by `SceneRenderer.renderLocation` (and by the test seam).
+   * The logical area is ART-scale, so the sim window is `logicalWidth * PIXEL_ZOOM` sim px (Phase 11.0)
+   * — this is also the seam through which a zoom change reaches the cull ranges.
+   *
+   * The rounded shake offset travels with the camera position because that is what `Camera.applyOffset`
+   * just baked in (in sim px, per its own doc), and the renderer's cull tests are measured against the
+   * result — the two have to agree or props get culled while they are still on screen.
+   *
+   * @param {import('../../engine/GameEngine.js').GameEngine} eng
+   */
+  function syncViewport(eng) {
+    // Phase 3: the viewport is plain host state on the location being drawn — the session's active one —
+    // so a mine viewport can never cull the farm and vice versa. The farm stands in while no location
+    // is active. A bare `GameLocation` never carries the field (headless contract); only the farm and
+    // mine instances the shell drives do.
+    const loc = session.activeLocation ?? world;
+    loc.viewport = {
+      x: camera.x - camera.offsetX,
+      y: camera.y - camera.offsetY,
+      width: eng.view.logicalWidth * PIXEL_ZOOM,
+      height: eng.view.logicalHeight * PIXEL_ZOOM,
+    };
+  }
+
+  // Seed the location's viewport before the first frame, so the very first draw cannot cull the whole
+  // farm against a zero-sized window. The camera system keeps it current from then on.
+  syncViewport(engine);
+
+  const toast = (text) => {
+    state.toast = text;
+    state.toastLife = 2.6;
+  };
+
+  // Phase 11.5: the debris pickup toast — the shell's stand-in for the source's coin-sound-and-message
+  // feedback on a collected chunk (Debris.cs L783-794, unported). `Debris.updateChunks` calls the
+  // location's duck-typed hook after a successful collect (Debris.js L693), passing the pre-collect
+  // `item` — `null` for resource debris, whose item `collect` builds and never stores — so the id
+  // resolves `item?.qualifiedItemId ?? debris.itemId` and the name reads the catalog (the debris
+  // item's own name when there is one). The ruleset factories attach `createDebrisItem` to every
+  // Mine/MineShaft they build; the farm is built here, so both of its hooks are wired by hand, and
+  // the entry listener above wires the toast hook onto every lazily-built shaft.
+  // `stack` is the chunk's pre-collect stack, passed by `Debris.updateChunks` (Debris.js L701) because
+  // `collect` -> `addItemToInventory` zeroes `item.stack` in place when the chunk merges into an existing
+  // stack (Farmer.js L888) — reading `item.stack` here would report `0x` on every repeat pickup.
+  const onDebrisCollected = (item, _farmer, debris, stack) => {
+    const qualified = item?.qualifiedItemId ?? debris?.itemId;
+    const name = item?.name ?? DROP_CATALOG[qualified]?.name ?? 'something';
+    toast(`Picked up ${stack ?? item?.stack ?? 1}x ${name}.`);
+  };
+  world.createDebrisItem = createDebrisItem;
+  world.onDebrisCollected = onDebrisCollected;
+  mine.onDebrisCollected = onDebrisCollected; // `createDebrisItem` already came from the factory
+
+  // Where a chest's items go — the world's `onItemTaken` hook, which `generate()` wires every chest
+  // through. The source's hand-off is `addItemByMenuIfNecessaryElseHoldUp` (Chest.cs L698, L816):
+  // `addItemsByMenuIfNecessary` puts each item into the farmer's inventory with `addItemToInventoryBool`
+  // (Farmer.cs L4482) before anything else runs (L4442), and the ItemGrabMenu overflow that catches a
+  // remainder is unported — the demo's inventory holds 12 slots, so a taken stack always fits. The
+  // toast stands in for the "hold up … then message" display (Farmer.cs L4445); the chest's own
+  // bookkeeping (the removed slot, the cleared inventory) is what the port already did.
+  world.onItemTaken = (item) => {
+    player.addItemToInventoryBool(item); // Farmer.cs L4482
+    toast(`Took ${item.stack}x ${item.name || 'item'} from the chest.`);
+  };
+
+  // Where a broken clump's loot goes. The source drops it through the debris system
+  // (`ResourceClump.destroy`, L253-440: `createRadialDebris` / `createMultipleObjectDebris`); the
+  // debris system is ported now (Phase 11.5), but the clump hook keeps its report seam — `destroy`
+  // *reports* `{ tile, drops }` and the location's break loop hands the report here (GameLocation.js
+  // `onResourceClumpDestroyed`). The demo's stand-in for "the debris gets walked over": guaranteed
+  // drops always land, chance drops roll once each (the source seeds its rolls from the game id and
+  // the tile — L286, L387 — neither exists here, so this rolls `Math.random`, the same source
+  // `ResourceClump.destroy` would have used). The item is built the
+  // way the harvest grant builds one: an `Object` named for the drop, stacking to 999 like the
+  // source's `(O)390` stone does (Object.cs L5721). `ItemRegistry` is unported, so the names are
+  // the demo's content choice — pinned in `references/quirks.md`.
+  const DROP_NAMES = Object.freeze({
+    '(O)390': 'Stone', // stone — the mine-rock / boulder / quarry drop (ResourceClump.cs L333-341)
+    '(O)709': 'Hardwood', // hardwood — stumps and hollow logs (L277-299)
+    '(O)386': 'Iron Ore', // iron — the meteorite (L384)
+    '(O)292': 'Sap', // sap — the 10% stump bonus (L312-314)
+    '(O)74': 'Emerald', // emerald — the 25% meteorite bonus (L387-389)
+    '(O)749': 'Mixed Seeds', // the meteorite's mystery drop (L386) — content name is a demo choice
+  });
+
+  /**
+   * Builds one reported drop and hands it to the farmer — the stand-in for the debris system the
+   * source drops through. The item is an `Object` so it stacks to 999 like the source's `(O)390`
+   * stone does (Object.cs L5721), and the hand-off is `addItemToInventoryBool`, the same call the
+   * chest and the harvest grant use (Farmer.cs L4482, Crop.cs L623). `ItemRegistry` is unported,
+   * so the display names above are the demo's content choice — pinned in `references/quirks.md`.
+   * @param {string} itemId a qualified id from a `destroy()` report
+   * @param {number} count
+   * @returns {import('../../js/objects/Object.js').Object} the granted item
+   */
+  const grantDrop = (itemId, count) => {
+    const item = new StObject({
+      name: DROP_NAMES[itemId] ?? 'item',
+      qualifiedItemId: itemId,
+      stack: count,
+    });
+    player.addItemToInventoryBool(item); // Farmer.cs L4482
+    return item;
+  };
+
+  world.onResourceClumpDestroyed = (clump, answer) => {
+    if (!answer || !Array.isArray(answer.drops)) return; // `false` from `destroy` (a null tool) reports nothing
+    const taken = [];
+    for (const drop of answer.drops) {
+      if (drop.chance !== undefined && Math.random() >= drop.chance) continue; // the source's one roll per chance drop
+      const item = grantDrop(drop.itemId, drop.count);
+      taken.push(`${drop.count}x ${item.name}`);
+    }
+    if (taken.length > 0) {
+      const center = tileCenter(answer.tile.x, answer.tile.y);
+      particles.burst(center.x, center.y, COLORS.rockHi, 10, 40); // the debris scatter, in particles
+      toast(`Broke the ${clump.parentSheetIndex === BOULDER_INDEX ? 'boulder' : 'rock'}: ${taken.join(', ')}.`);
+    }
+  };
+
+  // Phase 1: the SIM <-> logical conversion now lives on the engine Camera
+  // (`camera.worldToLogical` adds the shake offset so the shaken world moves with it;
+  // `camera.logicalToWorld` does not, so mouse aiming stays steady). Call sites use the
+  // camera methods directly — see `src/engine/Camera.js`.
+
+  // -------------------------------------------------------------------------
+  // The title card. Registered as a RAW listener, and registered FIRST, for the same reason
+  // Escape is: `GameEngine` skips every system while the engine is paused, and the card holds the
+  // engine paused under the `'title'` reason so the farm behind it renders but never ticks.
+  //
+  // Order is the whole mechanism, not a nicety: `InputManager._handleKey` folds the listener array in
+  // registration order and `break`s at the first `true` (L645-652). Registered after the hotkey listener,
+  // this one would never see Escape, and Escape would pause a game the player has not started. Consuming
+  // every key while the card is up also means a stray `W` cannot queue a step the farmer takes the instant
+  // the card lifts.
+  //
+  // A title screen is not on the ignore list the way a menu is, but the menu is: `Game1`'s own title is
+  // `TitleMenu`, referenced from `DebugCommands.cs` L5029 and living in `StardewValley.Menus`, which this
+  // project does not port. So this is a card over the live farm plus the source's phase byte
+  // (`titleScreenGameMode` → `playingGameMode`), and the flag everything reads is `state.screen` rather
+  // than `engine.paused`, which Escape also sets.
+  // -------------------------------------------------------------------------
+
+  /** The keys that mean "start", in the order the card offers them. */
+  const TITLE_KEYS = Object.freeze(['Space', 'Enter', 'NumpadEnter', 'KeyE']);
+
+  /**
+   * Puts the card back up. The counterpart of `startPlaying`, and symmetrical on purpose: a title screen a
+   * host can return to is what a save/load screen will want later, and the harness uses it to test the two
+   * dismissal paths against the same card.
+   */
+  const showTitle = () => {
+    state.screen = 'title';
+    state.swallowUsePress = false;
+    state.toast = '';
+    state.toastLife = 0;
+    // The mine prompt, the blacksmith and the save menu are modals over the scene: returning to
+    // the title with any open would leave the card visible and its key listener swallowing the
+    // title's keys until Esc. Close all three first.
+    minePrompt?.close();
+    shopOverlay?.close();
+    saveOverlay?.close();
+    engine.pause('title');
+    return true;
+  };
+
+  /**
+   * Dismisses the card: resumes the farm and drops the use button's first press. Called by a key, by a
+   * click, or by a host that wants to skip the screen (the test harness does exactly that).
+   */
+  const startPlaying = () => {
+    if (state.screen !== 'title') return false;
+    state.screen = 'playing';
+    state.swallowUsePress = true;
+    engine.resume('title');
+    // The phase ladder is `Game1`'s: boot and `ExitToTitle` are `titleScreenGameMode` 0 (Game1.cs L300,
+    // L2132) and the farm runs in `playingGameMode` 3 (L306). Only the number is the source's; the card is
+    // this project's, because `TitleMenu` lives in `StardewValley.Menus` and menus are out of scope.
+    engine.gameMode = GameEngine.GameMode.Playing;
+    // A key consumed above never reaches the polling Sets, but the engine's own pointer listener has
+    // already recorded a click before any of this runs, so the click path needs the pardon below.
+    toast(`${cap(world.season)} ${world.day}. The farm is yours.`);
+    return true;
+  };
+
+  /**
+   * Phase 15: the title card's Continue — load the `'auto'` slot (the one the sleep auto-save
+   * writes) through the same seams the save menu drives. Both failure shapes stay on the card:
+   * no save (`NOT_FOUND`) and a save this build cannot read (`CORRUPT_SAVE`,
+   * `VALIDATION_FAILED`, …) toast and leave the farm behind untouched. A successful load runs
+   * `importSnapshot`'s `SNAPSHOT_IMPORTED` listener, which lifts the card like `startPlaying`.
+   * @returns {boolean} true when a save was found and handed to the session
+   */
+  const continueFromTitle = () => {
+    const manager = session.saveManager;
+    if (manager == null || typeof manager.load !== 'function') return false;
+    let envelope = null;
+    try {
+      envelope = manager.load('auto');
+    } catch (err) {
+      // NOT_FOUND means nothing is saved yet; every other typed rejection means a save EXISTS but
+      // this build cannot read it (CORRUPT_SAVE, NAMESPACE_MISMATCH, UNSUPPORTED_VERSION) — the
+      // toast should say which, not claim there is nothing to continue.
+      const code = err?.code ?? null;
+      if (code != null && code !== 'NOT_FOUND') {
+        toast(`The saved farm could not be read (${code}) — Space starts a fresh one.`);
+      } else {
+        toast('No save to continue — Space starts a fresh farm.');
+      }
+      return false;
+    }
+    try {
+      session.importSnapshot(envelope.payload);
+      return true;
+    } catch (err) {
+      toast(err?.message ?? 'The save could not be loaded.');
+      return false;
+    }
+  };
+
+  engine.input.addKeyListener((event) => {
+    if (state.screen !== 'title') return false;
+    if (event.code === 'KeyC') {
+      // Phase 15: Continue — load the sleep auto-save when one exists. The manager's read is
+      // read-only and migrating; `importSnapshot` validates before mutating and emits
+      // `SNAPSHOT_IMPORTED`, whose listener lifts this card exactly like `startPlaying` does.
+      // No save yet (or a broken one): say so and stay on the card — a failed load never
+      // half-imports, so the farm behind it is untouched.
+      continueFromTitle();
+      return true;
+    }
+    if (TITLE_KEYS.includes(event.code)) startPlaying();
+    // Everything else is swallowed too: on a title screen a stray `W` should not queue a step the
+    // farmer takes the instant the card lifts.
+    return true;
+  });
+
+  // Phase 14: the blacksmith's counter (`KeyB`) — the shell's stand-in for the unported shop menus
+  // and the furnace seam: tool upgrades (`Tool.actionWhenPurchased`'s ClintUpgrade branch,
+  // Tool.cs L873-894), the two-day receipt (`GameLocation.blacksmith`, GameLocation.cs
+  // L10956-10999) and smelting (Event.cs L11009-11012). Registered AFTER the title listener and
+  // BEFORE the hotkey listener below, so the fold order is: mine prompt -> title -> shop ->
+  // hotkeys. While the shop is open its listener swallows every key (the hotkeys never see them),
+  // and it holds the engine paused under `'prompt'` like the mine prompt — the two can never be
+  // open at once (each folds first and eats the other's open key), so the shared pause reason is
+  // safe. DOM-safe: answers `null` without a `document.body`, and every call site optional-chains.
+  const shopOverlay = createShopOverlay({ engine, session, player, toast });
+
+  // Phase 15: the Save/Load slot menu (`F5`) — the shell's stand-in for the source's save
+  // screen. Registered AFTER the shop and BEFORE the hotkey listener below, so the fold order
+  // is: mine prompt -> title -> shop -> save -> hotkeys. While it is open its listener swallows
+  // every key (the hotkeys never see them) and it holds the engine paused under `'prompt'` like
+  // the other two modals. DOM-safe: answers `null` without a `document.body`, and every call
+  // site optional-chains.
+  const saveOverlay = createSaveOverlay({ engine, session, toast });
+
+  if (engine.canvas && typeof engine.canvas.addEventListener === 'function') {
+    // `pointerdown`, not `click`: the click event arrives after the pointerup, which the engine has
+    // already turned into a tool release, so waiting for it would start the game one frame late and
+    // leave the release half of the press to confuse the first swing. Only the primary button starts it —
+    // a right-click is a cancel everywhere else in this project, and should not mean "new game".
+    engine.canvas.addEventListener('pointerdown', (event) => {
+      if (state.screen === 'title' && (event.button ?? 0) === 0) startPlaying();
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // Hotkeys: registered as a RAW listener, not a polling system.
+  // `GameEngine` skips every system while paused, so a system-based Escape could never
+  // un-pause the game. Raw listeners fire on the DOM event, and returning true consumes the
+  // key so it never reaches the polling Sets — this is the same hook a text field would use.
+  // -------------------------------------------------------------------------
+  engine.input.addKeyListener((event) => {
+    const code = event.code;
+    if (!HOTKEY_CODES.includes(code)) return false;
+
+    switch (code) {
+      case 'Escape':
+      case 'KeyP': {
+        if (engine.paused) {
+          engine.resume('menu');
+          toast('Back to it.');
+        } else {
+          engine.pause('menu');
+          toast('Paused.');
+        }
+        return true;
+      }
+      case 'F3': {
+        engine.showFps = !engine.showFps;
+        return true;
+      }
+      case 'F2': {
+        // The Debug Inspector (demo-shell skill): exposes `MineShaft` state and drives it through
+        // `session.dispatch` only. Step 5 made the mine entrance walkable (the farm's warp pad),
+        // but the panel's seam is unchanged — it keeps pointing at the live GameSession.
+        if (!debugPanel) return false;
+        const shown = debugPanel.toggle();
+        toast(shown ? 'Mine inspector open — F2 closes it.' : 'Mine inspector closed.');
+        return true;
+      }
+      case 'Digit1':
+      case 'Digit2':
+      case 'Digit3':
+      case 'Digit4':
+      case 'Digit5':
+      case 'Digit6': {
+        // `Game1.Update` gates its own tool switch on `!player.UsingTool` (Game1.cs L13007), and that is not
+        // decoration. `currentTool` is the object the swing in flight will run when its animation reaches the
+        // use frame, so changing the hand mid-swing would land a tool different from the one that started.
+        // `usingTool` covers both halves of a swing — the charge hold and the animation, which is where
+        // `useTool` is still holding it set for the recovery frames.
+        if (player.usingTool) return true;
+        // `selectTool` is the only place that writes both halves of the hotbar: `player.tool` is the slot name
+        // the HUD chip and the tests read, `Farmer.currentTool` is what a swing actually runs.
+        player.selectTool(TOOL_ORDER[Number(code.slice(-1)) - 1]);
+        toast(`Holding the ${TOOLS[player.tool].name}.`);
+        return true;
+      }
+      case 'Minus':
+      case 'Equal': {
+        // Field-of-view zoom, stepped multiplicatively from the *applied* scale. The view runs in fill
+        // mode, so neither key touches the canvas: `scale` is how many screen pixels one art pixel covers,
+        // and moving it changes how much of the world fits inside the fixed window. `=` makes the farmer
+        // and the tiles bigger and shows less farm; `-` pulls back for a wider view.
+        //
+        // `resize()` runs unconditionally. `setZoom` only answers whether the *request* moved, and the
+        // request is clamped here, so a press at either end of the range still has to re-apply the value
+        // that came out of the clamp — gating the resize on that return value is what froze these keys.
+        const dir = code === 'Equal' ? 1 : -1;
+        const fit = engine.view.fitScale || 1;
+        const next = (engine.view.scale || fit) * (dir > 0 ? ZOOM_STEP : 1 / ZOOM_STEP);
+        engine.view.setZoom(clamp(next, fit * ZOOM_MIN, fit * ZOOM_MAX));
+        engine.resize();
+        // `camera.onResize` re-clamps the camera for the new visible extent, but the location's viewport
+        // is normally handed over by the camera *system*, which the engine skips while paused. Re-sync it
+        // here or zooming in the pause menu leaves the ground culled to the old, narrower rectangle.
+        syncViewport(engine);
+        toast(`Zoom x${(engine.view.scale / fit).toFixed(2)} of the default view.`);
+        return true;
+      }
+      case 'Digit0':
+      case 'Backquote': {
+        // AUTO = the window fit, i.e. exactly the framing the game boots with.
+        engine.view.setZoom(AUTO);
+        engine.resize();
+        syncViewport(engine);
+        toast('Zoom reset: default view.');
+        return true;
+      }
+      case 'KeyB': {
+        // Phase 14: the blacksmith's counter — the shell's seam for the unported shop menus, the
+        // furnace and the two-day tool upgrade. When the counter is open its own raw listener
+        // folds first and eats this key (closing itself), so this case only ever runs with the
+        // counter closed: `open()` is the whole action. The sleep guard matches KeyR/KeyM — the
+        // counter must not fade in over the night.
+        if (state.sleeping) return true;
+        if (!shopOverlay) return false;
+        shopOverlay.open();
+        return true;
+      }
+      case 'F4': {
+        // Flip the `Character.draw` overlay on: the filled box, the tile underfoot, and the tile
+        // being faced. Everything it shows comes straight from the base class. Phase 14 moved it
+        // off `KeyB` — that key is the blacksmith's now (the source's own `B` opens shop screens).
+        player.debugBoxes = !player.debugBoxes;
+        toast(player.debugBoxes ? 'Bounding boxes on.' : 'Bounding boxes off.');
+        return true;
+      }
+      case 'KeyR': {
+        // Guarded like every other raw hotkey: mid-sleep the scheduled rollover owns the day, and a
+        // reset here would be swallowed by it (the fade callback still fires and rolls the fresh
+        // farm straight into Day 2).
+        if (state.sleeping) return true;
+        // The farmer's own reset comes FIRST: neither `WARP_LOCATION` nor `ADVANCE_DAY` touches the
+        // player state — `warpFarmer` only moves the character map, tile and facing, and the
+        // stamina/exhaustion recovery lives in `beginSleep`. KeyR is a raw hotkey that can fire
+        // mid-swing, so without this an exhausted farmer would start Day 1 with 0 stamina, an
+        // in-flight `toolSwing` frozen (the dead state `Farmer.forceCanMove`, L7128-7143, exists to
+        // recover from), and the prior can/inventory on a freshly regenerated farm. `Player.reset`
+        // (Player.js L77-117) is that recovery: it clears the swing, refills stamina and health, tops the can and
+        // re-selects the hoe. It re-centres the spawn too, but the warp below is what re-members him
+        // after the rollover detaches him.
+        // Phase 14: a fresh run also forgets the forge and the skills. `ADVANCE_DAY` below ticks
+        // `farmer.dayupdate` (Game1.cs L7915), so a queued tool would count down on the reset day
+        // and finish on Day 1 of a run that never bought it; the XP/levels and the upgraded
+        // hotbar would carry into the new run as well. Clear them here, before the rollover —
+        // the stone-tier hotbar rebuild is the shape `Player` boots with (SeedTool.js L85-103),
+        // and the `player.reset()` below re-selects the hoe off it.
+        player.toolBeingUpgraded = null;
+        player.daysLeftForToolUpgrade = 0;
+        player.experiencePoints = [0, 0, 0, 0, 0, 0]; // Farmer.cs L211
+        player.farmingLevel = 0;
+        player.fishingLevel = 0;
+        player.foragingLevel = 0;
+        player.miningLevel = 0;
+        player.combatLevel = 0;
+        player.luckLevel = 0;
+        player.newLevels = []; // Farmer.cs L203
+        player.hotbar = makeHotbar(); // stone tier again
+        player.reset();
+        // The session reset goes through the commands, not around them: `world.day = 1` alone used to
+        // leave `session.state.day` at the rolled value (the next ADVANCE_DAY jumped the farm's day
+        // straight back up) and left the mine cache, the shaft locations and the farmer's
+        // character-map membership pointing wherever the last warp put them. One dispatch rolls the
+        // farm back to Day 1 the way `clearActiveMines` does (MineShaft.cs L4758-4765): cache and
+        // every `UndergroundMine*` location go, the farmer detaches from the deleted shaft, and the
+        // active key clears — then the warp home below re-members him on the fresh farm.
+        session.dispatch({ type: 'ADVANCE_DAY' });
+        // Phase 14: the rollover above moved the calendar and the weather with it, so a fresh run
+        // goes back to the boot state — Spring 1, Year 1, one day played, the day-one sun forecast,
+        // no flags raised (`totalDays = 0` is Spring 1 Y1, WorldDate.js L177-186).
+        const w = session.state;
+        w.date.totalDays = 0;
+        w.daysPlayed = 1;
+        w.day = 1;
+        w.weatherForTomorrow = 'Sun';
+        w.wasRainingYesterday = false;
+        for (const flag of ['isRaining', 'isSnowing', 'isLightning', 'isDebrisWeather', 'isGreenRain']) {
+          w[flag] = false;
+          w.defaultWeather[flag] = false;
+        }
+        w.defaultWeather.weather = 'Sun';
+        w.defaultWeather.weatherForTomorrow = 'Sun';
+        w.defaultWeather.monthlyNonRainyDayCount = 0;
+        // Mirror the boot weather and season onto every registered location — the ADVANCE_DAY mirror
+        // (commands.js), run backwards to day one.
+        for (const loc of session.locations.values()) {
+          loc.isRaining = false;
+          loc.season = 'spring';
+        }
+        // The source never resets `deepestMineLevel` within a run — it only ever grows (MineShaft.cs
+        // L3431) — so a `KeyR` fresh run would otherwise keep the elevator floors already unlocked. A
+        // demo reset is a new run by definition, so the lock goes back to zero.
+        w.deepestMineLevel = 0;
+        world.day = 1;
+        world.clock = DAY_START_MINUTE;
+        // Wallet: a fresh run seeds 120g through the unearned bypass (Farmer.cs L2036-2039) so the
+        // seed never counts toward `totalMoneyEarned` — the `money` setter raises it on any increase
+        // (L2003-2006). `world.coins` forwards to the attached farmer, so the assignment below only
+        // keeps the standalone `_coins` fallback in step; the farmer is already at 120 by then, so
+        // the setter's raise guard (`value > previous`) stays quiet.
+        player.money = 0; // setter: a decrease never raises lifetime earnings
+        player.totalMoneyEarned = 0; // a fresh run is a new run: lifetime earnings start at zero
+        player.addUnearnedMoney(120); // L2036-2039: the unearned bypass
+        world.coins = 120; // forwards to the farmer (no raise) and syncs the fallback pot
+        world.harvested = 0;
+        // A fresh farm starts with an empty bin too: `generate()` rebuilds `buildings`/`shippingBin`
+        // but not the farm's shipped-item state, so the shared bin (Farm.cs L100-101) and the
+        // last-shipped record (L103-104) are cleared here, the way coins and the harvest count are.
+        world.sharedShippingBin.clear();
+        world.lastItemShipped = null;
+        world.generate();
+        // Warp home unconditionally: on the farm this re-centres the spawn and re-members the farmer
+        // (the character map move, Game1.cs L9694-9721); from a mine or shaft it detaches him from
+        // the location the rollover just deleted. `player.reset` above re-centres the tile but touches
+        // no camera, so the `WARPED` listener is what snaps the camera and re-syncs the viewport.
+        session.dispatch({ type: 'WARP_LOCATION', key: 'Farm', x: SPAWN.tx, y: SPAWN.ty });
+        particles.clear();
+        state.readyToHarvest = 0;
+        state.exhaustionTold = false;
+        state.lowEnergyTold = false;
+        engine.resume('menu');
+        toast('Fresh farm, same seed.');
+        return true;
+      }
+      case 'KeyT': {
+        // Debug day rollover. It runs `beginSleep` rather than calling `advanceDay` directly, so the
+        // hotkey goes through the same fade + `freezeControls` + refill path as collapsing at 20:00
+        // (Game1.cs L3925) and there is only one night to keep correct. `resume` first: a scheduled
+        // callback does not run while the engine is paused (GameEngine.js L960).
+        engine.resume('menu');
+        beginSleep();
+        return true;
+      }
+      case 'KeyM': {
+        // Step 5: the Farm <-> Mine toggle. From the entrance hall, M climbs out to the farm and
+        // lands on the tile below the entrance facing up — the same landing the entrance's U arm
+        // warps to (ruleset/commands.js CHECK_ACTION), symmetric with the X arrival below U facing
+        // down. Everywhere else (the farm, or a shaft floor) it walks in: the Mine entrance's open
+        // tile (14, 3) facing DOWN. The entrance column is re-derived each `generate()`
+        // (FarmWorld.js L408-410), so the registered farm is read rather than a seed-specific
+        // column hardcoded. Both legs are one atomic `WARP_LOCATION` (Game1.cs L9694-9721
+        // `warpCharacter`): character-map move, key switch, tile, facing — the camera listener
+        // snaps on the `WARPED` it emits.
+        // Mid-sleep the toggle is refused: `beginSleep`'s scheduled callback warps home when the
+        // key is not `'Farm'`, and a warp here would make it see `'Farm'` and skip the spawn
+        // landing — the farmer would wake on the entrance tile instead.
+        if (state.sleeping) return true;
+        if (session.activeLocationKey === 'Mine') {
+          const entrance = world.mineEntranceTile;
+          if (!entrance) return false;
+          session.dispatch({ type: 'WARP_LOCATION', key: 'Farm', x: entrance.x, y: entrance.y + 1, facing: FACING.UP });
+          toast('Back on the farm.');
+        } else {
+          session.dispatch({ type: 'WARP_LOCATION', ...MINE_LOBBY_LANDING });
+          toast('Into the mine.');
+        }
+        return true;
+      }
+      case 'F5': {
+        // Phase 15: the Save/Load slot menu. Mid-sleep the fade owns the day, so the menu is
+        // refused like KeyR/KeyM/KeyB. While the menu is open its own raw listener folds first
+        // and eats this key (closing itself), so this case only ever runs with the menu closed:
+        // `open()` is the whole action. F5 is the browser's reload key — swallow the default for
+        // an unmodified press or the farm dies to a page refresh mid-session.
+        if (!event.altKey && !event.ctrlKey && !event.shiftKey && !event.metaKey) event.preventDefault?.();
+        if (state.sleeping) return true;
+        if (!saveOverlay) return false;
+        saveOverlay.open();
+        return true;
+      }
+      case 'F6': {
+        // Phase 15: quick-load — the `'auto'` slot (the sleep auto-save's) straight onto the
+        // live session, no menu. Same seams as the menu's Load row: the manager's read is
+        // read-only and migrating, `importSnapshot` validates before mutating, and the
+        // `SNAPSHOT_IMPORTED` listener does the shell's side effects (overlays, camera, pause).
+        // A rejected load (no save, corrupt, wrong version) toasts and leaves the farm untouched.
+        if (!event.altKey && !event.ctrlKey && !event.shiftKey && !event.metaKey) event.preventDefault?.();
+        if (state.sleeping) return true;
+        const manager = session.saveManager;
+        if (manager == null || typeof manager.load !== 'function') return false;
+        try {
+          const envelope = manager.load('auto');
+          session.importSnapshot(envelope.payload);
+        } catch (err) {
+          toast(err?.message ?? 'No save to load.');
+        }
+        return true;
+      }
+      default:
+        return false;
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // Systems (update order matters: time -> player -> work -> crops -> fx -> camera)
+  // -------------------------------------------------------------------------
+
+  engine.addSystem(
+    {
+      id: 'time',
+      /** One in-game day per SECONDS_PER_DAY real seconds, pausing with the engine. */
+      update(dt) {
+        if (state.sleeping) return;
+        const minutesPerSecond = (DAY_END_MINUTE - DAY_START_MINUTE) / SECONDS_PER_DAY;
+        world.clock += dt * minutesPerSecond;
+        if (world.clock >= DAY_END_MINUTE) {
+          world.clock = DAY_END_MINUTE;
+          beginSleep();
+        }
+        if (state.toastLife > 0) state.toastLife = Math.max(0, state.toastLife - dt);
+      },
+    },
+    0,
+  );
+
+  engine.addSystem(
+    {
+      id: 'work',
+      /**
+       * The use button, the two clocks a swing is made of, and the hover outline. It runs **after** the
+       * farmer's own update (order 10) for the same reason it always did: a keyboard swing aims by facing, and
+       * the facing written by this frame's direction keys has to be the one the swing reads. It runs **before**
+       * the camera (order 40) so the frame a tool lands on shakes the camera in the same frame it is drawn.
+       */
+      update(dt, eng) {
+        const input = eng.input;
+        // Every timing in the tool path is in milliseconds, because the source counts its frames, its charge
+        // accumulator and its animation intervals in milliseconds (`toolHold`, `interval`, `ElapsedGameTime`).
+        const dtMs = dt * 1000;
+
+        // Step 4 seam (work): every location-shaped question below asks the session's ACTIVE
+        // location — the farm until the first warp, then wherever the farmer stands. The farm stands
+        // in while nothing is active, so a probe can never read null.
+        const loc = session.activeLocation ?? world;
+
+        // Kicks of dust while running, anchored to the bounding box's bottom edge. `player.running`
+        // is the source's field (`Farmer.cs` L693), written by `setRunning` off the Run key.
+        if (player.isMoving() && player.running && Math.random() < dt * 14) {
+          // `feetPoint()` is sim pixels and the particle pool is painted in screen space, so the spawn
+          // point has to cross that boundary once, here, at spawn time. (The swing effects do the same thing
+          // through `tileCenter`.)
+          const feet = camera.worldToLogical(player.feetPoint().x, player.feetPoint().y);
+          particles.spawn({
+            x: feet.x - 2 + Math.random() * 4,
+            y: feet.y - 1,
+            vx: 0,
+            vy: -8 - Math.random() * 10,
+            ttl: 0.3,
+            color: '#c9b48c',
+            size: 2,
+          });
+        }
+
+        // ------------------------------------------------------------- the use button
+        //
+        // `Game1` reads the use button twice a frame, and the split is the whole of a tool swing: a **press**
+        // runs `pressUseToolButton` (Game1.cs L11564) and a **release** runs `EndUsingTool` (L13003-13005),
+        // and the swing — the charge, the animation, the moment the hoe actually touches the ground — lives in
+        // between those two lines. `UseTool` resolves to Space *or* Left Mouse, so the button is tested by its
+        // two members rather than by the action name, which would fire one click twice. The same reason the
+        // movement poll reads the four direction keys individually.
+        let pressed = input.wasKeyPressed('Space') || input.wasKeyPressed('KeyE') || input.mouseLeftPressed;
+        let released =
+          input.wasKeyReleased('Space') || input.wasKeyReleased('KeyE') || input.mouseLeftReleased;
+        let held = input.isKeyDown('Space') || input.isKeyDown('KeyE') || input.mouseLeftDown;
+
+        // The frame the title card lifts, drop the use button once. A key that dismissed the card was consumed
+        // by the raw listener and never reached the polling Sets, so it cannot reappear as a press; a *click*
+        // can, because the engine's pointer listener recorded it before the dismissal ran. Without this the
+        // same click that started the game would also till the ground under the cursor, and the farmer would
+        // face whatever tile the title text was sitting over.
+        if (state.swallowUsePress) {
+          state.swallowUsePress = false;
+          pressed = false;
+          // The release half of that click still has to go through, or a held mouse button would look pressed
+          // forever; `held` is only read alongside `usingTool`, which is false, so it cannot start a hold.
+          held = false;
+        }
+
+        // `position` at Game1.cs L11616: the cursor's world pixel while the pointer is over the farm, `null`
+        // otherwise. Raw pixels, deliberately — a swing's landing spot is decided by `getToolLocation`, which
+        // needs the cursor itself to test the reach and the half-tile-underfoot rule, and passing a tile center
+        // would make every click land exactly on a tile corner in the source's numbers.
+        const aim = input.mouse.inside ? camera.logicalToWorld(input.mouse.x, input.mouse.y) : null;
+
+        // The result channel is cleared before anything can run, so what is read below is always this frame's.
+        // `Farmer.useTool` and `Farmer.toolAnimationDone` both publish there because a swing fired from an
+        // animation frame has no caller left to hand its answer to.
+        player.toolActionResult = null;
+
+        if (pressed && !player.usingTool && !player.toolSwing) {
+          // Harvest first, and it takes the press over completely (L11617-11629): `canGrabSomethingFromHere` →
+          // `terrainFeatures[tile].performUseAction(tile)` → `return true`, three branches before the tool is
+          // even looked at (L11680). That is the source for two things the demo used to fake: picking a crop
+          // costs no energy, and it happens whatever is in the hand.
+          //
+          // Then the building branch (L11632-11635): a left click that lands on a building is answered by
+          // {@link tryShip} — the shipping bin's click-to-ship — and only a press neither branch took
+          // reaches `pressUseTool` (L11680's tool swing). The order is the source's: the grab branch at
+          // L11617 runs before `leftClick` at L11632, so a mature crop standing on the bin's raised hit
+          // row is picked, not shipped.
+          //
+          // Step 4 gate: both branches are the farm's — crops and the shipping bin only exist on the
+          // farm — so they run only while the active location is the farm; the tool swing runs wherever
+          // the farmer stands, and `Farmer.useTool` routes its `doFunction` through `currentLocation`
+          // (Farmer.js L1759), so a swing in the mine reaches the mine's stones. The short-circuit order
+          // is the source's: harvest is tested first, then the bin, and a press either took never reaches
+          // the tool (L11633-11634).
+          const farmTookPress = loc === world && (tryHarvest(aim) || tryShip(aim));
+          if (!farmTookPress) player.pressUseTool(aim);
+        } else if (released && player.usingTool && player.canReleaseTool) {
+          // L13003's four conditions, `canReleaseTool` included: `Tool.beginUsing` clears it for a refill
+          // (L666) so the release after dipping the can in the pond cannot start a second action behind it.
+          player.endUsingTool();
+        }
+
+        // ------------------------------------------------------------- the interact button
+        //
+        // `Keys.X`, the source's action button — the default binding of `Options.actionButton`
+        // (Options.cs L728-732). `Game1.pressActionButton` gates the press on `!player.UsingTool`
+        // (Game1.cs L11280); the demo's `usingTool` covers both halves of a swing, so it is the same
+        // gate. The grab tile and the object clause are {@link tryInteract}, the port of
+        // L11297-11314 → `tryToCheckAt` → `checkAction` (L11485-11492, GameLocation.cs L7767-7772).
+        if (input.wasKeyPressed('KeyX') && !player.usingTool) {
+          tryInteract(aim);
+        }
+
+        // ------------------------------------------------------------- the craft button
+        //
+        // `KeyC` — the demo's stand-in for the crafting menu, which is out of scope
+        // (menus are not ported; the title card is this project's precedent for a
+        // screen the source renders as a menu). The source opens the menu through
+        // `GameMenu(GameMenu.craftingTab)` (Game1.cs L13406) or
+        // `GameLocation.openCraftingMenu` (GameLocation.cs L10751-10754), gated on
+        // `player.CanMove` (Game1.cs L13401, L13410); the demo has no menu to open,
+        // so the press runs {@link tryCraft} directly behind the same `canMove` gate.
+        //
+        // The key itself is a host choice, catalogued in quirks: the source's default
+        // options bind C to `useToolButton` (Options.cs L311-315), and this demo polls
+        // Space/E as the use button instead (above), which leaves C free.
+        if (input.wasKeyPressed('KeyC') && player.canMove) {
+          tryCraft();
+        }
+
+        // Then the two clocks. The charge accumulator (Game1.cs L13011-13032) only runs while the hold is
+        // still open; the swing clock (`FarmerSprite.animateOnce`, L837-891) only runs once a release has
+        // started it, and it runs whether or not the key is still down — in the source the release is what
+        // began the animation, so holding the key through the swing changes nothing.
+        player.tickToolCharge(dtMs, { held: held && player.usingTool });
+        player.tickToolSwing(dtMs);
+
+        if (player.toolActionResult) {
+          paintSwing(player.toolActionResult);
+          player.toolActionResult = null; // consumed, so a long swing never paints the same hit twice
+        }
+
+        // Hover highlight, driven straight from the polled pointer. `logicalToWorld` hands back sim px,
+        // so the tile math divides by `SIM_TILE` (Phase 11.0).
+        const point = camera.logicalToWorld(input.mouse.x, input.mouse.y);
+        const hovered = input.mouse.inside
+          ? { tx: Math.floor(point.x / SIM_TILE), ty: Math.floor(point.y / SIM_TILE) }
+          : { tx: -1, ty: -1 };
+        state.hover.tx = hovered.tx;
+        state.hover.ty = hovered.ty;
+        // Step 4 seam: the bounds question goes to the active location (`isTileOnMap` reads its map's
+        // extent — the same numbers `world.inBounds` answers on the farm), so the outline follows the
+        // farmer into the mine instead of testing the farm's rectangle.
+        state.hover.valid =
+          hovered.tx >= 0 &&
+          hovered.ty >= 0 &&
+          loc.isTileOnMap(hovered.tx, hovered.ty) &&
+          reachable(hovered.tx, hovered.ty);
+      },
+    },
+    15,
+  );
+
+  engine.addSystem(
+    {
+      id: 'fx',
+      update(dt) {
+        particles.update(dt);
+        camera.shake = Math.max(0, camera.shake - dt * 22);
+        // Fade keeps running through `freezeControls`, otherwise the sleep wipe would stall at
+        // half black while the scheduled day rollover waits for control to return.
+        state.fade += (state.fadeTarget - state.fade) * smoothing(9, dt);
+        if (Math.abs(state.fadeTarget - state.fade) < 0.01) state.fade = state.fadeTarget;
+      },
+      ignoreFreeze: true,
+    },
+    30,
+  );
+
+  engine.addSystem(
+    {
+      id: 'camera',
+      update(dt, eng) {
+        // The farmer stays centred in whatever the visible area is, and in fill mode that area changes
+        // size with the zoom: zooming out widens the view and the camera re-centres against the new extent
+        // through the same two lines, with no zoom-specific maths anywhere. The camera runs in sim px, so
+        // the logical window is widened by `PIXEL_ZOOM` first (Phase 11.0).
+        const center = player.center();
+        const targetX = center.x - (eng.view.logicalWidth * PIXEL_ZOOM) / 2;
+        const targetY = center.y - (eng.view.logicalHeight * PIXEL_ZOOM) / 2;
+        camera.x += (targetX - camera.x) * smoothing(6.5, dt);
+        camera.y += (targetY - camera.y) * smoothing(6.5, dt);
+        // Step 4 seam: the clamp reads the active location's bounds (through `camera.bounds`), not
+        // the farm's — the view follows the farmer into the mine.
+        camera.clamp(eng.view);
+        camera.applyOffset();
+
+        syncViewport(eng);
+      },
+      // Menus and dialogue normally freeze the camera with the player; keep it live so the
+      // paused screen still frames the farmer.
+      ignoreFreeze: true,
+
+      onResize(eng) {
+        camera.clamp(eng.view);
+      },
+    },
+    40,
+  );
+
+  // -------------------------------------------------------------------------
+  // Movement + work rules
+  // -------------------------------------------------------------------------
+
+  /**
+   * Whether a swing may land on a tile — which is **not** the same question as how far the aim pixel sits past
+   * the bounding box. `Utility.withinRadiusOfPlayer(x, y, 1, player)` (Utility.cs L4118-4126) is the reach rule
+   * the source actually applies to a click, and `Character.aimIsReachable` is its port: one tile of Chebyshev
+   * distance from the tile the farmer stands on, measured in tiles rather than pixels so it cannot drift
+   * with the tile scale the way a pixel radius would.
+   *
+   * Only the hover outline uses it any more. A swing does not: `Character.getToolLocation` (L1193-1241) falls
+   * back to the facing offset when the aim fails this test, so clicking past arm's length does not refuse, it
+   * swings at the tile being faced — which is exactly what it does in the shipped game.
+   *
+   * @param {number} tx @param {number} ty
+   * @returns {boolean} true when the tile is close enough to work
+   */
+  function reachable(tx, ty) {
+    return player.aimIsReachable({ x: tx * SIM_TILE + SIM_TILE / 2, y: ty * SIM_TILE + SIM_TILE / 2 }, 1);
+  }
+
+  /**
+   * The harvest branch of `Game1.pressUseToolButton` (Game1.cs L11617-11629), which runs **before** the tool is
+   * consulted and leaves the press as soon as it takes the click. `Utility.canGrabSomethingFromHere`
+   * (Utility.cs L5232) asks whether the aimed tile has anything pickable on it; in this farm that means a
+   * `HoeDirt` whose crop answers `readyForHarvest()`, which is the whole test in the source
+   * (HoeDirt.cs L443-462 → `Crop.readyForHarvest`).
+   *
+   * The ordering is what makes picking feel different from swinging, and all three consequences are the
+   * source's, not the demo's:
+   *   - it costs **no stamina**, because `DoFunction` is never reached;
+   *   - it happens **whatever is in the hand**, so a hoe in slot 1 still picks a mature parsnip;
+   *   - it **does not turn the farmer**, because `FacingDirection` is written eighty lines later (L11699-11701),
+   *     in the tool branch this `return` skips past.
+   *
+   * The `Bush` case and the `Object` case of `canGrabSomethingFromHere` — a bush berry, or a forage item and a
+   * chest being picked up — are not ported: bushes do not exist in Farm Demo yet, and picking an object up
+   * is inventory work.
+   *
+   * @param {{ x: number, y: number }|null} aim the cursor's world pixel, or `null` for a keyboard swing
+   * @returns {boolean} true when this press was a pick, i.e. no tool swing may start
+   */
+  function tryHarvest(aim) {
+    // L11616: the cursor's pixel when the pointer is visible, otherwise `GetToolLocation()` — which with a
+    // zeroed `lastClick` answers with the facing offset, so a keyboard pick takes the tile being faced.
+    const pixel = aim ?? player.getToolLocation(null, true);
+    const tx = Math.trunc(pixel.x / world.tileSize);
+    const ty = Math.trunc(pixel.y / world.tileSize);
+
+    const dirt = world.getTerrainFeatureAt(tx, ty);
+    if (!dirt?.readyForHarvest?.()) return false;
+
+    const data = Crop.tryGetData(dirt.crop?.seedIndex);
+    // L11627 is the entire pick: `terrainFeature.performUseAction(tile)`. The crop leaves the dirt inside that
+    // call (`Crop.performUseAction` → `destroyCrop(false)` for a `Grab` crop), which is why there is no
+    // `destroyCrop` here.
+    dirt.performUseAction({ x: tx, y: ty });
+    world.harvested += 1;
+
+    // The grant is the source's own: `Crop.harvest` builds the item at L600-603
+    // (`ItemRegistry.Create(indexOfHarvest.Value, 1, cropQuality)`) and hands one to the farmer at
+    // L623 (`Game1.player.addItemToInventoryBool(harvestedItem.getOne())`). `ItemRegistry.Create`
+    // resolves the content pack, which Farm Demo has not ported — the demo builds the same
+    // `Object` from `CROP_DATA`, with an explicit `type` because the pack that would supply it
+    // (Object.cs L894, `data.Type`) is absent and `canBeShipped` (L1624-1632) needs one.
+    const harvested = new StObject({
+      name: data?.harvestName ?? 'crop',
+      qualifiedItemId: `(O)${data?.harvestItemId ?? ''}`,
+      price: data?.price ?? 0,
+      type: 'Vegetable', // demo choice: the pack would set this from `Data/Objects`; see quirks.md
+    });
+    player.addItemToInventoryBool(harvested); // Crop.cs L623
+    // Phase 14: the pick's farming XP, the source's own formula — `16 * ln(0.018 * price + 1)`,
+    // rounded (Crop.cs L690-693). The `junimoHarvester == null` guard (L691) has no demo
+    // counterpart — no junimo harvester is ported — so the grant is unconditional. The `price`
+    // it reads is the built item's own (`obj.Price`, L686-688), i.e. `data.price`.
+    player.gainExperience(0, Math.round(16 * Math.log(0.018 * (data?.price ?? 0) + 1)));
+
+    const center = tileCenter(tx, ty);
+    particles.burst(center.x, center.y, COLORS.cropHead, 12, 55);
+    particles.spawn({
+      x: center.x - 1,
+      y: center.y - 8,
+      vx: 0,
+      vy: -34,
+      ttl: 0.9,
+      color: '#ffe9a8',
+      kind: 'spark',
+      size: 3,
+    });
+    camera.shake = 2;
+    player.swing = 0.18;
+    player.message = `Picked a ${data?.harvestName ?? 'crop'} — ship it at the bin for gold. ${world.harvested} today.`;
+    return true;
+  }
+
+  /**
+   * The building branch of `Game1.pressUseToolButton` (Game1.cs L11632-11635) → `GameLocation.leftClick`
+   * (GameLocation.cs L8112-8128): a left click is tested against the location's **buildings first**
+   * (L8115-8121: `building.CanLeftClick(x, y) && building.leftClicked()`), then against movable objects
+   * (L8122-8126, `clicked(who)`). The demo places no movable objects, so the loop over `buildings` is
+   * the whole of it here. The click coordinates are the cursor's world pixels — L11616's `position`,
+   * which falls back to `player.GetToolLocation()` when the pointer is not visible, so a keyboard use
+   * press still answers the facing tile and can ship while facing the bin.
+   *
+   * `ShippingBin.leftClicked` takes the farmer as a parameter: the source reads `Game1.player` inside
+   * (ShippingBin.cs L184-191), and the demo's single farmer stands in for it (documented deviation).
+   * On a consumed click the source returns true and the press ends there (L11633-11634) — no facing
+   * change and no halt; those belong to `pressActionButton`'s object branch ({@link tryInteract}),
+   * which a building click never reaches.
+   *
+   * @param {{ x: number, y: number }|null} aim the cursor's world pixel, or `null` for a keyboard press
+   * @returns {boolean} true when a building took the press
+   */
+  function tryShip(aim) {
+    // L11616: the cursor's pixel when the pointer is visible, otherwise `GetToolLocation()` — the
+    // same keyboard fallback `tryHarvest` above uses.
+    const pixel = aim ?? player.getToolLocation(null, true);
+    for (const building of world.buildings) {
+      if (building.canLeftClick(pixel) && building.leftClicked(player)) {
+        return true; // L8117-8119 → L11632-11634: the press is consumed
+      }
+    }
+    return false; // L8127: no building (and no object) took it
+  }
+
+  /**
+   * The object branch of `Game1.pressActionButton` (Game1.cs L11280-11317): what the action button —
+   * `Keys.X`, the default binding of `Options.actionButton` (Options.cs L728-732) — does on a press.
+   * The work system gates the call on `!player.usingTool`, which is L11280's `!player.UsingTool`.
+   *
+   * The source's path, in order:
+   *   - The **grab tile** (L11297-11303): the cursor's tile when the pointer is visible and within
+   *     reach, otherwise `player.GetGrabTile()` (Character.cs L1167-1178) — the tile being faced.
+   *     The port answers the facing tile with `getToolLocation(null, true)`, the same keyboard
+   *     fallback `tryHarvest` uses above (the facing branch of `GetToolLocation`, L1235-1238); both
+   *     answer the tile next to the farmer in the direction they face.
+   *   - **`tryToCheckAt`** (L11485-11506): the reach gate `Utility.tileWithinRadiusOfPlayer(x, y, 1,
+   *     player)` (Utility.cs L4107-4116), answered here by {@link reachable} on the tile — the same
+   *     Chebyshev-1 rule `aimIsReachable` ports — then `currentLocation.checkAction(tile, who)`.
+   *   - **`checkAction`'s object clause** (GameLocation.cs L7767-7772): only objects whose `Type` is
+   *     `"Crafting"` or `"interactive"`, and only when `who.ActiveObject == null`. `Farmer.activeObject`
+   *     (Farmer.cs L1685-1696) duck-types the `as Object` cast on `price`, so the demo's tool-only
+   *     hotbar answers null and the clause stays open — but a held `Object` would answer it and block
+   *     the press, so the question is kept.
+   *
+   * On success the source records `who.lastGrabTile` and turns the farmer toward the tile (L11494-11500,
+   * gated on `CanMove`); the port faces and halts. `lastGrabTile` has no ported reader, and
+   * `updateCursorTileHint` (L11494) is cursor UI — both skipped. The chest answers the press whatever
+   * it does (`Chest.checkForAction` returns true, Chest.cs L843), so the press is consumed either way;
+   * what the chest did — lid, item, removal — is the chest's own bookkeeping, reported through
+   * `world.onItemTaken` and the lid frames.
+   *
+   * @param {{ x: number, y: number }|null} aim the cursor's world pixel, or `null` for a keyboard press
+   * @returns {boolean} true when `checkAction` took the press
+   */
+  function tryInteract(aim) {
+    // Step 4 seam: the object lookup and the tile maths ask the session's ACTIVE location, not the
+    // farm — a chest planted on the farm must not answer a press made standing in the mine. The farm
+    // stands in while nothing is active; on the farm every read below is the same one it always was.
+    const loc = session.activeLocation ?? world;
+    // Step 5: the Farm -> Mine entrance. Standing on or beside the entrance tile and pressing X walks
+    // into the mine: one `WARP_LOCATION` moves the farmer between the registered character maps and
+    // switches the active location, so the loop is atomic (Game1.cs L9694-9721 `warpCharacter`). The
+    // arrival is the Mine entrance's open tile (14, 3) facing DOWN (`FACING.DOWN` = 2, the int-facing
+    // overload Game1.cs L9748-9751). Only the farm answers it — `loc === world` is false in the mine.
+    if (loc === world && world.mineEntranceTile) {
+      const entrance = world.mineEntranceTile;
+      if (Math.abs(player.tilePoint.x - entrance.x) <= 1 && Math.abs(player.tilePoint.y - entrance.y) <= 1) {
+        session.dispatch({ type: 'WARP_LOCATION', ...MINE_LOBBY_LANDING });
+        return true;
+      }
+    }
+    // L11297-11303: the cursor tile when the pointer is visible and within radius, else the facing tile.
+    let pixel = null;
+    if (aim) {
+      const tx = Math.trunc(aim.x / loc.tileSize);
+      const ty = Math.trunc(aim.y / loc.tileSize);
+      if (reachable(tx, ty)) pixel = aim;
+    }
+    if (!pixel) pixel = player.getToolLocation(null, true); // L11302 → `GetGrabTile()` (Character.cs L1167-1178)
+
+    const tx = Math.trunc(pixel.x / loc.tileSize);
+    const ty = Math.trunc(pixel.y / loc.tileSize);
+
+    // L11492: `Utility.tileWithinRadiusOfPlayer((int)grabTile.X, (int)grabTile.Y, 1, player)`. The
+    // facing tile is the tile next door, so it always passes; the cursor tile was already tested above.
+    if (!reachable(tx, ty)) return false;
+
+    // GameLocation.cs L7767: `obj.Type == "Crafting" || obj.Type == "interactive"`. A placed chest is
+    // `'Crafting'` (Chest.cs L236-243), a menu chest `'interactive'` (L236); `FarmProp` carries no
+    // `type` at all and never enters this branch, exactly as in the source. The clause is a guarded
+    // block, not an early return: an absent object (every tile in the mine) or a closed clause falls
+    // through to the tile arms below instead of ending the press.
+    const object = loc.getObjectAt(tx, ty);
+    // L7769: `who.ActiveObject == null` — nothing held. `Farmer.activeObject` duck-types the cast,
+    // so the tool-only hotbar answers null; a held `Object` would answer it and block the press.
+    if (object && (object.type === 'Crafting' || object.type === 'interactive') && player.activeObject == null) {
+      // L7769 → L7771: `obj.checkForAction(who)`. `justRightClicked` is the host's answer to
+      // `Game1.didPlayerJustRightClick` (Chest.cs L775) for the player-chest branch; the demo binds no
+      // right click, so the answer is false, and the placed chest — the only kind here — never reads it.
+      if (object.checkForAction?.(player, { justRightClicked: false }) === true) {
+        // L11495-11500: face the grab tile and halt. `haltAfterCheck` is set by `tryToCheckAt` itself
+        // (L11491) and is true by the time this runs, so the gate is `who.CanMove` alone.
+        player.faceGeneralDirection(pixel);
+        if (player.canMove) player.halt();
+        return true;
+      }
+    }
+
+    // Step 5: the mine side of the loop — the tile arms the ported `checkAction` owns. The farm
+    // answered its own interactions above (the entrance warp, the chests); everywhere else the press
+    // goes to `CHECK_ACTION`, which reads the Buildings-layer tile host-side at the Mine entrance
+    // (115 -> warp home, 173 -> descend, ruleset/commands.js) and otherwise drains the ported
+    // `MineShaft.checkAction`'s `pendingAction` (MineShaft.js L1091-1151): `ladderDown` descends
+    // inside the command (L3098-3101 enters inline), `exit` warps out to the entrance
+    // (ExitMine_Leave, GameLocation.cs L12393-12407), and the recorded kinds the shell drives come
+    // back as the result — `elevator`/`shaft` open the prompt overlay, `elevatorLocked` is the
+    // source's refusal below floor 5 (GameLocation.cs L9806-9815), `coalCart` the opened cart's own
+    // bookkeeping (MineShaft.cs L3112-3119).
+    if (loc !== world) {
+      const result = session.dispatch({ type: 'CHECK_ACTION', tileX: tx, tileY: ty });
+      if (result == null) return false; // nothing consumed at this tile
+      if (result.kind === 'elevator' || result.kind === 'shaft') {
+        minePrompt?.open(result.kind); // the menu/dialogue stand-in: it holds the engine paused under 'prompt'
+        return true;
+      }
+      if (result.kind === 'elevatorLocked') {
+        // The source refuses the interaction below floor 5 (GameLocation.cs L9806-9815) — the toast
+        // stands in for the menu's absent answer.
+        toast('The elevator only runs once you have reached floor 5.');
+        return true;
+      }
+      if (result.kind === 'coalCart') {
+        // L3112-3119: the cart opened — the tile bookkeeping already ran in the ported arm; the
+        // debris it would have drawn (L3117) is unported, so the toast is the whole feedback.
+        toast('You open the coal cart.');
+        return true;
+      }
+      return true; // ladderDown/exit ran inside the command — consumed either way
+    }
+    return false;
+  }
+
+  /**
+   * The craft action: the demo's stand-in for the crafting menu, which lives in
+   * `StardewValley.Menus` and is out of scope (the title card's precedent — menus are not
+   * ported, their state is). The ordering is modelled from
+   * `CraftingPage.clickCraftingRecipe` (CraftingPage.cs L433-503) — menu code, never
+   * ported — with each step cited below, and the ingredient gate is the menu's own:
+   * a recipe is only clickable when `doesFarmerHaveIngredientsInInventory` answers
+   * true (the three gate sites, CraftingPage.cs L399, L512, L627).
+   *
+   * Skipped with the rest of the menu, each with its reason:
+   *   - the seasoning quality gate (L437-450) — cooking-only, and the demo has
+   *     no cooking recipes (`CraftingRecipe.cookingRecipes` stays empty);
+   *   - the held-item stack-merge branch (L460-472) — the demo has no held item,
+   *     so every craft takes the `heldItem == null` arm at L451;
+   *   - quest notification (L485) and the achievement checks (L490-498) — unported;
+   *   - the "coin" sound (L455-458) — stripped per the ignore list; the toast
+   *     stands in for the feedback the menu's own paint gives.
+   *
+   * @returns {boolean} true when a craft happened
+   */
+  function tryCraft() {
+    // The recipe the demo knows. `knowsRecipe` (Farmer.cs L5615-5626) checks the
+    // farmer's own `craftingRecipes` Map, seeded in `registerGame` — the static
+    // table is the content pack's half and is not what the gate reads.
+    if (!player.knowsRecipe('Torch')) return false;
+    // `new CraftingRecipe(playerRecipe, cooking)` (CraftingPage.cs L211): the
+    // explicit `false` reproduces the two-argument constructor (CraftingRecipe.cs
+    // L88-90); the player seeds `timesCrafted` (L136-139).
+    const recipe = new CraftingRecipe('Torch', false, player);
+
+    // The menu's gate (L399, L512, L627): no ingredients, no craft. The port's
+    // `doesFarmerHaveIngredientsInInventory` (L159-180) reads the farmer through
+    // the duck-typed parameter — the `ShippingBin.leftClicked(player)` precedent.
+    if (!recipe.doesFarmerHaveIngredientsInInventory(player)) return false;
+
+    // L436: `Item crafted = recipe.createItem()` — the stub answers null (the
+    // registry it reaches is unported), so the host builds the item from
+    // `itemToProduce` / `numberProducedPerCraft` the way the harvest grant
+    // builds one from `CROP_DATA` (tryHarvest above): an `Object` so it stacks
+    // to 999 like the source's torch does (Torch.cs L11, `Torch : Object`),
+    // qualified id "(O)93" (Torch.cs L31). The random pick among several
+    // outputs lives in the unported `getItemData` (L194), so the demo always
+    // takes the first.
+    const crafted = new StObject({
+      name: recipe.displayName,
+      qualifiedItemId: `(O)${recipe.itemToProduce[0]}`,
+      stack: recipe.numberProducedPerCraft,
+    });
+
+    // L453: `recipe.consumeIngredients(_materialContainers)` — the backpack walk
+    // is the port's own (L273-333); no material containers exist here, so the
+    // `additionalMaterials` parameter stays null.
+    recipe.consumeIngredients(player);
+
+    // L486-489: the craft counter, gated on `!cooking && ContainsKey` — both
+    // true here (the recipe is seeded and is not cooking), so the count goes up
+    // by what one craft produces.
+    if (!recipe.isCookingRecipe && player.craftingRecipes.has(recipe.name)) {
+      player.craftingRecipes.set(recipe.name, player.craftingRecipes.get(recipe.name) + recipe.numberProducedPerCraft);
+    }
+
+    // L499-503: the hand-off. The source gates it on `gamepadControls` and a
+    // `couldInventoryAcceptThisItem` check because the crafted item normally
+    // stays in `heldItem`; the demo has no held-item state, so every craft takes
+    // the grant — the same `addItemToInventoryBool` the chest and the harvest
+    // grant use (Farmer.cs L4482).
+    player.addItemToInventoryBool(crafted);
+
+    toast(`Crafted ${crafted.stack}x ${crafted.name}.`);
+    return true;
+  }
+
+  /**
+   * The demo's paint pass over one swing.
+   *
+   * The source has no such thing. `DoFunction` is `void` and fires its own effects from inside — Hoe.cs
+   * L106-118's dust sprites and `hoeHit` sound, WateringCan.cs L193-219's thirty-particle splash, L159-163's
+   * `slosh`/`glug` pair — and every one of those lines is animation or audio, which this project does not port.
+   * What the ported `doFunction`s return instead is the same information those effects carry (which tiles were
+   * hit, what happened to each, what it cost), and this is where it becomes pixels and English.
+   *
+   * It is also the only place left that decides what the player is *told*. The three refusals below — nothing
+   * to till, water will not hold, wrong season — are the source's own failure cases, and in the shipped game
+   * each one is a sound effect or an item that bounces off the tile rather than a sentence.
+   *
+   * @param {Object|null} result the summary a `doFunction` published on `Farmer.toolActionResult`
+   * @returns {void}
+   */
+  function paintSwing(result) {
+    if (!result) return;
+    // The arc is a flourish and nothing else: nothing in the port reads it, and `Farmer.toolSwing` is the only
+    // clock that says when a tool lands. 0.18 s is close enough to the swing's own impact frames (the tool hits
+    // 190 ms into a 475 ms animation) to read as the same beat.
+    player.swing = 0.18;
+
+    if (result.exhaustedNow && !state.exhaustionTold) {
+      state.exhaustionTold = true;
+      player.flash = 1;
+      toast('You are too exhausted to do anything else.'); // Farmer.cs L6891-6894
+    } else if (result.lowWarning && !state.lowEnergyTold) {
+      state.lowEnergyTold = true;
+      toast('You are about to run out of energy.'); // Farmer.cs L6898-6901
+    }
+
+    // Which tool just swung is read off the summary, because that is the only difference between them: the
+    // four `doFunction`s share a signature, and a duck-typed field per tool keeps the demo from importing a
+    // `switch (tool.toolType)` that the port itself never asks for.
+    if (result.tilled) {
+      for (const tile of result.tilled) {
+        const center = tileCenter(tile.x, tile.y);
+        particles.burst(center.x, center.y, stardewDemoRuleset.theme.dirt.dry, 8, 34);
+      }
+      for (const tile of result.cleared) {
+        const center = tileCenter(tile.x, tile.y);
+        particles.burst(center.x, center.y, COLORS.rockHi, 6, 30);
+      }
+      if (result.tilled.length === 1) {
+        camera.shake = 1.2;
+        player.message = 'Ground tilled. Now it needs seed and water.';
+      } else if (result.tilled.length > 1) {
+        camera.shake = 1.8;
+        player.message = `${result.tilled.length} tiles broken at once — that is what a charge buys.`;
+      } else if (result.cleared.length > 0) {
+        camera.shake = 1.2;
+        player.message = `Cleared ${result.cleared.length} thing${result.cleared.length > 1 ? 's' : ''} out of the way.`;
+      } else {
+        // A `HoeDirt` answers `false` to a hoe's `performToolAction`, so this is the message for swinging at
+        // ground that is already farmed: the hoe will not smooth it back over, and no version of the demo's
+        // old "remove the dirt" rule exists in the source to fall back on.
+        // Step 4 seam: the "already tilled" read asks the active location — the farm stands in while
+        // nothing is active.
+        const aimed = (session.activeLocation ?? world).getTerrainFeatureAt(result.aimedAt.x, result.aimedAt.y);
+        player.message =
+          aimed?.isHoeDirt === true
+            ? 'That ground is already tilled. A hoe will not turn it back over.'
+            : 'Nothing to till here.';
+      }
+      return;
+    }
+
+    if (result.refilled !== undefined) {
+      if (result.refilled) {
+        const center = tileCenter(result.aimedAt.x, result.aimedAt.y);
+        particles.burst(center.x, center.y, COLORS.waterShallow, 10, 40);
+        const can = player.wateringCan;
+        player.message = `Refilled the can: ${result.waterLeft}/${can.waterCanMax}.`;
+        return;
+      }
+      if (result.empty) {
+        player.message = 'The can is empty. Fill it at the pond.';
+        toast('Watering can is empty.');
+        return;
+      }
+      for (const tile of result.watered) {
+        const center = tileCenter(tile.x, tile.y);
+        particles.burst(center.x, center.y, '#9fd7f0', 6, 26);
+      }
+      if (result.watered.length > 0) {
+        player.message =
+          result.watered.length === 1
+            ? `Watered. ${result.waterLeft} left in the can.`
+            : `Watered ${result.watered.length} tiles. ${result.waterLeft} left in the can.`;
+        return;
+      }
+      player.message = 'Water only holds in tilled ground.';
+      return;
+    }
+
+    if (result.sowed) {
+      if (result.sowed.length === 0) {
+        player.message = result.refused ?? 'Those seeds will not grow there.';
+        return;
+      }
+      for (const tile of result.sowed) {
+        const center = tileCenter(tile.x, tile.y);
+        particles.burst(center.x, center.y, '#d9c07a', 5, 22);
+      }
+      player.message = 'Seeds sown. Water them before morning.';
+      return;
+    }
+
+    // The pickaxe. Its summary is the only one carrying `hitStone`/`hitBoulder`/`hitObject`, so
+    // `hitStone` is the duck-typed gate — the same pattern `refilled` (the can) and `sowed` (the
+    // seeds) use above. Every branch here reports state the port already changed; none of it
+    // invents a rule the source does not have.
+    if (result.hitStone !== undefined) {
+      const center = tileCenter(result.aimedAt.x, result.aimedAt.y);
+      if (result.swingBlocked) {
+        // `GameLocation.performToolAction` vetoed the swing: a resource clump took the hit
+        // (GameLocation.cs L16292). A break toasts through `world.onResourceClumpDestroyed`; a
+        // surviving hit only shakes the clump (ResourceClump.cs L248), which the demo reports with
+        // a chip of dust — the source's own feedback is the `hammer` sound and the shake, neither
+        // of which is ported.
+        particles.burst(center.x, center.y, COLORS.rockHi, 6, 30);
+        camera.shake = 1;
+        player.message = 'The rock chips.';
+        return;
+      }
+      if (result.hitStone) {
+        if (result.stoneBroken) {
+          // The break's drops are real debris now: `doFunction` fired `location.onStoneDestroyed`
+          // (Pickaxe.js L264 → GameLocation.js L1196-1239), which ran the ported `breakStone` and
+          // its `spawnObjectDebris` / `spawnResourceDebris` stand-ins — the chunks fly out, steer
+          // and collect on their own, and the pickup toast comes from `onDebrisCollected`. The
+          // manual `grantDrop('(O)390')` that stood in for the unported debris system is gone.
+          // The particles and shake stay: the source's own break feedback (the `hammer` sound,
+          // Pickaxe.cs L133-136) is unported, and this stands in for it. The source's L153
+          // scatter is the cosmetic CHUNKS constructor (Debris.cs L247-254) — omitted, see
+          // Pickaxe.js's stone arm.
+          particles.burst(center.x, center.y, COLORS.rockHi, 10, 40);
+          camera.shake = 1.4;
+        } else {
+          // L142-146: still standing — the arm returns early, and the only feedback in that range
+          // is the chip debris (L144), which stands in as a smaller burst. `stoneRemaining` is the
+          // stone's own `minutesUntilReady`, the HP the constructor table gave it.
+          particles.burst(center.x, center.y, COLORS.rockHi, 5, 26);
+          player.message = `The stone chips — ${result.stoneRemaining} left in it.`;
+        }
+        return;
+      }
+      if (result.hitBoulder) {
+        if (result.boulderRefused) {
+          // Pickaxe.cs L186-190: below steel tier the source draws a dialogue
+          // (`Strings\StringsFromCSFiles:Pickaxe.cs.14194` — a content string, unported). The toast
+          // is the demo's stand-in for it; the refusal itself — the strike ending, the boulder
+          // untouched — is the ported behaviour.
+          toast('You need a better pickaxe to break this boulder.');
+          return;
+        }
+        if (result.boulderBroken) {
+          // L202-234: six break sprites and the `boulderBreak` sound — and **no drops**, exactly
+          // like the source, so nothing is granted here.
+          particles.burst(center.x, center.y, COLORS.rockHi, 12, 46);
+          camera.shake = 2;
+          toast('The boulder breaks apart.');
+        } else {
+          // L191-195: the charge accumulates on the same boulder (`hitsToBoulder`, 190 ms shake);
+          // the demo reports the count against the literal 4 the source tests at L202.
+          particles.burst(center.x, center.y, COLORS.rockHi, 6, 30);
+          player.message = `The boulder shifts — ${result.boulderHits}/4 hits taken.`;
+        }
+        return;
+      }
+      if (result.hitObject) {
+        // L236-244: the generic arm — the object answered `performToolAction` true and was removed.
+        // The `Crafting` debris drop (L239-242) needs `fragility` and the debris system, both
+        // unported, so nothing is granted; the demo's only ported object in that arm is a chest,
+        // which answers false and never gets here.
+        particles.burst(center.x, center.y, COLORS.rockHi, 8, 34);
+        player.message = 'The object is broken.';
+        return;
+      }
+      if (result.removedTerrain) {
+        // L123-126: the margin scan's terrain question — a `HoeDirt` on the *original* tile was
+        // cleared even though the object scan moved on (the discarded-vector quirk, Pickaxe.cs
+        // L93 vs L123-126). The hoe branch above owns the tilling report; this is the pickaxe's.
+        player.message = 'The pickaxe sweeps the soil aside.';
+        return;
+      }
+      // L246-259: the empty-tile arm — the `woodyHit` sound and the `Diggable` dust sprite are
+      // unported, so a swing at nothing but air has no ported effect and no message.
+      return;
+    }
+
+    // The axe. Its summary is the only one carrying `hitTree`/`treeRemoved`/`stumpRefused`, so
+    // `hitTree` is the duck-typed gate — the same pattern `hitStone` (the pickaxe) and `refilled`
+    // (the can) use above. Every branch here reports state the port already changed; none of it
+    // invents a rule the source does not have.
+    if (result.hitTree !== undefined) {
+      const center = tileCenter(result.aimedAt.x, result.aimedAt.y);
+      if (result.stumpRefused) {
+        // Axe.cs L74-78: the `TreeStump` tile-property gate — the source draws the
+        // `TreeStumpPlaced` dialogue (`Strings\StringsFromCSFiles:Axe.cs.14023`, unported content
+        // string); the toast is the demo's stand-in for it. The refusal itself is the ported
+        // behaviour: the swing ends, the tile untouched (Axe.js L166-176).
+        toast('That is a placed stump — your axe will not touch it.');
+        return;
+      }
+      if (result.treeRemoved) {
+        // The felling completed: `Tree.performToolAction` answered true (the stump arm of
+        // `performTreeFall`, Tree.js L1530-1531 via L1262-1264) and `Axe.doFunction` took the
+        // feature off the map (Axe.js L192-195, Axe.cs L81-84). The stump's wood and sap are real
+        // debris by now and the pickup toast comes from `onDebrisCollected`; the `treethud` sound
+        // (StardewValley.TerrainFeatures/Tree.cs L1600) is unported, and the shake stands in for it.
+        particles.burst(center.x, center.y, COLORS.trunk, 12, 46);
+        camera.shake = 2;
+        player.message = 'The stump gives way — the tree is gone.';
+        return;
+      }
+      if (!result.hitTree) {
+        // Axe.cs L81-84 asked nothing: no terrain feature on the tile. The source's empty-tile arm
+        // has no ported effect, so the swing keeps the pickaxe's silence.
+        return;
+      }
+      // A feature took the hit and stayed. Wood chips fly on every tree hit — the L1124 chip
+      // debris is real now (Tree.js L1231) — so report a standing tree's own health the way the
+      // pickaxe reports the stone's, and stay silent about the features an axe cannot work.
+      const feature = (session.activeLocation ?? world).getTerrainFeatureAt(result.aimedAt.x, result.aimedAt.y);
+      if (feature?.isTree === true) {
+        particles.burst(center.x, center.y, COLORS.trunk, 5, 26);
+        camera.shake = 1;
+        player.message = feature.stump
+          ? `The stump chips — ${Math.max(0, feature.health)} left in it.`
+          : `The axe bites — ${Math.max(0, feature.health)} health left in the tree.`;
+        return;
+      }
+      // Grass and soil answer false to an axe (the mow arm needs a MeleeWeapon, Grass.cs L208;
+      // `HoeDirt` answers false), so nothing happened and no ported feedback exists for it.
+    }
+  }
+
+  /**
+   * @param {number} tx @param {number} ty
+   * @returns {{ x: number, y: number }} the tile's centre, in the logical pixels the particle pool is painted in
+   */
+  function tileCenter(tx, ty) {
+    return camera.worldToLogical(tx * SIM_TILE + SIM_TILE / 2, ty * SIM_TILE + SIM_TILE / 2);
+  }
+
+  /**
+   * End of day: fade out, roll the day over behind `freezeControls`, fade back in. This is the
+   * direct port of `pauseThenDoFunctionTimer` + `freezeControls` + `afterPause` (Game1.cs L3925-3934).
+   */
+  function beginSleep() {
+    if (state.sleeping) return;
+    state.sleeping = true;
+    state.fadeTarget = 1;
+    toast('Day over. Sleeping…');
+
+    engine.schedule(
+      650,
+      () => {
+        // Step 3: one dispatch rolls every registered location exactly once (Game1.cs L8411-8415).
+        // The farm's `FarmWorld.dayUpdate` override owns the overnight sale + day summary and returns
+        // it as `farmSummary`; the mine cache drops the way `clearActiveMines` does (MineShaft.cs
+        // L4758-4765). No host-owned key to skip: `hostDayKeys` is gone, so the farm rolls here like
+        // every other location instead of through a separate `world.advanceDay` call.
+        const { day, farmSummary } = session.dispatch({ type: 'ADVANCE_DAY' });
+        state.readyToHarvest = farmSummary?.ready ?? 0;
+
+        // Sleeping inside the mine ends the day at the farm: the warp-home moves the farmer's
+        // membership back (`_moveFarmerCharacter`, Game1.cs L9694-9721) and centres him on the
+        // spawn tile. On the farm the key is already 'Farm' and nothing runs — the day rolls
+        // exactly as it always did.
+        if (session.activeLocationKey !== 'Farm') {
+          session.dispatch({ type: 'WARP_LOCATION', key: 'Farm', x: SPAWN.tx, y: SPAWN.ty });
+        }
+
+        // Waking is the only thing that clears a day's exhaustion. `Farmer.exhausted` is written once and read
+        // for the rest of the day (Farmer.cs L6902-6905 — that latch is why "too exhausted" is only ever shown
+        // once), so this pair of lines is what decides the demo's whole energy economy: nothing else restores
+        // stamina, and the only way to the other sleep path is collapsing at 20:00, which runs this same code.
+        player.stamina = player.maxStamina; // L532's `MaxStamina`, 270
+        player.exhausted = false;
+        player.toolPower = 0;
+        player.stopJittering(); // L8180-8184
+        state.exhaustionTold = false;
+        state.lowEnergyTold = false;
+
+        // The watering can is deliberately *not* refilled. A partially full tank survives the night in the
+        // shipped game, and the only thing that tops it up overnight is rain — a location property this demo
+        // does not have yet. So the pond stays the only place to fill up.
+        player.message = `Day ${day}: ${farmSummary?.grown ?? 0} crops grew, ${farmSummary?.ready ?? 0} ready to harvest.`;
+        // The overnight sale's take (Game1.cs L8061) is reported here: gold only ever enters the farm
+        // through the bin, so a night that shipped nothing sells nothing and says so by omission.
+        const soldNote = farmSummary?.sold > 0 ? ` · shipped goods sold for ${farmSummary.sold}g` : '';
+        toast(`Day ${day} — ${farmSummary?.ready ?? 0} ready to harvest${soldNote}.`);
+        // Phase 15: the night is the save point — the demo writes the `'auto'` slot through the
+        // same command the save menu drives, after the rollover, the warp-home and the refill
+        // above, so the snapshot is the fresh morning. A failed write (quota, hostile storage)
+        // toasts instead of throwing: the day already rolled, and the morning belongs to the
+        // player whether or not the night was recorded.
+        try {
+          session.dispatch({ type: 'SAVE_GAME', slot: 'auto' });
+        } catch (err) {
+          toast(`Auto-save failed: ${err?.message ?? 'storage refused the write.'}`);
+        }
+        state.fadeTarget = 0;
+        engine.nextTick(() => {
+          state.sleeping = false;
+        });
+      },
+      { name: 'day-transition', freeze: true },
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // Draw layers. `order` sorts within the frame; `target` picks the render target,
+  // so 'world' is blitted first, then 'light' (multiplied), then 'ui' on top.
+  // -------------------------------------------------------------------------
+
+  // Phase 3: the one host-side renderer for every location. Built once with the shell's fixed
+  // scale and the ruleset's theme; the 'world' layer below calls `renderLocation` per frame.
+  const sceneRenderer = new SceneRenderer({ pixelZoom: PIXEL_ZOOM, theme: stardewDemoRuleset.theme });
+
+  // Phase 11.5: the debris describer. `describeDebris` is a method on the registry object literal, so
+  // a bare reference passed as a callback would lose `this` — the wrapper keeps the binding in one
+  // place and `paintDebris` stays a plain function of `(ctx, d, drawBadge, describe)`.
+  const describeDebris = (qualified) => stardewDemoRuleset.theme.describeDebris(qualified);
+
+  /**
+   * The scene. `SceneRenderer` (engine/SceneRenderer.js) owns the order — ground, features, objects,
+   * characters — and the viewport translate, so this layer adds the two things that are not part of the
+   * location and are therefore still painted in screen space: the hover outline and the particles.
+   *
+   * Phase 11.0 wrapper: the whole scene paints in SIM pixels (64 px/tile) and this scales the view down
+   * to logical pixels — the renderer half of the source's `pixelZoom = 4` art upscale (`Game1.cs` L101).
+   * Everything inside `renderLocation` stays in sim coords; the outline and particles stay in logical space.
+   */
+  engine.addDrawLayer(
+    {
+      id: 'world',
+      target: 'world',
+      order: 10,
+      draw(ctx, eng) {
+        ctx.save();
+        ctx.scale(VIEW_SCALE, VIEW_SCALE);
+        // Phase 3 seam (draw): the one renderer paints the session's ACTIVE location — the farm until
+        // the first warp, then the mine — through the same call, against the viewport `syncViewport`
+        // wrote. The farm stands in while nothing is active.
+        const loc = session.activeLocation ?? world;
+        sceneRenderer.renderLocation(ctx, loc, loc.viewport, {
+          theme: stardewDemoRuleset.theme,
+          terrain: { canvas: loc.terrainCanvas ?? null },
+          farmer: player,
+          paintPlayerArt,
+          paintMonsterArt,
+          paintProp,
+          paintStoneObject,
+          paintChest,
+          paintShippingBin: (c, bin) => paintShippingBin(c, bin, world.sharedShippingBin),
+          paintResourceClump,
+          paintTree,
+          paintGrass,
+          debugBoxes: player.debugBoxes,
+        });
+        // Phase 11.5: the debris pass — every surviving chunk of every live `Debris` on the active
+        // location, in the same SIM space as the scene. `renderLocation` restores the viewport
+        // translate in its `finally` (SceneRenderer.js L233-237), so this pass opens its own; the
+        // badge centres on the sim's chunk-centre convention (`chunk.X + 32, chunk.Y + 32`) — the
+        // same point the pickup window reads, so the badge lands where the chunk collides.
+        if (Array.isArray(loc.debris) && loc.debris.length > 0) {
+          ctx.save();
+          ctx.translate(-loc.viewport.x, -loc.viewport.y);
+          for (const d of loc.debris) paintDebris(ctx, d, drawEntity, describeDebris);
+          ctx.restore();
+        }
+        ctx.restore();
+
+        // Hover outline sits above the ground and below the particles: `worldToLogical` places the
+        // tile's top-left (shake included, like the world), and the rect is one ART tile.
+        if (state.hover.valid) {
+          const { x, y } = camera.worldToLogical(state.hover.tx * SIM_TILE, state.hover.ty * SIM_TILE);
+          ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(x + 0.5, y + 0.5, ART_TILE - 1, ART_TILE - 1);
+        }
+
+        particles.draw(ctx);
+      },
+    },
+    10,
+  );
+
+  engine.addDrawLayer(
+    {
+      id: 'light',
+      target: 'light',
+      order: 20,
+      /**
+       * Ambient darkening for dusk. The buffer composites with 'multiply' (GameEngine auto-assigns
+       * that to any buffer named 'light'), so a transparent pixel leaves the world untouched and a
+       * dark one tints it. Punching light out of the tint with 'destination-out' is the whole trick
+       * behind Stardew's `drawLayers` light pass, in about ten lines.
+       */
+      draw(ctx) {
+        const view = engine.view;
+        const darkness = nightAmount(world.clock);
+        if (darkness <= 0.01) return;
+
+        ctx.save();
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.fillStyle = COLORS.water; // dark blue night tint, alpha carries the strength
+        ctx.globalAlpha = darkness;
+        ctx.fillRect(0, 0, view.logicalWidth, view.logicalHeight);
+
+        // The farmer carries the light: lantern radius grows as it gets later.
+        const standing = camera.worldToLogical(player.standingPixel.x, player.standingPixel.y);
+        const radius = 84 + darkness * 46;
+        const glow = ctx.createRadialGradient(standing.x, standing.y, 6, standing.x, standing.y, radius);
+        glow.addColorStop(0, 'rgba(0,0,0,1)');
+        glow.addColorStop(0.55, 'rgba(0,0,0,0.72)');
+        glow.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(standing.x, standing.y, radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      },
+    },
+    20,
+  );
+
+
+  // Step 5: the three UI draw layers, built by their deps-injected factories.
+
+  // Phase 14: the outdoor rain/snow visual, screen-space over the scene and under the HUD.
+  engine.addDrawLayer(createPrecipitationLayer({ session, world, state }), 20);
+
+  engine.addDrawLayer(createHudLayer({ world, player, session, state }), 30);
+
+  engine.addDrawLayer(createOverlayLayer({ state }), 40);
+
+  engine.addDrawLayer(createTitleLayer({ world, session, state }), 50);
+
+  game.state = state;
+  game.session = session;
+  game.debugPanel = debugPanel;
+  game.minePrompt = minePrompt;
+  game.shopOverlay = shopOverlay;
+  game.saveOverlay = saveOverlay;
+  game.saves = saves;
+  game.showTitle = showTitle;
+  game.startPlaying = startPlaying;
+  game.continueFromTitle = continueFromTitle;
+
+  // The painters below are hoisted declarations, so returning the handle here is safe. Without this
+  // line `startGame()` hands back `undefined` and the boot-time diagnostics have nothing to read.
+  return game;
+
+}

@@ -1,0 +1,604 @@
+/**
+ * painters.js — the demo's placeholder art.
+ *
+ * Anything painted by a location or by an entity is in SIM pixels: `GameLocation.draw` puts the
+ * viewport translate on the context once, for the whole scene, so none of these subtract a camera.
+ * Each painter opens with a SIM -> ART wrapper — translate to its anchor in sim px, scale up by
+ * `PIXEL_ZOOM` — so the 16-px art below is unchanged (Phase 11.0).
+ *
+ * @module render/painters
+ */
+import {
+  SIM_TILE, ART_TILE, PIXEL_ZOOM, PLAYER_ART_HEIGHT, DAY_END_MINUTE, TOOLS, COLORS, TILE_TYPE,
+} from '../constants.js';
+import { clamp01 } from '../../../engine/math.js';
+import { FACING } from '../../../js/characters/Character.js';
+import { BOULDER_INDEX } from '../../../js/terrain/ResourceClump.js';
+import { Crop } from '../../../js/crops/Crop.js';
+import { LEAFY_TREE, PINE_TREE, BUSH_STAGE, TREE_STAGE } from '../../../js/terrain/Tree.js';
+import { FACING_VECTOR } from '../world/Player.js';
+
+/**
+ * The placeholder farmer, painted at ART scale: the wrapper anchors at the feet point in sim px and
+ * scales up by `PIXEL_ZOOM`, so the 16-px art below is unchanged — the source's own farmers are 16-px
+ * sprites drawn at `pixelZoom = 4` over sim-scale bounding boxes (`Game1.cs` L101). The feet land on
+ * the bounding box's bottom edge, straight from `Character.feetPoint`, so the shadow and the collision
+ * box can never disagree.
+ * @param {CanvasRenderingContext2D} ctx @param {Player} farmer
+ */
+function paintPlayerArt(ctx, farmer) {
+  const feet = farmer.feetPoint();
+  const bob = farmer.isMoving() ? Math.round(Math.sin(farmer.walkPhase) * 1.5) : 0;
+  const dir = FACING_VECTOR[farmer.facingDirection];
+
+  // SIM -> ART wrapper: origin at the rounded feet anchor, then `PIXEL_ZOOM` up. Everything below is
+  // art px relative to the feet (x = 0, y = 0), exactly as it was when the sim itself ran at 16.
+  ctx.save();
+  ctx.translate(Math.round(feet.x), Math.round(feet.y));
+  ctx.scale(PIXEL_ZOOM, PIXEL_ZOOM);
+  const x = 0;
+  const y = 0;
+
+  ctx.fillStyle = 'rgba(0,0,0,0.28)';
+  ctx.fillRect(x - 6, y - 2, 12, 3);
+
+  const top = y - PLAYER_ART_HEIGHT + bob;
+  ctx.fillStyle = COLORS.playerPants;
+  ctx.fillRect(x - 4, top + 9, 8, 5);
+  ctx.fillStyle = COLORS.playerShirt;
+  ctx.fillRect(x - 5, top + 4, 10, 6);
+  ctx.fillStyle = COLORS.playerSkin;
+  ctx.fillRect(x - 4, top, 8, 5);
+  ctx.fillStyle = COLORS.playerHat;
+  ctx.fillRect(x - 6, top - 2, 12, 3);
+  ctx.fillRect(x - 4, top - 4, 8, 2);
+
+  // Eyes only when facing the camera; side-on gets one eye, away gets none.
+  ctx.fillStyle = '#2b2018';
+  if (farmer.facingDirection === FACING.DOWN) {
+    ctx.fillRect(x - 3, top + 2, 2, 2);
+    ctx.fillRect(x + 1, top + 2, 2, 2);
+  } else if (farmer.facingDirection === FACING.LEFT) {
+    ctx.fillRect(x - 3, top + 2, 2, 2);
+  } else if (farmer.facingDirection === FACING.RIGHT) {
+    ctx.fillRect(x + 1, top + 2, 2, 2);
+  }
+
+  // Tool swing: a short arc between the farmer and the worked tile.
+  if (farmer.swing > 0) {
+    const swing = 1 - farmer.swing / 0.18;
+    const reach = 9 + swing * 5;
+    ctx.fillStyle = TOOLS[farmer.tool].color;
+    ctx.fillRect(Math.round(x + dir.x * reach) - 2, Math.round(top + 7 + dir.y * reach) - 2, 4, 4);
+    ctx.fillStyle = '#8a6a3f';
+    ctx.fillRect(Math.round(x + dir.x * 4), Math.round(top + 6 + dir.y * 4), 2, 2);
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Phase 13: the mine's monster art — one green slime blob with a health bar, anchored the way the
+ * sim anchors it: `Monster.setTilePosition` (Monster.js L309-315, NPC.cs L7163-7166) puts the sprite
+ * origin at the tile's **top-left** (`position = { x: tileX * 64, y: tileY * 64 }`), so the blob is
+ * centred on the tile and its feet sit near the tile's bottom edge. Gated on the nominal
+ * `isMonster` tag (Rule 4 — no cross-port `instanceof`); the health bar reads `health` /
+ * `maxHealth` (Monster.js L165-167, L258-273) straight off the ported fields, so a hit you just
+ * landed is visible without the damage number.
+ * @param {CanvasRenderingContext2D} ctx @param {import('../../../js/characters/Monster.js').Monster} monster
+ */
+function paintMonsterArt(ctx, monster) {
+  if (monster.isMonster !== true) return; // the nominal tag — the base Character answers false
+  if (monster.health <= 0) return; // the dead are removed from `characters` by `onMonsterKilled`; never paint one
+
+  const pos = monster.position ?? { x: 0, y: 0 };
+  const size = monster.tileSize ?? SIM_TILE;
+  // Tile centre for x; near the tile's bottom edge for y, so the blob stands on the floor.
+  const ax = pos.x + size / 2;
+  const ay = pos.y + size - 8;
+
+  ctx.save();
+  ctx.translate(Math.round(ax), Math.round(ay));
+  ctx.scale(PIXEL_ZOOM, PIXEL_ZOOM);
+
+  // Shadow, then the blob: body, dome, highlight, two eyes — the same ART-scale primitives as the farmer.
+  ctx.fillStyle = 'rgba(0,0,0,0.28)';
+  ctx.fillRect(-6, -2, 12, 3);
+  ctx.fillStyle = COLORS.slimeBody;
+  ctx.fillRect(-6, -10, 12, 10);
+  ctx.fillRect(-4, -12, 8, 2);
+  ctx.fillStyle = COLORS.slimeHi;
+  ctx.fillRect(-4, -11, 4, 3);
+  ctx.fillStyle = '#1e3a14';
+  ctx.fillRect(-3, -7, 2, 2);
+  ctx.fillRect(1, -7, 2, 2);
+
+  // Health bar above the head: the fraction of `maxHealth` still standing, in the sim's own numbers.
+  const max = monster.maxHealth > 0 ? monster.maxHealth : 1;
+  const frac = clamp01(monster.health / max);
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  ctx.fillRect(-8, -17, 16, 3);
+  ctx.fillStyle = COLORS.slimeHi;
+  ctx.fillRect(-8, -17, Math.round(16 * frac), 3);
+
+  ctx.restore();
+}
+
+// ---------------------------------------------------------------------------
+// Painters
+//
+// Anything painted by a location or by an entity is in SIM pixels: `GameLocation.draw` puts the
+// viewport translate on the context once, for the whole scene, which is the canvas stand-in for the
+// source's `new SpriteBatch(transformMatrix: viewportMatrix)`. So none of these subtract a camera.
+//
+// Phase 11.0: each painter opens with a SIM -> ART wrapper — translate to its anchor in sim px, scale
+// up by `PIXEL_ZOOM` — so the 16-px placeholder art below is unchanged. That wrapper is the demo's
+// stand-in for the source drawing 16-px sprites at `pixelZoom = 4` over sim-scale geometry.
+// ---------------------------------------------------------------------------
+
+/** @param {CanvasRenderingContext2D} ctx @param {FarmProp} prop */
+function paintProp(ctx, prop) {
+  ctx.save();
+  ctx.translate(prop.tx * SIM_TILE, prop.ty * SIM_TILE);
+  ctx.scale(PIXEL_ZOOM, PIXEL_ZOOM);
+  const x = 0;
+  const y = 0;
+
+  if (prop.kind === 'tree') {
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.fillRect(x - 3, y + 12, 22, 5);
+    ctx.fillStyle = COLORS.trunk;
+    ctx.fillRect(x + 6, y - 6, 4, 20);
+    ctx.fillStyle = COLORS.canopy[prop.variant];
+    ctx.fillRect(x - 2, y - 22, 20, 18);
+    ctx.fillStyle = COLORS.canopy[(prop.variant + 1) % 3];
+    ctx.fillRect(x + 1, y - 26, 14, 8);
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.fillRect(x - 2, y - 22, 20, 2);
+  } else if (prop.kind === 'rock') {
+    ctx.fillStyle = 'rgba(0,0,0,0.2)';
+    ctx.fillRect(x + 2, y + 11, 12, 3);
+    ctx.fillStyle = COLORS.rock;
+    ctx.fillRect(x + 3, y + 3, 10, 9);
+    ctx.fillRect(x + 5, y, 6, 4);
+    ctx.fillStyle = COLORS.rockHi;
+    ctx.fillRect(x + 5, y + 1, 4, 2);
+  } else {
+    ctx.fillStyle = 'rgba(0,0,0,0.18)';
+    ctx.fillRect(x + 2, y + 12, 12, 3);
+    ctx.fillStyle = '#3d7a34';
+    ctx.fillRect(x + 2, y + 4, 12, 9);
+    ctx.fillStyle = '#e8d24f';
+    ctx.fillRect(x + 5, y + 6, 2, 2);
+    ctx.fillRect(x + 10, y + 9, 2, 2);
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Placeholder art for a resource clump: a rock sized to the clump's own tile footprint
+ * (`width`x`height` tiles, {@link ResourceClump#getBoundingBox} measured in ART tiles), jittering
+ * while `shakeTimer` runs — the state `ResourceClump.performToolAction` writes on a hit (500 for a
+ * mine rock, overwritten to 100 when it survives; L223/L248) and {@link ResourceClump#tickUpdate}
+ * counts down in milliseconds. The source draws these from sprite sheets (`loadSprite`/`draw`,
+ * L458-479 — unported); this is the demo's translation of that, behind the painters' SIM -> ART
+ * wrapper like every other painter. The boulder (672) is darker than the mine rocks so the two read
+ * differently at a glance — the source tells them apart by sprite, not colour.
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {import('../../../js/terrain/ResourceClump.js').ResourceClump} clump
+ */
+function paintResourceClump(ctx, clump) {
+  ctx.save();
+  ctx.translate(clump.tile.x * SIM_TILE, clump.tile.y * SIM_TILE);
+  ctx.scale(PIXEL_ZOOM, PIXEL_ZOOM);
+  const x = 0;
+  const y = 0;
+  const w = clump.width * ART_TILE;
+  const h = clump.height * ART_TILE;
+  // The wobble: flip the offset every 40 ms of the shake timer. The sprite shake is unported and
+  // this is the demo's stand-in for it — state in, pixels out, nothing the port reads.
+  const jitter = clump.shakeTimer > 0 ? (Math.floor(clump.shakeTimer / 40) % 2 === 0 ? 1 : -1) : 0;
+
+  ctx.fillStyle = 'rgba(0,0,0,0.22)';
+  ctx.fillRect(x + 1, y + h - 3, w - 2, 3);
+  ctx.fillStyle = clump.parentSheetIndex === BOULDER_INDEX ? '#6e6c68' : COLORS.rock;
+  ctx.fillRect(x + 1 + jitter, y + 2, w - 2, h - 4);
+  ctx.fillStyle = COLORS.rockHi;
+  ctx.fillRect(x + 3 + jitter, y + 3, Math.max(3, w - 9), 3);
+  // A seam across the middle of the 2x2 boulder, so its four tiles read as one rock.
+  if (clump.parentSheetIndex === BOULDER_INDEX) {
+    ctx.fillStyle = 'rgba(0,0,0,0.25)';
+    ctx.fillRect(x + 1 + jitter, y + ART_TILE - 1, w - 2, 2);
+    ctx.fillRect(x + ART_TILE - 1 + jitter, y + 2, 2, h - 4);
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Placeholder art for a stone `Object`: the same rock the scatter loop draws as a `FarmProp`,
+ * keyed off the real object's `tx`/`ty` (mirroring `tileLocation`, Object.js L123-127) and
+ * jittering off `shakeTimer` — the stone arm of `Pickaxe.doFunction` writes 200 (Pickaxe.cs
+ * L141) and `Object.performToolAction`'s own arm writes 100 (Object.cs L1135), both counted down
+ * by the demo's `updateObjects` tick. Unported in the source too: `Object.draw` is sprite work.
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {import('../../../js/objects/Object.js').Object} object
+ */
+function paintStoneObject(ctx, object) {
+  ctx.save();
+  ctx.translate(object.tx * SIM_TILE, object.ty * SIM_TILE);
+  ctx.scale(PIXEL_ZOOM, PIXEL_ZOOM);
+  const x = 0;
+  const y = 0;
+  const jitter = object.shakeTimer > 0 ? (Math.floor(object.shakeTimer / 40) % 2 === 0 ? 1 : -1) : 0;
+
+  ctx.fillStyle = 'rgba(0,0,0,0.2)';
+  ctx.fillRect(x + 2, y + 11, 12, 3);
+  ctx.fillStyle = COLORS.rock;
+  ctx.fillRect(x + 3 + jitter, y + 3, 10, 9);
+  ctx.fillRect(x + 5 + jitter, y, 6, 4);
+  ctx.fillStyle = COLORS.rockHi;
+  ctx.fillRect(x + 5 + jitter, y + 1, 4, 2);
+
+  ctx.restore();
+}
+
+/**
+ * Placeholder art for the chest: a wooden box whose lid opens and closes. The source draws this from
+ * sprite frames — 501 closed through 503 open for a placed chest (Chest.cs L40-42) — and this is the
+ * demo's translation of those frames: read `currentLidFrame` and paint a lid accordingly. Everything
+ * demo's translation of those frames: read `currentLidFrame` and paint a lid accordingly. Behind the
+ * painters' SIM -> ART wrapper, like the rest — no camera maths here.
+ * @param {CanvasRenderingContext2D} ctx @param {import('../../../js/objects/Chest.js').Chest} chest
+ */
+function paintChest(ctx, chest) {
+  ctx.save();
+  ctx.translate(chest.tx * SIM_TILE, chest.ty * SIM_TILE);
+  ctx.scale(PIXEL_ZOOM, PIXEL_ZOOM);
+  const x = 0;
+  const y = 0;
+  const open = chest.currentLidFrame > chest.startingLidFrame;
+
+  ctx.fillStyle = 'rgba(0,0,0,0.2)';
+  ctx.fillRect(x + 2, y + 12, 12, 3);
+
+  // The body: the lower box, always present, with a dark rim where the lid seats.
+  ctx.fillStyle = COLORS.chestBody;
+  ctx.fillRect(x + 2, y + 5, 12, 9);
+  ctx.fillStyle = COLORS.chestTrim;
+  ctx.fillRect(x + 2, y + 5, 12, 1);
+
+  if (open) {
+    // The interior shows, and the lid is tipped back over the rear edge.
+    ctx.fillStyle = COLORS.chestDark;
+    ctx.fillRect(x + 3, y + 6, 10, 4);
+    ctx.fillStyle = COLORS.chestLid;
+    ctx.fillRect(x + 2, y - 1, 12, 5);
+    ctx.fillStyle = COLORS.chestTrim;
+    ctx.fillRect(x + 2, y + 3, 12, 1);
+  } else {
+    // Closed: the lid sits flat on the body.
+    ctx.fillStyle = COLORS.chestLid;
+    ctx.fillRect(x + 2, y + 1, 12, 5);
+    ctx.fillStyle = COLORS.chestTrim;
+    ctx.fillRect(x + 2, y + 5, 12, 1);
+    ctx.fillStyle = 'rgba(255,255,255,0.10)';
+    ctx.fillRect(x + 3, y + 2, 10, 1);
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Paints the shipping bin from the ported state — no second animation. The lid's openness is read
+ * straight off `ShippingBin.lid.currentParentTileIndex` over `animationLength - 1` (the ping-pong
+ * frame the port moves, ShippingBin.cs L298-302 draws this same sprite), and the goods inside come
+ * from the farm's shared bin inventory. `shouldDrawLid()` is the host's gate for the lid itself
+ * (ShippingBin.cs L295, L298).
+ * @param {CanvasRenderingContext2D} ctx @param {import('../../../js/buildings/ShippingBin.js').ShippingBin} bin
+ * @param {import('../../../js/objects/Inventory.js').Inventory} inventory the farm's `sharedShippingBin`
+ */
+function paintShippingBin(ctx, bin, inventory) {
+  ctx.save();
+  ctx.translate(bin.tileX * SIM_TILE, bin.tileY * SIM_TILE);
+  ctx.scale(PIXEL_ZOOM, PIXEL_ZOOM);
+  const x = 0;
+  const y = 0;
+  const w = bin.tilesWide * ART_TILE;
+  const lid = bin.lid;
+  const frame = lid ? lid.currentParentTileIndex : 0;
+  const maxFrame = lid ? lid.animationLength - 1 : 12;
+  const openAmount = maxFrame > 0 ? frame / maxFrame : 0; // 0 closed .. 1 fully open
+
+  ctx.fillStyle = 'rgba(0,0,0,0.2)';
+  ctx.fillRect(x + 2, y + ART_TILE - 3, w - 4, 3);
+
+  // The body: a wooden box a little taller than the chest's, with plank seams.
+  const bodyTop = y - 4;
+  ctx.fillStyle = COLORS.binBody;
+  ctx.fillRect(x + 1, bodyTop, w - 2, ART_TILE + 4);
+  ctx.fillStyle = COLORS.binTrim;
+  ctx.fillRect(x + 1, bodyTop, w - 2, 1);
+  ctx.fillStyle = COLORS.binDark;
+  ctx.fillRect(x + 1, bodyTop + 5, w - 2, 1);
+  ctx.fillRect(x + 1, bodyTop + 10, w - 2, 1);
+
+  // The mouth and its goods show only once the lid has lifted off the rim.
+  if (openAmount > 0) {
+    ctx.fillStyle = COLORS.binDark;
+    ctx.fillRect(x + 2, bodyTop + 1, w - 4, 4);
+    if ((inventory?.countItemStacks?.() ?? 0) > 0) {
+      ctx.fillStyle = COLORS.binGoods;
+      ctx.fillRect(x + 3, bodyTop + 2, w - 6, 2);
+    }
+  }
+
+  // The lid, lifted by the same open amount: flat on the rim when closed, tipped over the back edge
+  // when open. Drawn only when the ported gate says so.
+  if (bin.shouldDrawLid()) {
+    const lidY = bodyTop - Math.round(3 * openAmount);
+    ctx.fillStyle = COLORS.binLid;
+    ctx.fillRect(x + 1, lidY, w - 2, 4);
+    ctx.fillStyle = COLORS.binTrim;
+    ctx.fillRect(x + 1, lidY, w - 2, 1);
+    ctx.fillStyle = 'rgba(255,255,255,0.10)';
+    ctx.fillRect(x + 2, lidY + 1, w - 4, 1);
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Procedural tree art, translated from the source's sprite draws ({@link Tree} —
+ * StardewValley.TerrainFeatures/Tree.cs L1642-1712). The source draws three sprite regions — a
+ * 16x16 seed/sprout/sapling and a 16x32 bush for stages below {@link TREE_STAGE} (L1656-1665), and a
+ * large canopy plus a stump for stage 5+ (L1667-1706) — and this painter stands in for those frames
+ * with geometric primitives. Everything is read off ported state (`growthStage`, `treeType`, `stump`,
+ * `flipped`, `shakeRotation`, `alpha`, `hasMoss`, `fertilized`, `_leaves`); no pixels live in the sim.
+ *
+ * The wrapper anchors at the tile's top-left in sim px and scales up by `PIXEL_ZOOM`, so the art below
+ * is in 16-px-tile units (one tile = 16x16 art px), matching the source's own 16-px sprite grid at
+ * `scale = 4`. Shake rotates the canopy about its base ({@link Tree#shakeRotation}, StardewValley.TerrainFeatures/Tree.cs L1692),
+ * `flipped` mirrors it horizontally (L1692), and `alpha` fades it (L1692 `Color.White * alpha`).
+ * @param {CanvasRenderingContext2D} ctx @param {import('../../../js/terrain/Tree.js').Tree} tree
+ */
+function paintTree(ctx, tree) {
+  const tile = tree.tile;
+  if (!tile) return;
+  ctx.save();
+  ctx.translate(tile.x * SIM_TILE, tile.y * SIM_TILE);
+  ctx.scale(PIXEL_ZOOM, PIXEL_ZOOM);
+  // Art px relative to the tile's top-left; the tile itself is 16x16. y grows downward.
+  const x = 0;
+  const y = 0;
+
+  // L1708-1711: falling leaves, drawn at their own world positions just above the tree's depth —
+  // at every growth stage, as the source's leaf loop sits outside the stage branch. Painted after
+  // the wrapper is restored, because `Leaf.position` is raw world sim px, not tile-relative art px.
+  const paintLeaves = () => {
+    for (const leaf of tree._leaves) {
+      ctx.save();
+      ctx.translate(leaf.position.x, leaf.position.y);
+      ctx.rotate(leaf.rotation);
+      ctx.fillStyle = leaf.type % 2 === 0 ? COLORS.canopy[0] : COLORS.canopy[1];
+      ctx.fillRect(-2, -2, 4, 4); // the source's 8x8 leaf sprite at scale 4, halved for the demo
+      ctx.restore();
+    }
+  };
+
+  if (tree.growthStage < TREE_STAGE) {
+    // L1656-1665: stages 0-2 are a 16x16 seed/sprout/sapling, stages 3-4 a 16x32 bush. A fertilized
+    // tree takes the HotPink tint (L1665); shake rotates about the sprite's base centre.
+    const bush = tree.growthStage >= BUSH_STAGE; // L1663: the 16x32 rect starts at stage 3
+    const baseY = y + ART_TILE; // the sprite's origin sits at the tile's bottom edge (L1665)
+    ctx.save();
+    ctx.translate(x + ART_TILE / 2, baseY);
+    if (tree.shakeRotation) ctx.rotate(tree.shakeRotation);
+    if (tree.flipped) ctx.scale(-1, 1); // L1665: FlipHorizontally
+    const leaf = tree.fertilized ? '#d46bb6' : COLORS.canopy[0]; // L1665: HotPink when fertilized
+    if (bush) {
+      // A rounded bush mass over the tile and the one above (16x32 sprite, L1663).
+      ctx.fillStyle = COLORS.trunk;
+      ctx.fillRect(-1, -6, 2, 6);
+      ctx.fillStyle = leaf;
+      ctx.fillRect(-6, -14, 12, 9);
+      ctx.fillStyle = COLORS.canopy[1];
+      ctx.fillRect(-4, -16, 8, 4);
+    } else {
+      // Seed -> sprout -> sapling: a stem that grows a pair of leaves (16x16 sprite, L1660-1662).
+      const h = 3 + tree.growthStage * 3;
+      ctx.fillStyle = leaf;
+      ctx.fillRect(-1, -h, 2, h);
+      if (tree.growthStage >= 1) {
+        ctx.fillRect(-3, -h + 1, 2, 2);
+        ctx.fillRect(1, -h + 1, 2, 2);
+      }
+    }
+    ctx.restore();
+    ctx.restore();
+    paintLeaves(); // L1708: the leaf loop runs at every stage, bushes included
+    return;
+  }
+
+  // Stage 5+: the canopy and (once felled) the stump.
+  const canopyBaseY = y + ART_TILE; // the canopy's origin is the tile's bottom edge (L1692)
+  if (!tree.stump || tree.falling) {
+    // L1673/L1677: `Color.White * (PI/2 - |shakeRotation|)` — XNA saturates the colour channels at
+    // 255, so any factor above 1 is a full-alpha shadow; the faithful mapping is a plain 0..1 clamp
+    // with no rescale. Upright and shaken trees sit at factor ~PI/2 (full shadow); only the fall,
+    // winding past a right angle, drives the factor to 0 and fades the shadow out.
+    const shadowAlpha = clamp01(Math.PI / 2 - Math.abs(tree.shakeRotation));
+    ctx.fillStyle = `rgba(0,0,0,${(0.22 * shadowAlpha).toFixed(3)})`;
+    ctx.fillRect(x - 3, canopyBaseY - 1, ART_TILE + 6, 3);
+
+    // L1679-1692: the canopy, rotated about its base, mirrored when `flipped`, faded by `alpha`.
+    ctx.save();
+    ctx.globalAlpha = clamp01(tree.alpha); // L1692: `Color.White * alpha`
+    ctx.translate(x + ART_TILE / 2, canopyBaseY);
+    if (tree.shakeRotation) ctx.rotate(tree.shakeRotation); // L1692
+    if (tree.flipped) ctx.scale(-1, 1); // L1692: FlipHorizontally
+    const variant = tree.treeType === PINE_TREE ? 2 : tree.treeType === LEAFY_TREE ? 1 : 0;
+    if (tree.treeType === PINE_TREE) {
+      // A pine: three stacked triangles narrowing to the top (the source's pine canopy frame).
+      ctx.fillStyle = COLORS.trunk;
+      ctx.fillRect(-1, -4, 2, 4);
+      ctx.fillStyle = COLORS.canopy[variant];
+      ctx.fillRect(-7, -10, 14, 7);
+      ctx.fillRect(-5, -16, 10, 6);
+      ctx.fillStyle = COLORS.canopy[(variant + 1) % 3];
+      ctx.fillRect(-3, -21, 6, 5);
+    } else {
+      // Oak / maple: a broad rounded mass over a short trunk.
+      ctx.fillStyle = COLORS.trunk;
+      ctx.fillRect(-2, -8, 4, 8);
+      ctx.fillStyle = COLORS.canopy[variant];
+      ctx.fillRect(-9, -22, 18, 15);
+      ctx.fillStyle = COLORS.canopy[(variant + 1) % 3];
+      ctx.fillRect(-6, -26, 12, 6);
+      ctx.fillStyle = 'rgba(255,255,255,0.08)';
+      ctx.fillRect(-9, -22, 18, 2);
+    }
+    // L1688-1691: moss shifts the sprite column — stood in here as mossy patches on the canopy.
+    if (tree.hasMoss) {
+      ctx.fillStyle = '#5a7d3a';
+      ctx.fillRect(-5, -18, 4, 3);
+      ctx.fillRect(2, -13, 3, 3);
+    }
+    ctx.restore();
+  }
+
+  if (tree.stump) {
+    // L1694-1702: the stump, drawn when `health >= 1 || (!falling && health > -99)`.
+    if (tree.health >= 1 || (!tree.falling && tree.health > -99)) {
+      ctx.fillStyle = COLORS.trunk;
+      ctx.fillRect(x + 5, canopyBaseY - 5, 6, 5);
+      ctx.fillStyle = 'rgba(255,255,255,0.12)';
+      ctx.fillRect(x + 5, canopyBaseY - 5, 6, 1);
+    }
+    // L1703-1706: the chop marks, deepening as `health` falls below 4 — the source steps them by
+    // `min(2, 3 - health)`; stood in here as a widening notch on the stump's face.
+    if (tree.health < 4 && tree.health > -99) {
+      const depth = Math.min(2, 3 - tree.health); // L1705: `Math.Min(2, (int)(3f - health))`
+      ctx.fillStyle = 'rgba(0,0,0,0.45)';
+      ctx.fillRect(x + 6, canopyBaseY - 4 + depth, 4, 1);
+    }
+  }
+
+  ctx.restore();
+
+  paintLeaves();
+}
+
+/**
+ * Procedural grass art, translated from the source's tuft loop ({@link Grass} —
+ * StardewValley.TerrainFeatures/Grass.cs L528-536). The source draws `numberOfWeeds` tufts, each a
+ * 15x20 sprite region picked by `whichWeed[i]` at row `grassSourceOffset`, positioned by the
+ * `offset1..4` jitter arrays and rotated by `shakeRotation / (shakeRandom[i] + 1)` (L533-534). This
+ * painter stands in for those frames with blade primitives; every input is ported state, no pixels
+ * live in the sim.
+ *
+ * The wrapper anchors at the tile's top-left in sim px and scales up by `PIXEL_ZOOM`, so the art is in
+ * 16-px-tile units. Tuft positions follow the source's layout (L533): tufts sit in a 2x2 grid across
+ * the tile, each jittered by its offset pair, and each leans by the per-tuft shake angle.
+ * @param {CanvasRenderingContext2D} ctx @param {import('../../../js/terrain/Grass.js').Grass} grass
+ */
+function paintGrass(ctx, grass) {
+  const tile = grass.tile;
+  if (!tile) return;
+  ctx.save();
+  ctx.translate(tile.x * SIM_TILE, tile.y * SIM_TILE);
+  ctx.scale(PIXEL_ZOOM, PIXEL_ZOOM);
+  const x = 0;
+  const y = 0;
+
+  // L533: the source's per-tuft layout. Tuft `i` (for `i != 4`) sits at
+  // `(i % 2 * 32 + offset3[i] * 4 - 4 + 30, floor(i / 2) * 32 + offset4[i] * 4 + 40)` in sim px
+  // from the tile's top-left; tuft 4 uses the alternate `offset1/offset2` pair. In art px (divide by
+  // `PIXEL_ZOOM`) that is a 2x2 grid nudged by the jitter arrays.
+  for (let i = 0; i < grass.numberOfWeeds; i++) {
+    // L533: sim-px tuft anchor, then converted to art px by the wrapper's scale.
+    const simX = i !== 4
+      ? (i % 2) * 32 + grass._offset3[i] * 4 - 4 + 30
+      : 16 + grass._offset1[i] * 4 - 4 + 30;
+    const simY = i !== 4
+      ? Math.floor(i / 2) * 32 + grass._offset4[i] * 4 + 40
+      : 16 + grass._offset2[i] * 4 + 40;
+    const ax = simX / PIXEL_ZOOM;
+    const ay = simY / PIXEL_ZOOM;
+
+    // L534: each tuft leans by `shakeRotation / (shakeRandom[i] + 1)` about its base, and flips
+    // horizontally when `flip[i]` is set.
+    const lean = grass.shakeRotation / ((grass._shakeRandom[i] ?? 0) + 1);
+    ctx.save();
+    ctx.translate(x + ax, y + ay);
+    if (lean) ctx.rotate(lean);
+    if (grass._flip[i]) ctx.scale(-1, 1); // L534: FlipHorizontally
+
+    // L534: `whichWeed[i]` picks the blade colour (the source's 15-px-wide sprite column); the demo
+    // maps it onto the three grass tones. A few blades per tuft stand in for the sprite.
+    const tone = COLORS.grass[(grass._whichWeed[i] ?? 0) % COLORS.grass.length];
+    ctx.fillStyle = tone;
+    ctx.fillRect(-2, -5, 1, 5);
+    ctx.fillRect(0, -7, 1, 7);
+    ctx.fillRect(2, -4, 1, 4);
+    ctx.fillStyle = COLORS.grassFleck;
+    ctx.fillRect(1, -6, 1, 2);
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+/** @returns {number} 0 at midday, ~0.62 at 20:00, matching the demo's short day. */
+function nightAmount(clock) {
+  const dusk = 15 * 60;
+  if (clock <= dusk) return 0;
+  return clamp01((clock - dusk) / (DAY_END_MINUTE - dusk)) * 0.62;
+}
+
+/**
+ * One line about a tile for the HUD's debug readout. A worked tile answers from its terrain feature,
+ * because that is what the tile holds now: `HoeDirt` and, if it was sown, the `Crop` standing in it. The
+ * wording comes from the same queries the tools use — `readyForHarvest` (HoeDirt.cs L451) and
+ * `needsWatering` (L366) — so the readout cannot disagree with what clicking does.
+ */
+function tileName(world, tx, ty) {
+  const dirt = world.getTerrainFeatureAt(tx, ty);
+  if (dirt) {
+    const soil = dirt.isWatered() ? 'tilled, wet' : 'tilled';
+    const crop = dirt.crop;
+    if (!crop) return soil;
+    const name = Crop.tryGetData(crop.seedIndex)?.name ?? 'crop';
+    if (dirt.readyForHarvest()) return `${name}, READY`;
+    const thirsty = dirt.needsWatering() && !dirt.isWatered() ? ', needs water' : '';
+    return `${name} phase ${crop.currentPhase + 1}/${Math.max(1, crop.phaseDays.length)}${thirsty}`;
+  }
+  const object = world.objectAtTile(tx, ty);
+  if (object) {
+    if (object.kind) return object.kind;
+    // The chest is the one object without a `kind`: it is an `Object` whose surface is lid frames, not
+    // a demo prop. Read the lid to say whether it stands closed or open.
+    if (typeof object.currentLidFrame === 'number') {
+      return object.currentLidFrame > object.startingLidFrame ? 'chest, open' : 'chest';
+    }
+    return 'object';
+  }
+  switch (world.tileAt(tx, ty)) {
+    case TILE_TYPE.PATH:
+      return 'path';
+    case TILE_TYPE.WATER:
+      return 'pond';
+    case TILE_TYPE.SAND:
+      return 'shore';
+    case TILE_TYPE.MINE_ENTRANCE:
+      return 'mine entrance';
+    default:
+      return 'grass';
+  }
+}
+
+export {
+  paintPlayerArt, paintMonsterArt, paintProp, paintResourceClump, paintStoneObject,
+  paintChest, paintShippingBin, paintTree, paintGrass, nightAmount, tileName,
+};

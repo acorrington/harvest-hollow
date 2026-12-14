@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Farm Demo</title>
+    <meta name="description" content="Farm Demo — a vanilla HTML5 Canvas farming sim core, ported from Stardew Valley's MonoGame loop architecture." />
+    <meta name="theme-color" content="#050304" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23050304'/%3E%3Crect x='3' y='9' width='10' height='5' fill='%237a5230'/%3E%3Crect x='7' y='3' width='2' height='6' fill='%2369c94b'/%3E%3C/svg%3E" />
+    <style>
+      /* ------------------------------------------------------------------
+         The canvas is sized entirely by GameEngine -> GameView.resize():
+         it measures this element's parent (#stage), picks the largest integer
+         scale that fits, and writes both canvas.width/height (device pixels)
+         and canvas.style.width/height (CSS pixels).
+
+         So #stage's ONLY jobs are: (1) have a real, non-percentage-of-nothing
+         size, and (2) centre the canvas. Letterboxing is done here in CSS,
+         never in the canvas transform, which is what keeps the world transform
+         a pure setTransform(k, 0, 0, k, 0, 0) and pointer hit-testing exact.
+         ------------------------------------------------------------------ */
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        height: 100%;
+        /* Overscroll on touch devices would fire a scroll and steal the gesture. */
+        overscroll-behavior: none;
+      }
+
+      body {
+        background: #050304; /* Game1.bgColor = new Color(5, 3, 4), Game1.cs L2293 */
+        color: #d8cfc2;
+        font: 400 13px/1.5 ui-monospace, "Segoe UI Mono", "Cascadia Mono", Consolas, monospace;
+        display: grid;
+        grid-template-rows: 1fr auto;
+        overflow: hidden; /* a canvas a few px too tall must not add scrollbars */
+      }
+
+      #stage {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 0;
+        overflow: hidden;
+      }
+
+      canvas#game {
+        display: block; /* inline layout reserves a text baseline, which skews getBoundingClientRect() */
+        image-rendering: pixelated; /* nearest-neighbour, matching SamplerState.PointClamp. The zoom is
+                                       fractional, so art pixel runs are uneven - the shipped game's look */
+        image-rendering: crisp-edges;
+        background: #050304;
+        touch-action: none; /* pointer events instead of browser pan/zoom */
+        outline: none;
+      }
+
+      canvas#game:focus-visible {
+        box-shadow: 0 0 0 2px #6c6, 0 0 24px #0007;
+      }
+
+      .chrome {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.35rem 1.1rem;
+        align-items: baseline;
+        padding: 0.5rem 0.9rem;
+        border-top: 1px solid #1d1a17;
+        background: #0a0807;
+        user-select: none;
+      }
+
+      .chrome b {
+        color: #f0e6d6;
+        letter-spacing: 0.02em;
+      }
+
+      .chrome kbd {
+        display: inline-block;
+        min-width: 1.2em;
+        padding: 0 0.35em;
+        border: 1px solid #3a332c;
+        border-bottom-width: 2px;
+        border-radius: 4px;
+        background: #16130f;
+        color: #efe6d8;
+        font: inherit;
+        text-align: center;
+      }
+
+      .chrome .dim {
+        color: #7d7367;
+      }
+
+      .chrome .grow {
+        flex: 1 1 auto;
+      }
+
+      /* Shown until main.js sets <html data-booted>. Keeps a module/CORS failure
+         explainable instead of a black rectangle. */
+      #booting {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        gap: 0.4rem;
+        justify-items: center;
+        background: #050304;
+        text-align: center;
+        z-index: 10;
+      }
+
+      #booting h1 {
+        margin: 0;
+        font-size: 1rem;
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        color: #9dd45f;
+      }
+
+      #booting code {
+        color: #e8c56a;
+      }
+
+      html[data-booted] #booting {
+        display: none;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        #booting {
+          animation: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="stage">
+      <!-- tabindex makes the canvas focusable so it can receive key events without
+           a global window listener stealing keys from page UI. GameEngine attaches
+           to window regardless; tabindex just keeps focus out of the browser chrome. -->
+      <canvas id="game" width="1280" height="720" tabindex="0" aria-label="Farm Demo game view"></canvas>
+    </div>
+
+    <div id="booting">
+      <h1>Farm Demo</h1>
+      <p>Loading engine…</p>
+      <p class="dim">
+        If this stays up, the page was opened from <code>file://</code>. ES modules need a
+        server: <code>python -m http.server 8000</code> then <code>http://localhost:8000/</code>
+      </p>
+    </div>
+
+    <footer class="chrome">
+      <b>Farm Demo</b>
+      <span><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move</span>
+      <span><kbd>Shift</kbd> run</span>
+      <span><kbd>Space</kbd>/<kbd>Click</kbd> use tool</span>
+      <span><kbd>X</kbd> interact</span>
+      <span><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> tool</span>
+      <span><kbd>M</kbd> mine</span>
+      <span><kbd>Esc</kbd> pause</span>
+      <span><kbd>F3</kbd> perf</span>
+      <span><kbd>-</kbd> <kbd>=</kbd> <kbd>0</kbd> zoom</span>
+      <span class="grow"></span>
+      <span class="dim" id="status">canvas: —</span>
+    </footer>
+
+    <script type="module" src="./games/harvest-hollow/main.js"></script>
+  </body>
+</html>

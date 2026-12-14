@@ -1,0 +1,4 @@
+node_modules/
+.DS_Store
+*.zip
+harvest_hollow_bundle*.txt
