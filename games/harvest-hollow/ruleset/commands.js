@@ -55,6 +55,20 @@ import { WorldDate, seasonKey } from '../../../js/calendar/WorldDate.js';
 import { getWeatherModificationsForDate } from '../../../js/weather/weather.js';
 import { LocationWeather } from '../../../js/weather/LocationWeather.js';
 import { createDaySaveRandom } from '../../../js/random.js';
+// Milestone 2 (light): the lantern bag and the light registry ride the state bag and the serializer.
+import { createLantern } from '../../../js/lighting/Lantern.js';
+import { createLightRegistry, tickPlacedLights, pruneMineShaftLights, seedStaticLight } from '../../../js/lighting/LightRegistry.js';
+// Milestone 3 (townsfolk, dialogue & errands): the headless errand bag and the townsfolk table.
+// `createErrandState` seeds the notice board's persisted bag; `TOWNSFOLK_IDS` seeds a `{ met,
+// rotation }` flag pair per townsfolk for the dialogue selector; `doorLockMinute` answers the
+// per-door lock-out minute the `WARP_LOCATION` curfew gate reads, and `hasPerk` reads the bag for
+// the Late-Night Kitchen perk that holds the Diner's door an hour past the bell. The serializer
+// round-trips both bags.
+import { createErrandState, hasPerk } from '../../../js/errands/ErrandManager.js';
+import { TOWNSFOLK_IDS, doorLockMinute } from '../../../js/npcs/townsfolkData.js';
+// Milestone 4 (mine floors 1-15): the finale floor constant — the host-side fall clamp and the
+// F15 beacon seeding pin the same number the band module and the template selector use.
+import { FINALE_MINE_LEVEL } from './mineLayouts.js';
 
 /**
  * Phase 14, demo-only content: the per-season precipitation chance the weather roll answers with.
@@ -173,6 +187,30 @@ export function createStardewState({ farmer = null, rng = null, date = null, day
      * @type {import('../../../js/weather/LocationWeather.js').LocationWeather}
      */
     defaultWeather,
+    /**
+     * Milestone 2: the night state — the lantern bag and the light registry. Both are persisted
+     * (the serializer's `night` payload key); the static lights are re-seeded by the shell at boot
+     * and never stored. Phase and the midnight surge are NOT stored — {@link isCurfew} /
+     * {@link isNight} / {@link isMidnightSurge} derive them from `farmer.world.clock` on read.
+     * @type {{ lantern: import('../../../js/lighting/Lantern.js').LanternBag,
+     *          lightRegistry: import('../../../js/lighting/LightRegistry.js').LightRegistry }}
+     */
+    night: {
+      lantern: createLantern(),
+      lightRegistry: createLightRegistry(),
+    },
+    /**
+     * Milestone 3: the townsfolk dialogue flags and the errand bag. `npcs` is keyed by townsfolk id —
+     * each a `{ met, rotation }` pair the dialogue selector reads (`met` gates the first-meeting pool,
+     * `rotation` indexes the daytime chatter); the shell flips `met` and bumps `rotation` after each
+     * conversation. Vance's `taught` list grows when he teaches a recipe. `errands` is the notice
+     * board's persisted bag (`{ completed, pinnedId }`). Both seed fresh here so every run starts from
+     * the same empty slate; the serializer round-trips them.
+     * @type {{ [id: string]: { met: boolean, rotation: number, taught?: string[] } }}
+     */
+    npcs: Object.fromEntries(TOWNSFOLK_IDS.map((id) => [id, { met: false, rotation: 0 }])),
+    /** @type {{ completed: string[], pinnedId: string|null }} */
+    errands: createErrandState(),
   };
 }
 
@@ -286,7 +324,8 @@ function mineTileAt(loc, x, y) {
  * state (L3413-3463): the elevator-light arm (L3421-3427), `deepestMineLevel` (L3429-3431) and the
  * arrival warp (L3456-3458 — `mineEntrancePosition` L634-641, which overrides `enterMine`'s (6, 6)
  * L10554). Facing 2 on every entry, as `enterMine` passes it (L10554 → the warpFarmer overload
- * L9748-9751).
+ * L9748-9751). M4 Chunk 4 adds one host-side arm: entering the finale floor (`FINALE_MINE_LEVEL`)
+ * seeds Beacon #3 as a static light on the chamber's `elevatorLightSpot`.
  *
  * @param {import('../../../engine/GameSession.js').GameSession} session
  * @param {number} level the level to enter
@@ -323,6 +362,17 @@ function enterMineLevel(session, level, via = null) {
     // L3423 — the delayed-light timer, unported: nothing to do here yet.
   } else if (shaft.mineLevel % 5 === 0 && shaft.getMineArea() !== 121) {
     shaft.setElevatorLit(); // L3427: paint tile 48 at ElevatorLightSpot (L540)
+  }
+
+  // M4 Chunk 4: Beacon #3 — the finale chamber's brazier is a static beacon light seeded onto the
+  // compiled `elevatorLightSpot` (the `L` tile of FINALE_CHAMBER_F15; the `% 5` arm above paints the
+  // tile-48 sprite on the same tile, the two coexist). Idempotent per tile, and shaft lights are
+  // pruned by ADVANCE_DAY / save import (`pruneMineShaftLights`), so every entry re-seeds it —
+  // the beacon is world furniture, never persisted. Radius 7.5 is the M4 pin (the consult's
+  // brazier coverage — the Hollowed Guardian stands just outside it).
+  if (level === FINALE_MINE_LEVEL && shaft.ElevatorLightSpot && session.state.night) {
+    const spot = shaft.ElevatorLightSpot;
+    seedStaticLight(session.state.night.lightRegistry, key, spot.x, spot.y, 'beacon', 7.5);
   }
 
   // resetLocalState L3429-3431: the deepest non-side-branch level reached this run. The ported
@@ -461,10 +511,34 @@ export const stardewCommands = {
    * (Game1.cs L9694-9721) — and switches the active location, so a farm <-> mine warp is one atomic
    * command. An unregistered key aborts the whole warp before the farmer moves: no teleport on the
    * old location, no switch, no WARPED event — the move and the switch stand or fall together.
-   * @param {{ x: number, y: number, key?: string, facing?: number, flip?: boolean }} command
+   *
+   * Milestone 2 (curfew): a warp into a `curfewLocked` location (the four town interiors) is
+   * refused from 18:00 on — no move, no switch, no WARPED — and the handler emits `WARP_REFUSED`
+   * (the shell toasts the refusal and skips its fade). The clock is read off the farmer's world
+   * (`farmer.world.clock`, the single stored minute); a session with no farmer or no clock has no
+   * curfew to enforce and the warp runs. The serializer's load-time re-dispatch passes
+   * `bypassCurfew: true` — a save taken at 23:00 must still load its farmer back onto the tile he
+   * saved on, even inside a town.
+   * @param {{ x: number, y: number, key?: string, facing?: number, flip?: boolean, bypassCurfew?: boolean }} command
    * @param {import('../../../engine/GameSession.js').GameSession} session
+   * @returns {boolean} true when the warp ran; false for an unregistered `key` or a curfew refusal
    */
   WARP_LOCATION(command, session) {
+    if (typeof command.key === 'string' && command.bypassCurfew !== true) {
+      const target = session.locations.get(command.key) ?? null;
+      const clock = session.state.farmer?.world?.clock;
+      if (target?.curfewLocked === true && typeof clock === 'number') {
+        // Milestone 3: the lock minute is per-door, not one bell for all — `doorLockMinute`
+        // answers the curfew bell (1080) for every interior except the Diner with the
+        // Late-Night Kitchen errand done, which holds an hour past it (1140). The perk read is
+        // the persisted errand bag; a session without one has no perk and the bell rules.
+        const lateKitchen = hasPerk(session.state.errands ?? { completed: [] }, 'lateNightKitchen');
+        if (clock >= doorLockMinute(command.key, lateKitchen)) {
+          session.emit({ type: 'WARP_REFUSED', key: command.key, minute: clock, reason: 'curfew' });
+          return false;
+        }
+      }
+    }
     return warpFarmer(session, command);
   },
 
@@ -494,8 +568,8 @@ export const stardewCommands = {
    * `GameLocation.checkAction` consumes nothing at the `Mine` entrance (L950-952), so the entrance
    * has no ported arm to record into `pendingAction`:
    *
-   *   - `U` = 115 (`LADDER_UP_EXIT`) at the entrance: the farmer climbs out and warps home to the
-   *     farm, landing on the tile below the entrance facing up ({@link warpFarmer}).
+   *   - `U` = 115 (`LADDER_UP_EXIT`) at the entrance: the farmer climbs out to the Homestead's north
+   *     trail, landing one tile inside the ring opening facing down ({@link warpFarmer}).
    *   - `D` = 173 (`LADDER_DOWN`) at the entrance: descend into the mine — `ENTER_MINE_LEVEL 1`
    *     through {@link enterMineLevel}, the same entry the ladder-down arm uses.
    *
@@ -523,18 +597,16 @@ export const stardewCommands = {
     if (session.activeLocationKey === 'Mine') {
       const tile = mineTileAt(loc, command.tileX, command.tileY);
       if (tile === MINE_TILES.LADDER_UP_EXIT) {
-        // U (115) at the entrance: climb out to the farm. The landing tile sits below the entrance,
-        // and the entrance column is re-derived each generate() (FarmWorld.js L408-410), so the
-        // registered farm is read rather than a seed-specific column hardcoded. Facing UP (0), toward
-        // the entrance the farmer steps out of. One atomic warp ({@link warpFarmer}): character-map
-        // move, key switch, tile, facing, flag clear, WARPED — the camera listener snaps on it.
-        const farm = session.locations.get('Farm') ?? null;
-        const entrance = farm?.mineEntranceTile ?? null;
-        if (!farm || !entrance) {
-          session.emit({ type: 'ACTION_CHECK_SKIPPED', tileX: command.tileX, tileY: command.tileY, reason: 'farm-unregistered' });
+        // U (115) at the entrance: climb out to the Homestead's north trail — the milestone-1 hollow
+        // world replaced the old farm as the mine's home, so the exit lands where KeyM's mine-toggle
+        // lands (game.js): the walkable grass one tile inside the north ring opening (23, 0), facing
+        // back down the trail. One atomic warp ({@link warpFarmer}): character-map move, key switch,
+        // tile, facing, flag clear, WARPED — the camera listener snaps on it.
+        if (!session.locations.has('Homestead')) {
+          session.emit({ type: 'ACTION_CHECK_SKIPPED', tileX: command.tileX, tileY: command.tileY, reason: 'homestead-unregistered' });
           return null;
         }
-        return warpFarmer(session, { key: 'Farm', x: entrance.x, y: entrance.y + 1, facing: 0 });
+        return warpFarmer(session, { key: 'Homestead', x: 23, y: 1, facing: 2 }); // 2 = FACING.DOWN
       }
       if (tile === MINE_TILES.LADDER_DOWN) {
         // D (173) at the entrance: descend into the mine — level 1, the entry the ladder-down arm
@@ -606,8 +678,10 @@ export const stardewCommands = {
    * (L3022-3050) rolls the fall (3…8 levels, doubled-minus-one on a 10% roll), deals the damage and
    * sets the flag; `afterFall` (L3052-3060) returns the destination level (`mineLevel +
    * lastLevelsDownFallen`, L3056) — the C# calls `Game1.enterMine` inline there, so the command
-   * enters it like any mine entry. The "Jump / Do nothing" dialogue (L3104-3109) is the shell's to
-   * offer; this command is its confirmation.
+   * enters it like any mine entry. M4 Chunk 4 clamps the destination to `FINALE_MINE_LEVEL` (15)
+   * host-side: the demo's mine ends at the Finale Chamber, and a fall from any floor lands at or
+   * above it. The "Jump / Do nothing" dialogue (L3104-3109) is the shell's to offer; this command
+   * is its confirmation.
    * @param {Record<string, never>} command
    * @param {import('../../../engine/GameSession.js').GameSession} session
    */
@@ -618,7 +692,10 @@ export const stardewCommands = {
       return null;
     }
     shaft.enterMineShaft(session.state.farmer); // L3022-3050: the fall maths, the damage, the flag
-    const destination = shaft.afterFall(); // L3056: the landing level
+    // M4 Chunk 4 (Q-156): the demo's mine tops out at floor 15 (the Finale Chamber) — clamp the
+    // landing host-side. The ported `enterMineShaft` keeps its own 220 clamp; `afterFall` (L3056)
+    // can still answer past the finale, and the fall event reports the clamped destination.
+    const destination = Math.min(shaft.afterFall(), FINALE_MINE_LEVEL); // L3056 + the M4 cap
     session.emit({
       type: 'SHAFT_FELL',
       from: shaft.mineLevel,
@@ -743,6 +820,23 @@ export const stardewCommands = {
           if (feature.isHoeDirt === true && feature.state !== 2) feature.state = 1; // L8482-8484
         }
       }
+    }
+
+    // 8. Milestone 2: the night rollover. Placed lights age one night (`tickPlacedLights` burns a
+    //    torch's `nightsLeft` and drops it at 0 — a ward and the statics never decay), the lantern
+    //    goes dark and its nightfall auto-on latch clears (a lantern still lit at 2:00 AM must not
+    //    burn through the new day — `tickLantern` spends fuel every tick it is lit, day or night,
+    //    so the sleep/pass-out rollover is where the flame dies), and any lights the player placed
+    //    inside an ephemeral mine shaft go with the shafts (step 2 deleted them; the regex prune
+    //    here mirrors {@link clearActiveMineShafts} — the serializer imports the same helper).
+    const night = w.night ?? null;
+    if (night) {
+      tickPlacedLights(night.lightRegistry);
+      if (night.lantern) {
+        night.lantern.isOn = false;
+        night.lantern.autoOnFiredToday = false;
+      }
+      pruneMineShaftLights(night.lightRegistry);
     }
 
     session.emit({ type: 'DAY_ADVANCED', day: w.day, date: { season: date.seasonKey, day: date.dayOfMonth, year: date.year } });

@@ -94,7 +94,7 @@ check('selectMineTemplate: %10 rest, %5 elevator, else a standard cavern (L2728,
     // L2728: `(level % 10 == 0) ? 10` — the rest floor wins over the elevator arm.
     assert.equal(selectMineTemplate(level).name, 'restFloor', `level ${level}`);
   }
-  for (const level of [5, 15, 25, 35]) {
+  for (const level of [5, 25, 35]) {
     // L2954-2957: `prepareElevator` runs on every %5 level (area != 121).
     assert.equal(selectMineTemplate(level).name, 'elevatorFloor', `level ${level}`);
   }
@@ -102,6 +102,8 @@ check('selectMineTemplate: %10 rest, %5 elevator, else a standard cavern (L2728,
     // L2728-2730: the default arm loads the standard map (`level % 40`).
     assert.equal(selectMineTemplate(level).name, 'standardCavern', `level ${level}`);
   }
+  // M4 Chunk 4: floor 15 is the demo's finale — the fixed Finale Chamber wins over the %5 arm.
+  assert.equal(selectMineTemplate(15).name, 'finaleChamberF15');
 });
 
 check('selectMineTemplate: levels past 120 rotate standard caverns, never elevator or rest (L2748-2751)', () => {
@@ -147,8 +149,18 @@ check('compiler: a closed solid perimeter on every template (GameLocation.cs L28
 check('compiler: stone ground under every walkable tile (MineShaft.cs L2636-2640)', () => {
   for (const level of SWEEP) {
     const shaft = shaftFor(level);
+    // The template rows are the wall mask: F15's chamber is sealed by a DOUBLE wall (rows 0 AND 1
+    // are `#`), so interior wall cells carry no stone ground by design. Every non-wall interior cell
+    // — floor, markers, ore — must still compile to `Type: 'Stone'` Back on the `mine` sheet.
+    const rows = selectMineTemplate(level).rows;
     for (let y = 1; y < shaft.map.layerHeight - 1; y++) {
       for (let x = 1; x < shaft.map.layerWidth - 1; x++) {
+        if (rows[y][x] === '#') {
+          // `paintStoneGround` never ran: the cell is an impassable Back wall (stubMap `block`).
+          assert.equal(shaft.hasTileAt(x, y, 'Back'), true, `level ${level}: interior wall (${x},${y}) has no Back tile`);
+          assert.equal(shaft.doesTileHaveProperty(x, y, 'Type', 'Back'), null, `level ${level} (${x},${y})`);
+          continue;
+        }
         // `paintStoneGround`: a Back tile typed `Stone` at mine-sheet index 0 — what
         // `isTileClearForMineObjects` reads (L2636-2640) and `isTileOnClearAndSolidGround` accepts (L2667-2669).
         assert.equal(shaft.getTileIndexAt(x, y, 'Back', MINE_TILE_SHEET_ID), 0, `level ${level} (${x},${y})`);
@@ -268,49 +280,88 @@ check('factory: findLadder records the tiles beneath the 115 exit and the 112 el
   }
 });
 
-check('populateLevel spawn table: the seeded stream and the skipped Bug/RockCrab rolls pin which tiles spawn GreenSlimes (Q-133)', () => {
-  // Q-133: the spawn pass (`populateLevel`, MineShaft.cs L1321-1666) consumes `mineRandom` — seeded 0,
-  // so the table is deterministic — and the port's `getMonsterForThisLevel` (L4074-4330) skips the
-  // source's Bug roll (L4127) and RockCrab roll (L4137), leaving the port's stream shorter than the
-  // source's. The GreenSlime ctor shares that stream (`game1Random: this.mineRandom`), so each slime's
-  // cute roll — and therefore its health (12 cute / 10 plain) — lands on the port's stream position.
-  // Consuming the skipped rolls, or porting another monster type, shifts the stream and changes this
-  // table; that is exactly what the pin catches.
-  const twoSlimes = [{ x: 4, y: 2, hp: 12 }, { x: 5, y: 6, hp: 10 }];
+check('populateLevel spawn table: M4 bands replace the GreenSlime seam — the seeded stream pins which tiles spawn which archetype (supersedes Q-133)', () => {
+  // M4 Chunk 4: the factory overrides `getMonsterForThisLevel` to null (bands replace the ported
+  // GreenSlime spawn) and runs `rollBandMonsterPlan` + `placeBandMonsters` on the same seeded
+  // `mineRandom` (Q-112) AFTER `populateLevel` consumes its rolls — so the table stays deterministic,
+  // just for a different reason than Q-133's. Any stream change (extra draws, a new template arm)
+  // shifts the table; that is exactly what the pin catches.
+  //   hp key: blightCrawler 24 / wispLure 20 / deepDweller 65 / hollowed 90 (monsterData.js).
+  const bc = { hp: 24 }; // blightCrawler
+  const dd = { hp: 65 }; // deepDweller
+  const wl = { hp: 20 }; // wispLure
+  const ho = { hp: 90 }; // hollowed (F15 finale guardian)
   const table = {
-    // Level 1 zeroes monsterChance (adjustLevelChances, L1235) — nothing spawns on any template.
-    1: [],
-    // STANDARD_CAVERNS[2] (levels 2, 8, 11, 14 — all `% 3 === 2`): the per-tile roll never lands on a
-    // clear tile past distance 5, so these floors spawn nothing.
-    2: [],
-    8: [],
-    11: [],
-    14: [],
-    // STANDARD_CAVERNS[0] and [1] (levels 3, 4, 6, 7, 9, 12, 13): two GreenSlimes each — the first
-    // cute (hp 12), the second plain (hp 10).
-    3: twoSlimes,
-    4: twoSlimes,
-    6: twoSlimes,
-    7: twoSlimes,
-    9: twoSlimes,
-    12: twoSlimes,
-    13: twoSlimes,
-    // The elevator floor (level 5) spawns one cute GreenSlime. Level 15 is an elevator too, but
-    // `level < 15` (L4131) is false there and the `level <= 30` arm (L4143) is unported, so it spawns none.
-    5: [{ x: 4, y: 10, hp: 12 }],
-    15: [],
-    // %10 floors: the L1404 loop gate skips them and monsterChance is zeroed (L1245).
-    10: [],
-    20: [],
+    // Band 1 (F1-5): copper/coal/stone floors — 2-3 Blight-Crawlers, all plain crawlers here.
+    1: [{ x: 16, y: 9, ...bc }, { x: 4, y: 6, ...bc }],
+    2: [{ x: 14, y: 9, ...bc }, { x: 18, y: 9, ...bc }],
+    3: [{ x: 17, y: 12, ...bc }, { x: 2, y: 11, ...bc }],
+    4: [{ x: 16, y: 9, ...bc }, { x: 4, y: 6, ...bc }],
+    5: [{ x: 6, y: 2, ...bc }, { x: 3, y: 4, ...bc }, { x: 16, y: 10, ...bc }],
+    // Band 2 (F6-10): iron/copper/coal — 2-4 mixed Blight-Crawlers & Deep-Dwellers. Note that
+    // `adjustLevelChances` zeroes monsterChance on %10 floors and the band plan ignores it (Q-134-
+    // superseding decision): the slime seam was the ONLY monsterChance-gated path, and it is gone.
+    6: [{ x: 17, y: 12, ...dd }, { x: 2, y: 11, ...bc }],
+    7: [{ x: 16, y: 9, ...bc }, { x: 4, y: 6, ...bc }],
+    8: [{ x: 14, y: 9, ...bc }, { x: 18, y: 9, ...dd }],
+    9: [{ x: 17, y: 12, ...dd }, { x: 2, y: 11, ...bc }],
+    10: [{ x: 3, y: 8, ...bc }, { x: 4, y: 6, ...bc }],
+    // Band 3 (F11-15): gold/iron — 3-5 Deep-Dwellers & Wisp-Lures. F15 is the FIXED finale plan
+    // (zero draws): 2 Deep-Dwellers flanking the beacon + the Hollowed Guardian outside its radius.
+    11: [{ x: 14, y: 9, ...dd }, { x: 18, y: 9, ...wl }, { x: 18, y: 4, ...wl }],
+    12: [{ x: 17, y: 12, ...wl }, { x: 2, y: 11, ...dd }, { x: 19, y: 1, ...dd }],
+    13: [{ x: 16, y: 9, ...dd }, { x: 4, y: 6, ...dd }, { x: 23, y: 11, ...dd }],
+    14: [{ x: 14, y: 9, ...dd }, { x: 18, y: 9, ...wl }, { x: 18, y: 4, ...wl }],
+    15: [{ x: 10, y: 6, ...dd }, { x: 16, y: 6, ...dd }, { x: 5, y: 6, ...ho }],
+    // Floors past 15 clamp to band 3 (`bandForLevel`): a rest floor still gets its band plan.
+    20: [{ x: 3, y: 8, ...dd }, { x: 4, y: 6, ...dd }, { x: 4, y: 3, ...dd }],
   };
   for (const [level, expected] of Object.entries(table)) {
     const shaft = shaftFor(Number(level));
     const actual = shaft.characters.map((m) => ({ x: m.tilePoint.x, y: m.tilePoint.y, hp: m.health }));
     assert.deepEqual(actual, expected, `level ${level}`);
-    // Every spawn is the demo's one monster type, tagged nominally (Rule 4 — no cross-port instanceof).
+    // Every spawn is an archetype-tagged mine monster (Rule 4 — no cross-port instanceof): nominal
+    // type tag true, and the archetype tag is one of the four M4 kinds (never a ported GreenSlime).
     for (const monster of shaft.characters) {
       assert.equal(monster.isMonster, true, `level ${level}`);
-      assert.equal(monster.isGreenSlime, true, `level ${level}`);
+      assert.notEqual(monster.isGreenSlime, true, `level ${level}`); // the slime seam is gone (undefined tag)
+      assert.ok(['blightCrawler', 'wispLure', 'deepDweller', 'hollowed'].includes(monster.archetype), `level ${level}`);
+    }
+  }
+});
+
+check('assignBandOreIds: the band table pins every floor\'s stone ids — the seeded stream is deterministic (M4 Chunk 4)', () => {
+  // `mineRandom` is the shaft's fixed `createRandom(0)` (Q-112), and `assignBandOreIds` is its
+  // FIRST consumer — one weighted `Next(totalWeight)` per stone, in compiled order, before
+  // `placeTemplateStones` and before any populateLevel roll. So the distribution depends only on
+  // the band and the stone count: floors that share a band AND a stone count share the same
+  // draw prefix and answer identically. A stream change (an extra draw, a retuned weight) shifts
+  // every row below — that is what the pin catches.
+  //   ids: 343/450 plain stone · 751 copper · 290 iron · 764 gold · BasicCoalNode0 coal.
+  const stone = { '343': 8, '450': 2, '751': 6, BasicCoalNode0: 3 }; // band 1, 19 stones (F1-4)
+  const stoneElevator = { '343': 4, '751': 6, BasicCoalNode0: 2 }; // band 1, 12 stones (F5 elevator)
+  const iron = { '290': 5, '343': 3, '450': 1, '751': 4, BasicCoalNode0: 6 }; // band 2, 19 stones
+  const gold = { '290': 5, '343': 7, '450': 2, '764': 5 }; // band 3, 19 stones (F11-14)
+  const finale = { '290': 5, '343': 7, '450': 2, '764': 6 }; // band 3, 20 stones (F15 chamber)
+  const table = {
+    1: stone, 2: stone, 3: stone, 4: stone, 5: stoneElevator,
+    6: iron, 7: iron, 8: iron, 9: iron,
+    10: {}, // %10 rest floor — ships no stones at all (its pre-placed 173 lives outside objects)
+    11: gold, 12: gold, 13: gold, 14: gold,
+    15: finale,
+  };
+  for (const [level, expected] of Object.entries(table)) {
+    const shaft = shaftFor(Number(level));
+    const counts = {};
+    for (const object of shaft.objects.values()) {
+      counts[object.itemId] = (counts[object.itemId] ?? 0) + 1;
+    }
+    assert.deepEqual(counts, expected, `level ${level}`);
+    // Every reassigned stone is still the one-hit template Stone — the band only swaps the
+    // sprite/drop hook id, never the hit class (the L252 check above pins the class side).
+    for (const object of shaft.objects.values()) {
+      assert.ok(object.isBreakableStone(), `level ${level} itemId ${object.itemId}`);
+      assert.equal(object.minutesUntilReady, 1, `level ${level} itemId ${object.itemId}`);
     }
   }
 });
@@ -334,7 +385,7 @@ check('isTileClearForMineObjects: floor passes; wall, marker, stone, beneath til
       `${shaft.tileBeneathLadder.x},${shaft.tileBeneathLadder.y}`,
       `${shaft.tileBeneathElevator.x},${shaft.tileBeneathElevator.y}`,
     ]);
-    // Phase 13: the factory's spawn pass puts GreenSlimes on the level, and the occupancy gate
+    // Phase 13: the factory's band pass puts M4 mine monsters on the level, and the occupancy gate
     // (L2628-2631, `IsTileOccupiedBy` with the CHARACTERS mask) makes their tiles not-clear too.
     const monsterTiles = new Set(shaft.characters.map((m) => `${m.tilePoint.x},${m.tilePoint.y}`));
     let clearCount = 0;
@@ -347,7 +398,7 @@ check('isTileClearForMineObjects: floor passes; wall, marker, stone, beneath til
         //   marker -> a Buildings tile on top (isTileOnClearAndSolidGround, L2667);
         //   stone  -> an object already stands there (L2645-2648);
         //   beneath-> the ladder/elevator tile itself (L2620-2623);
-        //   monster-> a spawned GreenSlime stands there (L2628-2631);
+        //   monster-> a spawned band monster stands there (L2628-2631);
         //   plain floor -> clear.
         const expected = !(border || markerTiles.has(id) || stoneTiles.has(id) || beneath.has(id) || monsterTiles.has(id));
         assert.equal(

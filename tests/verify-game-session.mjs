@@ -39,7 +39,7 @@ import { Farmer } from '../js/characters/Farmer.js';
 import { FACING } from '../js/characters/Character.js';
 import { Pickaxe } from '../js/tools/Pickaxe.js';
 import { UPGRADE_TIER } from '../js/tools/Tool.js';
-import { elevatorFloors } from '../games/harvest-hollow/render/MinePromptOverlay.js';
+import { ELEVATOR_CHECKPOINTS, getUnlockedElevatorFloors } from '../js/locations/mineElevator.js';
 
 const results = [];
 function check(name, fn) {
@@ -622,21 +622,85 @@ check('headless E2E: the full mine traversal — entry, swing, ladder, shaft fal
   assert.ok(session.locations.has('Mine')); // non-mine locations stay
 });
 
-check('the elevator floor list is empty below floor 5 and steps by 5 to the 120 ceiling (GameLocation.cs L9806-9815, MineShaft.cs L48)', () => {
-  // The overlay's floor list is a pure function of the deepest level reached: the source refuses the
-  // elevator menu until the player has reached floor 5 (GameLocation.cs L9806-9815 — the host-side
-  // CHECK_ACTION gate mirrors it with the "only runs once you have reached floor 5" toast), and the
-  // 120 ceiling is `BOTTOM_OF_MINE_LEVEL` (MineShaft.cs L48). Exported from MinePromptOverlay so
-  // this suite pins the list without a DOM.
-  assert.deepEqual(elevatorFloors(0), []);
-  assert.deepEqual(elevatorFloors(4), []); // below floor 5: the menu is refused, nothing selectable
-  assert.deepEqual(elevatorFloors(5), [5]);
-  assert.deepEqual(elevatorFloors(9), [5]); // deepest 9: only floor 5 is reachable
-  assert.deepEqual(elevatorFloors(12), [5, 10]);
-  const all = Array.from({ length: 24 }, (_, i) => (i + 1) * 5); // 5, 10, …, 120
-  assert.deepEqual(elevatorFloors(120), all); // the ceiling itself
-  assert.deepEqual(elevatorFloors(125), all); // beyond the ceiling: capped at 120
-  assert.deepEqual(elevatorFloors(NaN), []); // a non-finite deepest reads as 0
+check('FALL_DOWN_SHAFT clamps the landing to the finale floor — floor 15 caps every shaft fall (M4 Chunk 4)', () => {
+  resetStatics();
+  const farmer = new Farmer({ tileSize: 64, stamina: 270, collides: () => false });
+  const session = makeSession({ farmer });
+  // Level 12's own seeded roll (`createRandomFromSeeds(12, 0, 0)` — the constructor defaults
+  // L411/L416): levelsDown 7, so afterFall (L3056) answers 19 — past the demo's finale. The
+  // ported clamp (L3032-3035) only caps at 220, so the HOST caps at FINALE_MINE_LEVEL (15)
+  // before entering — the fall event and the entry both report the clamped destination.
+  session.dispatch({ type: 'ENTER_MINE_LEVEL', level: 12 });
+  const l15 = session.dispatch({ type: 'FALL_DOWN_SHAFT' });
+  assert.equal(l15.mineLevel, 15); // 12 + 7 = 19, clamped to 15
+  assert.equal(session.activeLocationKey, 'UndergroundMine15');
+  assert.equal(session.state.deepestMineLevel, 15); // max(12, 15) — L3431
+  assert.equal(farmer.health, 79); // the damage is the RAW roll's: 100 - 7*3 (L3037), pre-clamp
+  const fell = session.drainEvents().find((e) => e.type === 'SHAFT_FELL');
+  assert.equal(fell.from, 12);
+  assert.equal(fell.levelsDown, 7);
+  assert.equal(fell.to, 15); // the event reports the clamped destination, not 19
+});
+
+check('entering floor 15 seeds Beacon #3 on the compiled light spot; re-entry is idempotent, ADVANCE_DAY prunes and re-seeds (M4 Chunk 4)', () => {
+  resetStatics();
+  const farmer = new Farmer({ tileSize: 64, stamina: 270, collides: () => false });
+  const session = makeSession({ farmer });
+  const l15 = session.dispatch({ type: 'ENTER_MINE_LEVEL', level: 15 });
+  // The finale chamber has no E tile: tileBeneathElevator stays {0,0} and the arrival warp
+  // (not riding the elevator) lands under the ladder-up at (19, 11).
+  assert.deepEqual(l15.tileBeneathElevator, { x: 0, y: 0 });
+  assert.deepEqual(l15.tileBeneathLadder, { x: 19, y: 11 });
+  assert.equal(farmer.position.x, 19 * 64);
+  assert.equal(farmer.position.y, 11 * 64);
+  // The %5 arm still fires on 15 (it is a multiple of 5): setElevatorLit paints tile 48 at the
+  // brazier tile — the sprite coexists with the beacon registry light seeded below.
+  assert.equal(l15.getTileIndexAt(14, 6, 'Buildings', MINE_TILE_SHEET_ID), MINE_TILES.ELEVATOR_LIT);
+  // Beacon #3: a static light on the compiled ElevatorLightSpot (14, 6) — the absolute tier,
+  // radius 7.5 (the M4 pin), repels, keyed on the shaft location. World furniture, never saved.
+  const beacons = () =>
+    session.state.night.lightRegistry.lights.filter(
+      (l) => l.locationKey === 'UndergroundMine15' && l.kind === 'beacon',
+    );
+  assert.equal(beacons().length, 1);
+  assert.equal(beacons()[0].x, 14);
+  assert.equal(beacons()[0].y, 6);
+  assert.equal(beacons()[0].radius, 7.5);
+  assert.equal(beacons()[0].tier, 'absolute');
+  assert.equal(beacons()[0].repels, true);
+  // A cached re-entry hits the same shaft and re-runs the seed — idempotent per tile, no duplicate.
+  session.dispatch({ type: 'ENTER_MINE_LEVEL', level: 15 });
+  assert.equal(beacons().length, 1);
+  // ADVANCE_DAY prunes every shaft light (pruneMineShaftLights — shafts are cache-only) but
+  // never touches deepestMineLevel; the next entry re-seeds the beacon from scratch.
+  session.dispatch({ type: 'ADVANCE_DAY' });
+  assert.equal(
+    session.state.night.lightRegistry.lights.filter((l) => /^UndergroundMine\d+$/.test(l.locationKey)).length,
+    0,
+  );
+  assert.equal(session.state.deepestMineLevel, 15); // the checkpoints survive the day
+  session.dispatch({ type: 'ENTER_MINE_LEVEL', level: 15 });
+  assert.equal(beacons().length, 1);
+});
+
+check('the elevator checkpoints are the permanent 5/10/15 rungs, unlocked by deepestMineLevel (M4 Chunk 4)', () => {
+  // M4 replaces the source's every-multiple-of-5 floor list (up to the 120 ceiling,
+  // GameLocation.cs L9806-9815) with three PERMANENT checkpoints. The demo's mine tops out at
+  // floor 15 (the Finale Chamber — the host's fall clamp caps shaft falls there), so the list is
+  // exactly [5, 10, 15]. `deepestMineLevel` is monotone per run (`enterMineLevel` Math.max) and is
+  // never reset by the Cozy Fail State or `ADVANCE_DAY` — the elevator is permanent progress.
+  assert.deepEqual(ELEVATOR_CHECKPOINTS, [5, 10, 15]);
+  const floors = (deepestMineLevel) => getUnlockedElevatorFloors({ deepestMineLevel });
+  assert.deepEqual(floors(0), []);
+  assert.deepEqual(floors(4), []); // below floor 5: nothing selectable — the old menu's refusal floor
+  assert.deepEqual(floors(5), [5]);
+  assert.deepEqual(floors(9), [5]); // deepest 9: only floor 5 is reachable
+  assert.deepEqual(floors(12), [5, 10]);
+  assert.deepEqual(floors(15), [5, 10, 15]); // the top rung — the whole list
+  assert.deepEqual(floors(120), [5, 10, 15]); // no rungs past the demo's floor 15
+  assert.deepEqual(getUnlockedElevatorFloors({}), []); // a missing deepest reads as 0
+  assert.deepEqual(getUnlockedElevatorFloors(null), []);
+  assert.deepEqual(getUnlockedElevatorFloors({ deepestMineLevel: NaN }), []); // non-finite reads as 0
 });
 
 check('CHECK_ACTION exit switches to the Mine even with no farmer (warp skipped, key switched)', () => {
@@ -654,6 +718,28 @@ check('CHECK_ACTION exit switches to the Mine even with no farmer (warp skipped,
   assert.equal(session.activeLocation, mine);
   const events = session.drainEvents();
   assert.ok(events.some((e) => e.type === 'LOCATION_SWITCHED' && e.key === 'Mine'));
+});
+
+check('CHECK_ACTION on the entrance ladder-up (115) climbs out to the Homestead trail, not the old farm', () => {
+  resetStatics();
+  const farmer = new Farmer({ tileSize: 64, stamina: 270, collides: () => false });
+  const { session } = makeHostSession(farmer);
+  // The milestone-1 hollow world replaced the old farm as the mine's home: the entrance exit lands
+  // where KeyM's mine-toggle lands (game.js), not on `farm.mineEntranceTile` — warping there would
+  // strand the farmer on the pre-hollow map no hollow warp reaches.
+  const homestead = new GameLocation('', 'Homestead');
+  homestead.setMap(createStubMap({ width: 64, height: 64 }));
+  session.locations.set('Homestead', homestead);
+  // The entrance hall's U sits at (14, 2) (`MINE_ENTRANCE`), (14, 3) is the standard arrival tile.
+  session.dispatch({ type: 'WARP_LOCATION', key: 'Mine', x: 14, y: 3 });
+  session.dispatch({ type: 'CHECK_ACTION', tileX: 14, tileY: 2 });
+  assert.equal(session.activeLocationKey, 'Homestead');
+  assert.equal(session.activeLocation, homestead);
+  assert.equal(farmer.position.x, 23 * 64); // the trail one tile inside the north ring opening (23, 0)
+  assert.equal(farmer.position.y, 1 * 64);
+  assert.equal(farmer.facingDirection, FACING.DOWN); // back down the trail, away from the mine mouth
+  const events = session.drainEvents();
+  assert.ok(events.some((e) => e.type === 'WARPED' && e.key === 'Homestead'));
 });
 
 // ---------------------------------------------------------------------------

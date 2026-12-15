@@ -1,7 +1,7 @@
 /**
  * MinePromptOverlay.js — the modal prompt the mine side of the loop opens over the scene: the
- * `MineElevatorMenu` stand-in (floors 5, 10, 15… up to the deepest reached) and the shaft-jump
- * question. It is the shell's answer to the two menus the source drives inline from
+ * `MineElevatorMenu` stand-in (the three permanent checkpoints — floors 5, 10, 15 — Milestone 4
+ * Chunk 4) and the shaft-jump question. It is the shell's answer to the two menus the source drives inline from
  * `MineShaft.checkAction` (the `MineElevatorMenu` at L3084 and the "Jump / Do nothing" dialogue at
  * L3104-3109), neither of which is ported (menus live in `StardewValley.Menus`, out of scope).
  *
@@ -13,11 +13,12 @@
  * goes through `session.dispatch` (demo-shell skill, Rule 4), never a ported internal.
  *
  * Modes:
- *   - **elevator** — the floor list {@link elevatorFloors}: 5, 10, 15… capped at
- *     `min(BOTTOM_OF_MINE_LEVEL, deepestMineLevel)` (the source's 120 ceiling, MineShaft.cs L48) and
- *     empty below floor 5. Arrow keys move the highlight, a digit jumps to that row, Enter (or a click
- *     on a row) takes the highlighted floor as `ENTER_MINE_LEVEL` with `via: 'elevator'` (the flag the
- *     menu click sets before the warp, MineElevatorMenu.cs L94-95); Esc cancels.
+ *   - **elevator** — the floor list {@link getUnlockedElevatorFloors}: the permanent checkpoints
+ *     5, 10 and 15 (js/locations/mineElevator.js), each unlocked once `deepestMineLevel` reaches it
+ *     and empty below floor 5. Arrow keys move the highlight, a digit jumps to that row, Enter (or a
+ *     click on a row) takes the highlighted floor as `ENTER_MINE_LEVEL` with `via: 'elevator'` (the
+ *     flag the menu click sets before the warp, MineElevatorMenu.cs L94-95); Esc cancels. Rows are
+ *     ≥ 44 px tall — the M4 spec's touch target.
  *   - **shaft** — the fall question. `Y`/Enter jumps (`FALL_DOWN_SHAFT`, the dialogue's confirmation,
  *     MineShaft.cs L3104-3109); `N`/Esc declines.
  *
@@ -32,25 +33,10 @@
  * factory returns `null`, so importing and booting it headlessly is harmless.
  */
 
-import { BOTTOM_OF_MINE_LEVEL } from '../../../js/locations/MineShaft.js';
-
-/**
- * The elevator's floor list: every multiple of 5 from floor 5 up to `min(BOTTOM_OF_MINE_LEVEL,
- * deepestMineLevel)`. Empty below floor 5 — the source refuses the menu until the deepest level reached
- * is 5 (GameLocation.cs L9806-9815), and the 120 ceiling is `BOTTOM_OF_MINE_LEVEL` (MineShaft.cs L48).
- * Pure and exported so the headless suite pins the list without a DOM.
- *
- * @param {number} deepestMineLevel the deepest non-side-branch level reached this run
- * @returns {number[]} the selectable floors, ascending
- */
-export function elevatorFloors(deepestMineLevel) {
-  const deepest = Number.isFinite(deepestMineLevel) ? deepestMineLevel : 0;
-  if (deepest < 5) return [];
-  const top = Math.min(BOTTOM_OF_MINE_LEVEL, deepest);
-  const floors = [];
-  for (let floor = 5; floor <= top; floor += 5) floors.push(floor);
-  return floors;
-}
+// Milestone-4 Chunk 4: the elevator's floor list is the headless checkpoint module's — three
+// permanent checkpoints (5, 10, 15), unlocked by `deepestMineLevel`, never reset by the fail
+// state or the day rollover (js/locations/mineElevator.js). The overlay only renders the list.
+import { getUnlockedElevatorFloors } from '../../../js/locations/mineElevator.js';
 
 /**
  * Builds the prompt overlay. Call {@link open} (the shell, on a `CHECK_ACTION` result of
@@ -203,14 +189,14 @@ export function createMinePromptOverlay({ engine, session }) {
   }
 
   /**
-   * Shows the overlay in `mode`. Elevator reads the session's `deepestMineLevel` for the floor list;
+   * Shows the overlay in `mode`. Elevator reads the session's state for the unlocked checkpoints;
    * shaft ignores it. Holds the engine paused under `'prompt'` and renders the rows.
    *
    * @param {string} mode `'elevator'` or `'shaft'`
    */
   function open(nextMode) {
     mode = nextMode === 'shaft' ? 'shaft' : 'elevator';
-    floors = mode === 'elevator' ? elevatorFloors(session.state.deepestMineLevel ?? 0) : [];
+    floors = mode === 'elevator' ? getUnlockedElevatorFloors(session.state) : [];
     highlight = 0;
     root.style.display = 'flex';
     engine.pause('prompt'); // the menu holds the world still, like the source's clickable menu
@@ -244,6 +230,11 @@ export function createMinePromptOverlay({ engine, session }) {
           const row = document.createElement('div');
           row.textContent = `Floor ${floor}`;
           Object.assign(row.style, {
+            // M4 spec: tap targets >= 44 px tall. The min-height plus flex centering keeps the
+            // text vertically centered regardless of padding.
+            minHeight: '44px',
+            display: 'flex',
+            alignItems: 'center',
             padding: '3px 8px',
             borderRadius: '4px',
             cursor: 'pointer',

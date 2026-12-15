@@ -381,6 +381,15 @@ export class Farmer extends Character {
      */
     this.maxStamina = options.maxStamina ?? 270;
 
+    /**
+     * M4 seam (Q-152): set the moment a hit floors {@link Farmer#health} at 0 — the 0-HP half of the
+     * Cozy Fail State trigger. Chunk 5's `resolveCozyFail` reads and clears it (the 2:00 AM pass-out
+     * is the other half, raised from the shell's sleep path); nothing here resolves the fail, so the
+     * flag is the only state this milestone adds.
+     * @type {boolean}
+     */
+    this.isDowned = false;
+
     /** The `currentLocation.isCollidingPosition` delegate, set once at world creation. */
     this.collides = collides;
     /** `isRafting` (L8532). */
@@ -447,21 +456,29 @@ export class Farmer extends Character {
     /**
      * `Farmer.maxItems` (L601-602, a `NetInt(12)`): the inventory's slot count. `freeSpotsInInventory`
      * (L4799-4807) and the empty-slot search in `addItemToInventory` (L4324) both read it.
+     *
+     * The source's default is 12; a host may widen it through `options.maxItems`. Harvest Hollow does
+     * exactly that (its `Player` passes 26: an 8-slot hotbar in slots 0-7 plus an 18-slot backpack in
+     * 8-25), so the slot count is a constructor seam rather than a hard-coded 12 — the ported default
+     * stays the source's own, and the suites that build a bare `Farmer` still see 12.
      * @type {number}
      */
-    this.maxItems = 12;
+    this.maxItems = options.maxItems ?? 12;
     /**
      * `Farmer.Items` (L1646-1647, `netItems.Value`): the slot list, nulls included — the same
-     * `Inventory` the chest owns. The demo's tools stay on the host's fixed hotbar (a documented
-     * demo choice); this list is what carried items and shipped items live in.
+     * `Inventory` the chest owns. This is the source's unified items-and-tools list (`itemsAndTools`):
+     * the tools a swing runs live in the low slots alongside carried items, exactly as the source's
+     * `OverwriteWith(initialTools)` puts them. Harvest Hollow's `Player` stocks the starter tools into
+     * slots 0-5 and leaves 6-25 for carried goods (the 8-slot hotbar is a view over 0-7).
      * @type {Inventory}
      */
     this.items = options.items ?? new Inventory();
     // `Farmer` ctor (L2071-2075): after `OverwriteWith(initialTools)` the source pads the list with
     // nulls up to `maxItems`. Without this the empty-slot search in `addItemToInventory` (L4324:
     // `i < Items.Count`) can never run on a fresh farmer, and every harvest grant would silently fail.
-    // The demo passes no initial tools (the hotbar stays host-owned), so `items` starts empty here
-    // and is padded to 12 null slots — the same end state the source ctor produces.
+    // A bare `Farmer` starts with no tools, so `items` is padded to `maxItems` null slots — the same
+    // end state the source ctor produces (12 by default; a host such as Harvest Hollow's `Player`
+    // widens it to 26 through `options.maxItems`).
     for (let i = this.items.count; i < this.maxItems; i++) {
       this.items.add(null); // L2072-2075
     }
@@ -2285,6 +2302,23 @@ export class Farmer extends Character {
   }
 
   /**
+   * M4 (Q-152): drains stamina WITHOUT the exhaustion or fail machinery — the Wisp-Lure's contact
+   * drain (10 points, {@link WispLure}'s `staminaDrain`) lands here. Clamped at 0, and
+   * {@link Farmer#checkForExhaustion} is deliberately NOT called, so a drained bar never collapses
+   * the farmer and never raises the Cozy Fail State (the consult's risk: "the Wisp's stamina drain
+   * clamps at 0 and must NOT trigger fail/exhaustion"). The fail state is Chunk 5's
+   * `resolveCozyFail`, driven by 0 HP or the 2:00 AM pass-out — never by stamina.
+   * @param {number} amount the stamina to drain (positive)
+   * @returns {number} the stamina actually lost (clamped by what the bar held)
+   */
+  drainStamina(amount) { // audit-ignore-citation: M4 demo mechanic (Q-152) — no C# counterpart; the ported farmer has no stamina drain path
+    if (!(amount > 0)) return 0;
+    const before = this.stamina;
+    this.stamina = Math.max(0, this.stamina - amount);
+    return before - this.stamina;
+  }
+
+  /**
    * `Farmer.takeDamage(int damage, bool overrideParry, Monster damager)` (L7327-7438): a monster (or
    * anything else that can hurt the farmer) lands a hit. The surviving core, in source order:
    *
@@ -2347,6 +2381,10 @@ export class Farmer extends Character {
     damage = Math.max(1, damage - defense); // L7381
     // L7382-7394: the DesertFestival calico-statue adjustment — the demo has no festivals.
     this.health = Math.max(0, this.health - damage); // L7395
+    // M4 seam (Q-152): the 0-HP trigger for the Cozy Fail State. Chunk 5's `resolveCozyFail` reads
+    // `isDowned` (and the shell's 2:00 AM pass-out is the other trigger); the fail itself is never
+    // resolved here — the save is not touched, and the wake is the shell's sleep path.
+    if (this.health <= 0) this.isDowned = true;
     // L7396-7399: the trinket damage hooks — trinkets unported.
     // L7400-7428: the ring-863 daily revive — rings unported.
     this.temporarilyInvincible = true; // L7429
@@ -2395,7 +2433,14 @@ export class Farmer extends Character {
         // L7466-7475: the parry arm (L7468-7471) is unported; the plain arm's jitter is
         // `Next(-D/4, D/4)` with C# integer division -> `Math.trunc`, floored at 1 (L7474).
         const d = monster.DamageToFarmer;
+        // M4 (Q-152): capture the hit gate BEFORE `takeDamage` arms the i-frame window — the Wisp's
+        // drain must land exactly when its health damage does, and `canBeDamaged()` reads false the
+        // moment the first monster's hit sets `temporarilyInvincible`. Mirrors takeDamage's own
+        // `monsterDamageCapable && playerDamageable` gate (L7334-7348).
+        const hitLands = !monster.isInvincible() && this.canBeDamaged();
         this.takeDamage(Math.max(1, d + this.game1Random.NextMin(-Math.trunc(d / 4), Math.trunc(d / 4))), false, monster);
+        // M4 (Q-152): the Wisp-Lure's contact drain — clamped at 0, no exhaustion, no fail state.
+        if (monster.staminaDrain > 0 && hitLands) this.drainStamina(monster.staminaDrain);
       }
     }
   }

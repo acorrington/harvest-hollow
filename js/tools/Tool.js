@@ -43,6 +43,15 @@ import { HoeDirt, DIRT_STATE } from '../terrain/HoeDirt.js';
 export const STANDARD_STAMINA_REDUCTION = 2;
 
 /**
+ * M4's flat swing cost (Q-150): every basic tool swing — Hoe, Watering Can, Axe, Pickaxe — pays a flat
+ * 2 stamina in the demo, regardless of charge power, tool tier, or skill level. The source formulas
+ * (`2 * power` ± a tenth-per-level shave, `+1` for the can/pickaxe) are what this replaces; the value
+ * happens to match `STANDARD_STAMINA_REDUCTION`, but the demo cost is flat by design and does not
+ * scale with either. Sword swings pay 0 — {@link MeleeWeapon} carries no stamina code at all.
+ */
+export const M4_TOOL_STAMINA_COST = 2;
+
+/**
  * The upgrade tiers, `Tool.stone` through `Tool.iridium` (L36-44). A tier is both the tool's rank and,
  * through `Game1`'s charge gate (Game1.cs L13014: `upgradeLevel + reachingBonus > toolPower`), the highest
  * power level it can be charged to — so tier 0 is forever a one-tile swing.
@@ -613,9 +622,9 @@ export class Hoe extends Tool {
     const exhaustion = { exhaustedNow: false, lowWarning: false }; // Farmer.cs L6887-6906
     let staminaUsed = 0;
     if (!this.isEfficient) {
-      // L56-59. Two properties of the source, both preserved: the cost is `2 * power` from the *argument*,
-      // and the farming level shaves a tenth per level off it. `2` is `standardStaminaReduction` (L34).
-      staminaUsed = STANDARD_STAMINA_REDUCTION * power - who.farmingLevel * 0.1;
+      // M4 Q-150: flat 2 per swing — the source's `2 * power - farmingLevel/10` formula is replaced by
+      // the demo's flat cost at every tool site. The `isEfficient` (golden-tool) free swing stays.
+      staminaUsed = M4_TOOL_STAMINA_COST;
       who.stamina -= staminaUsed;
       Object.assign(exhaustion, who.checkForExhaustion?.(who.stamina + staminaUsed) ?? exhaustion); // L6887
     }
@@ -850,9 +859,9 @@ export class WateringCan extends Tool {
       // L165, minus `|| who.hasWateringCanEnchantment` — an enchanted can waters while empty, and
       // enchantments are out of scope for this port.
       if (!this.isEfficient) {
-        // L167-170: a watering-can swing costs `2 * (power + 1)` — the can is the one tool whose stamina
-        // charge counts the tile it is standing on, so power 0 costs the same as a hoe's power 1.
-        result.staminaUsed = STANDARD_STAMINA_REDUCTION * (power + 1) - who.farmingLevel * 0.1;
+        // M4 Q-150: flat 2 per swing — the source's `2 * (power + 1) - farmingLevel/10` formula (the
+        // can's `+1` counted the tile it stood on) is replaced by the demo's flat cost.
+        result.staminaUsed = M4_TOOL_STAMINA_COST;
         who.stamina -= result.staminaUsed;
         Object.assign(result, who.checkForExhaustion?.(who.stamina + result.staminaUsed) ?? {}); // L6887
       }

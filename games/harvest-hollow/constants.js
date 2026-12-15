@@ -11,6 +11,12 @@
 import { SOURCE_TILE_SIZE } from '../../js/constants.js';
 import { Crop } from '../../js/crops/Crop.js';
 import { Tree } from '../../js/terrain/Tree.js';
+// Milestone 2: the day clock's vocabulary now lives headless in `js/lighting/HollowClock.js` —
+// this file re-exports it so the shell keeps one import path for the day's constants.
+import {
+  DAY_START_MINUTE, DAY_END_MINUTE, SECONDS_PER_DAY,
+  AMBER_MINUTE, CURFEW_MINUTE, NIGHTFALL_MINUTE, MIDNIGHT_MINUTE, minutesPerSecond,
+} from '../../js/lighting/HollowClock.js';
 
 // ---------------------------------------------------------------------------
 // Tuning
@@ -52,9 +58,10 @@ const ZOOM_MAX = 4;
  */
 /** Height of the placeholder farmer art, measured up from the bounding box's bottom edge. */
 const PLAYER_ART_HEIGHT = 14;
-const DAY_START_MINUTE = 6 * 60; // 06:00, like Game1.timeOfDay's day start
-const DAY_END_MINUTE = 20 * 60; // 06:00 → 20:00. Collapse when the clock hits this.
-const SECONDS_PER_DAY = 70; // one in-game day in real seconds, for a demo-sized loop
+// Milestone 2: the day is now 6:00 AM → 2:00 AM (minutes 360 → 1560) over 600 real seconds —
+// `DAY_START_MINUTE`, `DAY_END_MINUTE` and `SECONDS_PER_DAY` are imported from
+// `js/lighting/HollowClock.js` above and re-exported at the bottom of this file, so the headless
+// clock math and the shell share one source of truth. Collapse when the clock hits 1560.
 
 // There is no energy, water-tank or swing-cost constant in this file any more, and the reach helper that
 // used to need one is gone too. Phase 5B moved all four onto the ported classes: energy is
@@ -95,6 +102,32 @@ const CROP_DATA = Object.freeze({
     // soil. `Scythe` is the regrowing berries and hay crops.
     harvestMethod: 'grab',
     // `IsRaised`: a trellis crop, which blocks walking under it.
+    isRaised: false,
+  }),
+  // Milestone 3: the autumn crops. The game boots in Autumn (the Hollow's short farming season), so
+  // these are the two crops a fresh run can actually sow — Clara sells both seed bands. Same shape as
+  // the parsnip above; the key is again the *seed* item id (951 / 953) and `harvestItemId` the crop it
+  // grows (950 / 952), matching the `(O)950`+ band in `ruleset/itemCatalog.js`. Both are `Grab`.
+  951: Object.freeze({
+    name: 'Turnip',
+    daysInPhase: [1, 1, 1, 1],
+    seasons: ['fall'],
+    harvestItemId: 950,
+    harvestName: 'Turnip',
+    price: 50,
+    experience: 7,
+    harvestMethod: 'grab',
+    isRaised: false,
+  }),
+  953: Object.freeze({
+    name: 'Golden Squash',
+    daysInPhase: [1, 1, 1, 1, 1], // a longer crop than the turnip — the errand ingredient earns its wait
+    seasons: ['fall'],
+    harvestItemId: 952,
+    harvestName: 'Golden Squash',
+    price: 120,
+    experience: 10,
+    harvestMethod: 'grab',
     isRaised: false,
   }),
 });
@@ -185,19 +218,27 @@ const WILD_TREE_DATA = Object.freeze({
 Tree.wildTreeData = WILD_TREE_DATA;
 
 /**
- * The hotbar, in slot order — `Farmer.itemsAndTools` (Farmer.cs L1745-1758) with the inventory taken out.
- * Each entry is a real {@link Tool} from `Tool.js`, so the swing rules are the ported ones; the display
- * fields are the demo's own, for the HUD chip and the swing arc's colour.
+ * The hotbar's tool slots, in slot order — `Farmer.itemsAndTools` (Farmer.cs L1745-1758) for the six
+ * slots the demo names. Each entry is a real {@link Tool} from `Tool.js`, so the swing rules are the
+ * ported ones; the display fields are the demo's own, for the HUD chip and the swing arc's colour.
  *
- * The seed slot is the one honest fudge. Seeds are not a `Tool` in the source — they are an `Object`, and
- * sowing runs through `Game1.tryToPlaceItem` → `HoeDirt.plant`. Making the third slot a `Tool` subclass is
- * what lets it share the swing timer, the facing, the reach and the charge gate with the other three instead
- * of keeping a parallel input path; {@link SeedTool} is where that difference is written down.
+ * Milestone 3: the unified inventory puts the hotbar at slots 0-7 of `Farmer.items` and the backpack
+ * at 8-25, so this list is the *tool* half of the hotbar, not all of it — slots 6 and 7 are item
+ * slots with no tool name. The seed slot's old `Tool` subclass fudge is gone: seeds are stackable
+ * {@link Item}s now, sown through `Player#sowSeeds` (the instant-use path `Game1.tryToPlaceItem`
+ * actually is); {@link SeedTool} is kept only as the exported class whose refusals
+ * `Player#sowSeeds` still answers verbatim.
  */
 const TOOL_ORDER = ['hoe', 'can', 'seeds', 'pickaxe', 'axe', 'sword'];
 
-/** The seed each sowing slot hands to `HoeDirt.plant` (L522), keyed by slot. Must be a {@link CROP_DATA} key. */
-const SEED_FOR_TOOL = Object.freeze({ seeds: '472' });
+/**
+ * The seed each sowing slot hands to `HoeDirt.plant` (L522), keyed by slot. Must be a {@link CROP_DATA} key.
+ *
+ * Milestone 3: the game boots in **Autumn**, so the starter sowing slot sows the turnip (`951`) — a fall
+ * crop a fresh run can actually plant — rather than the spring-only parsnip. Clara sells both the turnip
+ * and golden-squash seed bands; this is only what the hotbar starts holding.
+ */
+const SEED_FOR_TOOL = Object.freeze({ seeds: '951' });
 
 /**
  * Slot metadata for the HUD chip and the swing arc. The `id` doubles as `player.tool`, the field the hotbar
@@ -206,7 +247,9 @@ const SEED_FOR_TOOL = Object.freeze({ seeds: '472' });
 const TOOLS = Object.freeze({
   hoe: { id: 'hoe', name: 'Hoe', color: '#c9a36a' },
   can: { id: 'can', name: 'Watering Can', color: '#6fb7d8' },
-  seeds: { id: 'seeds', name: 'Parsnip Seeds', color: '#a9d168' },
+  // Milestone 3: the Autumn boot sows the turnip band (`SEED_FOR_TOOL.seeds = '951'`), so the chip
+  // names the seed the slot actually holds.
+  seeds: { id: 'seeds', name: 'Turnip Seeds', color: '#a9d168' },
   pickaxe: { id: 'pickaxe', name: 'Pickaxe', color: '#9c9a95' },
   axe: { id: 'axe', name: 'Axe', color: '#b0623a' },
   // Phase 13: the mine's weapon slot — `MeleeWeapon` (MeleeWeapon.cs L128-140), the rusty-sword stats
@@ -227,6 +270,16 @@ const TILE_TYPE = Object.freeze({
    * distinct cave opening, and `tryInteract` next to it dispatches the warp.
    */
   MINE_ENTRANCE: 5,
+  // Milestone 1 (Harvest Hollow world topology): the vocabulary the Hollow zones speak on top of the
+  // farm's six. `FLOOR` is interior boards, `WALL` is a building facade / interior wall (solid, like
+  // water), `DOOR` is the one walkable tile in a wall or perimeter ring (a door or a trail mouth),
+  // and `MIST` is the fog the highway and the glades are made of — walkable like grass
+  // (`HollowMap.getTile` answers `null` for it), painted as fog; the highway mist doubles as the
+  // loop warp's trigger. Only `HollowMap` reads these; the farm's `FarmMap` never sees them.
+  FLOOR: 6,
+  WALL: 7,
+  DOOR: 8,
+  MIST: 9,
 });
 
 const COLORS = Object.freeze({
@@ -255,6 +308,17 @@ const COLORS = Object.freeze({
   slimeBody: '#5aa63c',
   slimeHi: '#82c95e',
   healthBar: '#d9534f',
+  // M4: the four mine archetypes — one palette each (body / accent), read by `paintMonsterArt`
+  // in place of `instanceof` (the nominal `archetype` tag, Rule 4).
+  crawlerBody: '#5e3d8f', // Blight-Crawler: blighted violet
+  crawlerEye: '#ff5d5d',
+  wispBody: '#a8ecff', // Wisp-Lure: pale lure cyan
+  wispGlow: '#e8fbff',
+  hollowedBody: '#41414c', // The Hollowed: hollow grey
+  hollowedEye: '#e8e8f0',
+  dwellerBody: '#7a4a2a', // Deep-Dweller: deep rust
+  dwellerEye: '#ffb03a',
+  torchAsh: '#4a443c', // M4: the snuffed torch's ash puff (the `torchSnuffed` AI event's burst)
   chestBody: '#8a5a2b',
   chestLid: '#a5713a',
   chestTrim: '#5b3a22',
@@ -264,12 +328,28 @@ const COLORS = Object.freeze({
   binTrim: '#4f3220',
   binDark: '#33200f',
   binGoods: '#d8b45a',
+  // Milestone 1: the hollow zones' baked terrain vocabulary — plank walls, floorboards, doorways
+  // and the highway fog. Read by `hollowWorld.js`'s terrain bake only.
+  wall: '#6b5a45',
+  wallHi: '#7d6b52',
+  floor: '#9c7e5a',
+  floorHi: '#a98a64',
+  floorLine: '#8a6d4b',
+  door: '#3a2a1c',
+  doorFrame: '#8a6d4b',
+  mist: '#c3ccd4',
+  // Milestone 2: the night palette. `night` is the darkness tint the 'light' buffer fills with
+  // (alpha = darknessAt * 0.82 via HollowClock), `lamp` is the warm amber every lit source punches
+  // and glows with (lantern, torch, lit windows, beacons), and `fog` is the night fog band tint.
+  night: '#0b1026',
+  lamp: '#ffb85c',
+  fog: '#141a30',
 });
 
 /** Hotkey codes handled outside the polling path (they must work while paused). */
 // Every code handled in the hotkey switch below must appear here: the listener early-returns on codes
 // that are absent, so a case without an entry here is dead code (this once silently ate `KeyP`).
-const HOTKEY_CODES = ['Escape', 'KeyP', 'F2', 'F3', 'F4', 'F5', 'F6', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Minus', 'Equal', 'Digit0', 'Backquote', 'KeyR', 'KeyB', 'KeyT', 'KeyM'];
+const HOTKEY_CODES = ['Escape', 'KeyP', 'F2', 'F3', 'F4', 'F5', 'F6', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Minus', 'Equal', 'Digit0', 'Backquote', 'KeyR', 'KeyB', 'KeyT', 'KeyM', 'KeyF', 'KeyG', 'KeyH', 'KeyO'];
 
 /** Movement + tool codes, polled through `InputManager`'s action bindings. */
 const POLLED_CODES = [
@@ -279,6 +359,11 @@ const POLLED_CODES = [
   // `Keys.X` — the source's action/interact button, the default binding of `Options.actionButton`
   // (Options.cs L728-732). The work system polls it as the interact press (Game1.cs L11280+).
   'KeyX',
+  // Milestone 3: browse the counter of a townsfolk within a tile. Polled by the work system like
+  // `KeyX`/`KeyC` (the counter's own listener folds first while it is open), so the code must be
+  // tracked here or the press never reaches the polling queue — the browser verification caught
+  // exactly that: an untracked code is dropped by `InputManager._handleKey` before the queue.
+  'KeyV',
 ];
 
 /**
@@ -323,11 +408,20 @@ function cap(text) {
 }
 
 /**
+ * Milestone 3: the season display names. The internal `SEASON` keys stay lowercase (`'fall'`), but the
+ * fiction the player reads spells the farming season **Autumn** — the HUD's date line, the title card
+ * and the boot toast all route through this map, falling back to {@link cap} for anything unlisted.
+ * Only the rendering changes; `CROP_DATA.seasons`, `GameLocation.season` and `WorldDate.seasonKey`
+ * all keep speaking the lowercase keys.
+ */
+const SEASON_DISPLAY = Object.freeze({ spring: 'Spring', summer: 'Summer', fall: 'Autumn', winter: 'Winter' });
+
+/**
  * Back-layer tile for the pond, and for the space outside the farm. `GameLocation.isCollidingPosition`
  * treats the *presence* of a `Passable` key on the Back layer as impassable (`GameLocation.cs` L2780-2803) —
- * that is how the shipped maps mark water and cliffs — so this is the whole "solid tile" vocabulary the
- * ported collision code speaks. It is frozen because the location asks for tiles thousands of times a frame
- * and never writes to them.
+ * that is how the shipped maps mark water and cliffs — so this is one of the two solid-tile vocabulary
+ * the ported collision code speaks (the other is {@link WALL_TILE}, the same marker without the `Water`
+ * key). It is frozen because the location asks for tiles thousands of times a frame and never writes to them.
  *
  * `Water` is the second half of what this tile is for: {@link GameLocation#canRefillWateringCanOnTile}
  * (L2299-2303) reads exactly this property before it lets the can drink, and `GameLocation.isWaterTile`
@@ -337,6 +431,23 @@ function cap(text) {
  */
 const WATER_TILE = Object.freeze({
   properties: Object.freeze({ Passable: 'true', Water: 'true' }),
+  indexProperties: Object.freeze({}),
+});
+
+/**
+ * Back-layer tile for a solid wall: the hollow zones' ring border and the interior shells. Same blocking
+ * marker as {@link WATER_TILE}, deliberately **without** the `Water` key — the wall must not become a
+ * watering-can refill source, and {@link GameLocation#canRefillWateringCanOnTile} (L2299-2303) reads the
+ * `Water` property directly off whatever `getTile` answers, so sharing WATER_TILE here would let the
+ * farmer refill from every wall in the zone.
+ *
+ * The value is never read: on the Back layer the mere *presence* of the `Passable` key blocks, in
+ * `isTilePassable` (L2902-2905) and in the collision corner scan (L2778-2803) alike. `'false'` is written
+ * because it reads correctly even for a caller who misreads the quirk as value-based — every reader in
+ * this port tests presence (`hasKey` / `!= null`), never the string.
+ */
+const WALL_TILE = Object.freeze({
+  properties: Object.freeze({ Passable: 'false' }),
   indexProperties: Object.freeze({}),
 });
 
@@ -357,9 +468,10 @@ export {
   ZOOM_STEP, ZOOM_MIN, ZOOM_MAX,
   PLAYER_ART_HEIGHT,
   DAY_START_MINUTE, DAY_END_MINUTE, SECONDS_PER_DAY,
+  AMBER_MINUTE, CURFEW_MINUTE, NIGHTFALL_MINUTE, MIDNIGHT_MINUTE, minutesPerSecond,
   SPAWN, CROP_DATA, WILD_TREE_DATA,
   TOOL_ORDER, SEED_FOR_TOOL, TOOLS, TILE_TYPE, COLORS,
   HOTKEY_CODES, POLLED_CODES, CODE_TO_ACTION,
-  formatClock, cap,
-  WATER_TILE, DIGGABLE_TILE,
+  formatClock, cap, SEASON_DISPLAY,
+  WATER_TILE, WALL_TILE, DIGGABLE_TILE,
 };

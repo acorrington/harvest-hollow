@@ -140,6 +140,33 @@ export const DROP_CATALOG = Object.freeze({
   // Desert Festival is unported, so the arm is unreachable in this demo — the entry keeps the
   // collect path honest if a host ever places the stone.
   CalicoEgg: { name: 'Calico Egg', type: 'Resource', price: 0 },
+
+  // Milestone 3: the crafted torch's qualified id (`TORCH_ITEM_ID`, game.js — Torch.cs L31, the
+  // `(O)93` test at NPC.cs L6954). The First Light errand rewards two torches through
+  // `createDebrisItem` and Gideon's forge sells them, so the id needs a catalog entry of its own
+  // — it sits outside the (O)950+ band below because the base game already owns the number. The
+  // price is this demo's content choice: Gideon sells them for 30g (`gideon.buy[ITEM_TORCH]`),
+  // the bin buys them back at a third. Pinned next to Q-146 in `references/quirks.md`.
+  '(O)93': { name: 'Torch', type: 'Resource', price: 10 },
+
+  // --- Milestone 3: the townsfolk content band (the unused (O)950+ range) ---------------------
+  // These ids are never spawned as debris — they are the shop/consumable/errand vocabulary the
+  // headless tables in `js/npcs/townsfolkData.js` and `js/errands/errandDefs.js` pin, built here
+  // through `createDebrisItem` when a shop buys, a recipe crafts, or an errand rewards. Names,
+  // types and prices are this demo's content choices (the xnb `Data/Objects` pack is unported),
+  // pinned in `references/quirks.md` next to Q-116. `type` is non-null and not `"Quest"` so every
+  // entry stays shippable (`Object.canBeShipped` L473-484); the autumn crops double as the
+  // `CROP_DATA` harvest items (seed keys 951/953 -> harvest 950/952, see `constants.js`).
+  '(O)950': { name: 'Turnip', type: 'Vegetable', price: 50 }, // autumn crop + a +15 stamina snack
+  '(O)951': { name: 'Turnip Seeds', type: 'Resource', price: 30 }, // Clara sells them; the autumn crop's seed
+  '(O)952': { name: 'Golden Squash', type: 'Vegetable', price: 120 }, // autumn crop, the Late-Night Kitchen input
+  '(O)953': { name: 'Golden Squash Seeds', type: 'Resource', price: 60 }, // Clara sells them
+  '(O)954': { name: 'Diner Stew', type: 'Resource', price: 60 }, // Marge's dish, +40 stamina / +30 health
+  '(O)955': { name: 'Hearty Pie', type: 'Resource', price: 120 }, // Marge's dish, +90 stamina / +75 health
+  '(O)956': { name: 'Dusk Tonic', type: 'Resource', price: 100 }, // Clara's brew, +60 stamina + a speed boost
+  '(O)957': { name: 'Amber Oil', type: 'Resource', price: 120 }, // Clara's pressed oil, a full lantern top-up
+  '(O)958': { name: 'Shadow Dust', type: 'Resource', price: 25 }, // the Reinforced Watch input (M4 monster drop seam)
+  '(O)959': { name: 'Moon-Bloom', type: 'Resource', price: 150 }, // M4: the Warded Sword needs 2; The Hollowed drops it 30%, every Deep-Dweller 25% (Q-147)
 });
 
 /**
@@ -151,6 +178,12 @@ export const DROP_CATALOG = Object.freeze({
  * Keyed by the ore's qualified id, valued with the bar it smelts into; the four pairs are the
  * tool-upgrade trade items `ShopBuilder.GetToolUpgradeData` asks for (ShopBuilder.cs L195-205).
  * Frozen and pure: the shell's smelt action reads this, and a host could run the same table.
+ *
+ * Milestone 3 divergence: the townsfolk's smelting lives in `js/npcs/townsfolkData.js` (Gideon's
+ * `shop.special.recipes`) and is **fuel-based** — `5 ore + 1 coal` or `5 ore + 3 wood -> 1 bar`,
+ * the source's own furnace recipe (Event.cs L11009-11012) restored. This table stays the
+ * coal-free demo furnace seam (Q-136) that `ShopOverlay.js`'s smelt row reads; the two serve
+ * different seams and are pinned separately in `references/quirks.md` (Q-145).
  * @type {Readonly<Record<string, string>>}
  */
 export const SMELTING_RECIPES = Object.freeze({

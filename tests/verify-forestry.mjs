@@ -61,7 +61,7 @@
 import assert from 'node:assert/strict';
 import { GameLocation, SEASON } from '../js/locations/GameLocation.js';
 import { Axe } from '../js/tools/Axe.js';
-import { UPGRADE_TIER, STANDARD_STAMINA_REDUCTION } from '../js/tools/Tool.js';
+import { UPGRADE_TIER } from '../js/tools/Tool.js';
 import {
   Tree,
   TREE_STAGE,
@@ -231,23 +231,23 @@ check('beginUsing ends the hold at once and pays nothing (Axe.cs L56-61)', () =>
   assert.equal(axe.upgradeLevel, UPGRADE_TIER.stone, 'the bump only lives inside doFunction (Axe.cs L79)');
 });
 
-check('stamina is 2 * power minus a tenth per foraging level, and an efficient axe swings free (Axe.cs L66-69)', () => {
+check('stamina is a flat 2 per swing whatever the charge or the skill, and an efficient axe swings free (M4 Q-150)', () => {
   const farm = makeFarm();
   const axe = new Axe(UPGRADE_TIER.stone);
 
   const plain = makeFarmer({ stamina: 100 });
   const r0 = axe.doFunction(farm, 0, 0, 0, plain);
-  assert.equal(r0.staminaUsed, 0, 'charge 0 pays nothing: 2 * 0 - 0 * 0.1');
-  assert.equal(plain.stamina, 100);
+  assert.equal(r0.staminaUsed, 2, 'charge 0 still pays the flat 2 (Q-150)');
+  assert.equal(plain.stamina, 98);
 
   const r2 = axe.doFunction(farm, 0, 0, 2, plain);
-  assert.equal(r2.staminaUsed, STANDARD_STAMINA_REDUCTION * 2, '2 * 2 - 0 * 0.1 = 4 — no `+ 1`, unlike the pickaxe');
-  assert.equal(plain.stamina, 96, 'the wallet paid it');
+  assert.equal(r2.staminaUsed, 2, 'the charge no longer scales the price — no `+ 1`, no `* power` (Q-150)');
+  assert.equal(plain.stamina, 96, 'the wallet paid 2 + 2 across the two swings');
 
   const skilled = makeFarmer({ stamina: 100, foragingLevel: 5 });
   const r5 = axe.doFunction(farm, 0, 0, 2, skilled);
-  assert.equal(r5.staminaUsed, 4 - 0.5, 'the foraging level shaves a tenth per level (Axe.cs L68)');
-  assert.equal(skilled.stamina, 96.5, '100 - 3.5: the wallet paid the shaved cost');
+  assert.equal(r5.staminaUsed, 2, 'the foraging level no longer shaves — the demo cost is flat (Q-150)');
+  assert.equal(skilled.stamina, 98, '100 - 2: a veteran pays what a green farmer does');
 
   const efficient = new Axe(UPGRADE_TIER.stone, { isEfficient: true });
   const free = makeFarmer({ stamina: 100 });

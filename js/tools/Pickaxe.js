@@ -46,7 +46,7 @@
  * @module Pickaxe
  */
 
-import { Tool, UPGRADE_TIER, STANDARD_STAMINA_REDUCTION } from './Tool.js';
+import { Tool, UPGRADE_TIER, M4_TOOL_STAMINA_COST } from './Tool.js';
 
 /**
  * Pixel → tile, the way `x / 64` does it in C#: integer division truncates toward zero, so `-1 / 64`
@@ -153,10 +153,9 @@ export class Pickaxe extends Tool {
     const exhaustion = { exhaustedNow: false, lowWarning: false }; // Farmer.cs L6887-6906
     let staminaUsed = 0;
     if (!this.isEfficient) {
-      // L86-89. `2` is `standardStaminaReduction` (Tool.cs L34), the `+ 1` is the pickaxe's own, and
-      // the mining level shaves a tenth per level — `who.miningLevel` is the ported field
-      // (Farmer.js L465-466), zero until a phase grants experience.
-      staminaUsed = STANDARD_STAMINA_REDUCTION * (power + 1) - (who.miningLevel ?? 0) * 0.1;
+      // M4 Q-150: flat 2 per swing — the source's `2 * (power + 1) - miningLevel/10` formula (Pickaxe.cs
+      // L86-89, with the pickaxe's own `+ 1`) is replaced by the demo's flat cost.
+      staminaUsed = M4_TOOL_STAMINA_COST;
       who.stamina -= staminaUsed;
       Object.assign(exhaustion, who.checkForExhaustion?.(who.stamina + staminaUsed) ?? exhaustion); // L6887
     }

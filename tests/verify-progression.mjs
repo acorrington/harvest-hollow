@@ -61,6 +61,11 @@ import {
 import { Hoe, WateringCan, UPGRADE_TIER } from '../js/tools/Tool.js';
 import { Pickaxe } from '../js/tools/Pickaxe.js';
 import { Axe } from '../js/tools/Axe.js';
+import { createSword } from '../js/tools/swordTiers.js';
+import { MeleeWeapon } from '../js/tools/MeleeWeapon.js';
+// Milestone 4 (Chunk 5 Part C): the headless sword forging ladder — the recipe table and the two
+// transactions the counter's sword row runs.
+import { SWORD_FORGE_RECIPES, canForgeUpgrade, executeForgeUpgrade, heldSword, SWORD_SLOT } from '../js/tools/swordForge.js';
 import { createRandom, createRandomFromSeeds } from '../js/random.js';
 import { isGreenRainDay, getWeatherModificationsForDate } from '../js/weather/weather.js';
 import { GameSession } from '../engine/GameSession.js';
@@ -77,6 +82,12 @@ import {
   purchaseUpgrade,
   receiveUpgradedTool,
   smeltOre,
+  // Milestone 2 (Q-143): the lantern-oil supply row — the pinned id/price const, the purchase,
+  // and the two inventory scans the shell's KeyG/KeyO hotkeys share with the counter.
+  LANTERN_OIL,
+  purchaseOil,
+  countStacks,
+  consumeStacks,
 } from '../games/harvest-hollow/render/ShopOverlay.js';
 
 // `FarmWorld.generate()` bakes the terrain canvas at the end (`renderTerrain()`, FarmWorld.js L703 →
@@ -404,7 +415,7 @@ function eq(name, actual, expected) {
 function makeSession(seed = 0x5eed) {
   const world = new FarmWorld(seed).generate();
   const farmer = new Farmer({ id: 'Farmer', name: 'Test' });
-  world.farmer = farmer; // adopts the 120g seed through addUnearnedMoney (FarmWorld.js L277-283)
+  world.farmer = farmer; // adopts the 50g seed through addUnearnedMoney (FarmWorld.js L271-277)
   const session = new GameSession({
     ruleset: stardewDemoRuleset,
     locations: new Map([['Farm', world]]),
@@ -423,7 +434,7 @@ function makeSession(seed = 0x5eed) {
   ok('ADVANCE_DAY: daysPlayed starts at 1', w.daysPlayed === 1);
   ok('ADVANCE_DAY: world.day mirrors the date', world.day === 1);
   ok('ADVANCE_DAY: world.season mirrors the date', world.season === 'spring');
-  ok('ADVANCE_DAY: farmer adopted the 120g seed', world.coins === 120 && w.farmer.money === 120);
+  ok('ADVANCE_DAY: farmer adopted the 50g seed', world.coins === 50 && w.farmer.money === 50);
 
   // Roll forward 40 days — past the 28-day spring into summer — and check the carry.
   for (let i = 0; i < 40; i++) session.dispatch({ type: 'ADVANCE_DAY' });
@@ -494,16 +505,18 @@ function makeSession(seed = 0x5eed) {
 
   // The world forwarding (decision 1): coins forwards to the attached farmer's wallet.
   const world = new FarmWorld(7);
-  eq('coins: a bare world keeps its 120g seed', world.coins, 120);
+  eq('coins: a bare world keeps its 50g seed', world.coins, 50);
   const wFarmer = new Farmer({ id: 'Farmer' });
-  world.farmer = wFarmer; // adoption: the seed moves into the wallet unearned (FarmWorld.js L277-283)
-  eq('coins: attaching the farmer adopts the seed', [wFarmer.money, world.coins], [120, 120]);
+  world.farmer = wFarmer; // adoption: the seed moves into the wallet unearned (FarmWorld.js L271-277)
+  eq('coins: attaching the farmer adopts the seed', [wFarmer.money, world.coins], [50, 50]);
   eq('adoption: the seed never counts as earned', wFarmer.totalMoneyEarned, 0);
   world.coins = 300;
   eq('coins setter: writes through to the farmer', wFarmer.money, 300);
   wFarmer.money = 350;
   eq('money setter: reads back through coins', world.coins, 350);
-  eq('forwarded raise: counts as earned', wFarmer.totalMoneyEarned, 300 - 120 + (350 - 300));
+  // The earned counter only counts the setter's raises FROM the adopted seed onward — the adoption
+  // itself is unearned (L507), and the seed value is the delta's floor (Milestone 3: 50g).
+  eq('forwarded raise: counts as earned', wFarmer.totalMoneyEarned, 300 - 50 + (350 - 300));
 
   // The throw guard (Farmer.cs L1997-2000): only the local player's wallet may be written —
   // the source throws `Exception`, the port throws `Error` with the same message shape.
@@ -629,6 +642,60 @@ function makeSession(seed = 0x5eed) {
   eq('smeltOre: the ore is refunded whole', stuffed.items.items[0]?.stack, 10);
   ok('smeltOre: no bar was created', !stuffed.items.items.some((i) => i != null && i.qualifiedItemId === '(O)334'));
   eq('smeltOre: the inventory is byte-identical after the refusal', stuffed.items.items.filter((i) => i != null).length, stuffed.maxItems);
+}
+
+// ---------------------------------------------------------------------------
+// Lantern Oil supply (Milestone 2 — ShopOverlay.js `purchaseOil`, pinned as Q-143)
+// ---------------------------------------------------------------------------
+{
+  // The demo-content row itself (Q-143): the id, the name and the 75g price trace to nothing in
+  // `Source Code/` — this entry is the record of that. The grant shape is the source's, though:
+  // an `Object` handed to `addItemToInventoryBool` (Farmer.cs L4482), stacking like any catalog item.
+  eq('LANTERN_OIL: the pinned id, name and price', [LANTERN_OIL.qualifiedItemId, LANTERN_OIL.name, LANTERN_OIL.price], ['(O)441', 'Lantern Oil', 75]);
+
+  // 75g buys one flask: gold out, one stackable Object in.
+  const farmer = new Farmer({ id: 'Farmer' });
+  farmer.money = 200;
+  const result = purchaseOil(farmer);
+  ok('purchaseOil: 75g buys one Lantern Oil', result.ok === true && result.price === 75);
+  eq('purchaseOil: the wallet drops by the price', farmer.money, 125);
+  eq('purchaseOil: the flask lands in the pack', countStacks(farmer.items, '(O)441'), 1);
+  ok('purchaseOil: the grant is an Object that stacks', farmer.items.items.some((i) => i != null && i.qualifiedItemId === '(O)441' && i.stack === 1));
+
+  // Refusal with no gold: the wallet is untouched, nothing is granted.
+  const broke = new Farmer({ id: 'Farmer' });
+  broke.money = 74;
+  const refused = purchaseOil(broke);
+  ok('purchaseOil: no gold refuses, wallet untouched', refused.ok === false && broke.money === 74);
+  eq('purchaseOil: the refusal names the price', refused.reason, 'Not enough gold.');
+  eq('purchaseOil: nothing is granted on refusal', countStacks(broke.items, '(O)441'), 0);
+
+  // The refund-on-full-pack mirror of `smeltOre` (Q-136): every slot filled, the flask cannot
+  // land, so the gold comes back whole instead of being destroyed.
+  const stuffed = new Farmer({ id: 'Farmer' });
+  stuffed.money = 75;
+  for (let i = 0; i < stuffed.maxItems; i++) {
+    stuffed.items.items[i] = createDebrisItem(`(O)9${i}`, 1); // distinct fillers: nothing merges with the oil
+  }
+  const fullPack = purchaseOil(stuffed);
+  ok('purchaseOil: a full pack refuses and refunds', fullPack.ok === false && stuffed.money === 75);
+  eq('purchaseOil: the refund reason names the pack', fullPack.reason, 'No room for the oil — your gold is back.');
+  eq('purchaseOil: no flask landed in the stuffed pack', countStacks(stuffed.items, '(O)441'), 0);
+
+  // Stacking: a second flask merges into the carried stack (addItemToInventory merges by
+  // qualified id), so two purchases cost 150g and carry one stack of two.
+  const stacker = new Farmer({ id: 'Farmer' });
+  stacker.money = 150;
+  purchaseOil(stacker);
+  purchaseOil(stacker);
+  eq('purchaseOil: a second flask stacks with the first', countStacks(stacker.items, '(O)441'), 2);
+  eq('purchaseOil: the two flasks cost 150g', stacker.money, 0);
+
+  // The two scans the shell's hotkeys share with the counter (KeyG spends torches, KeyO spends
+  // flasks): count answers what is carried, consume takes stack by stack in the Item.cs idiom.
+  eq('consumeStacks: takes what is carried', consumeStacks(stacker.items, '(O)441', 1), 1);
+  eq('consumeStacks: the stack drops by one', countStacks(stacker.items, '(O)441'), 1);
+  eq('consumeStacks: a dry id consumes nothing', consumeStacks(stacker.items, '(O)999', 3), 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -801,6 +868,133 @@ function makeSession(seed = 0x5eed) {
   const ready = shopState(farmer, player);
   ok('shopState: a finished tool is the receipt', ready.receipt != null && ready.forge === null);
   eq('shopState: the receipt names the slot', ready.receipt.slot, 'hoe');
+}
+
+// ---------------------------------------------------------------------------
+// Sword forging ladder (Milestone 4, Chunk 5 Part C — js/tools/swordForge.js): the recipe table,
+// the pure gate, the transactional spend, and the shopState read the counter's sword row renders.
+// ---------------------------------------------------------------------------
+{
+  // The recipe table — the two rungs, the pinned prices and materials (Q-147).
+  eq('SWORD_FORGE_RECIPES: rusty -> steel', [SWORD_FORGE_RECIPES.rusty.from, SWORD_FORGE_RECIPES.rusty.to, SWORD_FORGE_RECIPES.rusty.gold], ['rusty', 'steel', 400]);
+  eq('SWORD_FORGE_RECIPES: rusty inputs', SWORD_FORGE_RECIPES.rusty.inputs, { '(O)335': 5 });
+  eq('SWORD_FORGE_RECIPES: steel -> warded', [SWORD_FORGE_RECIPES.steel.from, SWORD_FORGE_RECIPES.steel.to, SWORD_FORGE_RECIPES.steel.gold], ['steel', 'warded', 500]);
+  eq('SWORD_FORGE_RECIPES: warded inputs', SWORD_FORGE_RECIPES.steel.inputs, { '(O)336': 3, '(O)958': 3, '(O)959': 2 });
+  ok('SWORD_SLOT: the weapon slot is 5', SWORD_SLOT === 5);
+
+  // createSword stamps the tierId the forge reads, and the fixed damage per tier.
+  ok('createSword: stamps the tierId', createSword('rusty').tierId === 'rusty' && createSword('steel').tierId === 'steel' && createSword('warded').tierId === 'warded');
+  ok('createSword: the warded blade carries the warded flag', createSword('warded').isWarded === true && createSword('steel').isWarded === false);
+  eq('createSword: fixed damage 8 / 18 / 30', [createSword('rusty').minDamage, createSword('steel').maxDamage, createSword('warded').minDamage], [8, 18, 30]);
+
+  // heldSword reads the weapon slot, and answers null for an empty one.
+  const armed = new Farmer({ id: 'Farmer' });
+  armed.items.items[SWORD_SLOT] = createSword('rusty');
+  ok('heldSword: reads the weapon slot', heldSword(armed)?.tierId === 'rusty');
+  ok('heldSword: an empty slot is null', heldSword(new Farmer({ id: 'F' })) === null);
+
+  // canForgeUpgrade — the pure gate. No sword.
+  const noSword = canForgeUpgrade(new Farmer({ id: 'F' }));
+  ok('canForgeUpgrade: no sword refuses', noSword.ok === false && noSword.recipe === null);
+
+  // A rusty sword with the gold and the bars: the gate is open.
+  const ready = new Farmer({ id: 'Farmer' });
+  ready.money = 1000;
+  ready.items.items[SWORD_SLOT] = createSword('rusty');
+  ready.items.items[6] = createDebrisItem('(O)335', 5);
+  const can = canForgeUpgrade(ready);
+  ok('canForgeUpgrade: rusty with materials is ok', can.ok === true && can.recipe.to === 'steel' && can.affordable === true);
+  ok('canForgeUpgrade: nothing short', can.goldShort === false && can.itemShort.length === 0);
+
+  // Short on gold, short on materials, and the top of the ladder each refuse.
+  const poor = new Farmer({ id: 'F' });
+  poor.money = 100;
+  poor.items.items[SWORD_SLOT] = createSword('rusty');
+  poor.items.items[6] = createDebrisItem('(O)335', 5);
+  ok('canForgeUpgrade: short gold refuses', canForgeUpgrade(poor).ok === false && canForgeUpgrade(poor).goldShort === true);
+
+  const thin = new Farmer({ id: 'F' });
+  thin.money = 1000;
+  thin.items.items[SWORD_SLOT] = createSword('rusty');
+  thin.items.items[6] = createDebrisItem('(O)335', 3); // only 3 of the 5 bars
+  const thinCan = canForgeUpgrade(thin);
+  ok('canForgeUpgrade: short materials refuses', thinCan.ok === false && thinCan.itemShort.length === 1 && thinCan.itemShort[0].have === 3 && thinCan.itemShort[0].need === 5);
+
+  const top = new Farmer({ id: 'F' });
+  top.items.items[SWORD_SLOT] = createSword('warded');
+  ok('canForgeUpgrade: the top rung has no recipe', canForgeUpgrade(top).ok === false && canForgeUpgrade(top).recipe === null);
+
+  // A sword with no tierId (a pre-M4 blade) is not a forge target.
+  const untiered = new Farmer({ id: 'F' });
+  untiered.items.items[SWORD_SLOT] = new MeleeWeapon({});
+  ok('canForgeUpgrade: an untagged sword is not a target', canForgeUpgrade(untiered).recipe === null);
+
+  // executeForgeUpgrade — the transaction: gold out, bars in, the blade swapped in place.
+  const spend = new Farmer({ id: 'Farmer' });
+  spend.money = 1000;
+  spend.items.items[SWORD_SLOT] = createSword('rusty');
+  spend.items.items[6] = createDebrisItem('(O)335', 5);
+  const forged = executeForgeUpgrade(spend);
+  ok('executeForgeUpgrade: the swap succeeds', forged.ok === true && forged.from === 'rusty' && forged.to === 'steel' && forged.gold === 400);
+  eq('executeForgeUpgrade: the wallet drops by the price', spend.money, 600);
+  ok('executeForgeUpgrade: the steel blade is in the slot', spend.items.items[SWORD_SLOT].tierId === 'steel');
+  ok('executeForgeUpgrade: the iron bars are consumed', countStacks(spend.items, '(O)335') === 0);
+  ok('executeForgeUpgrade: the old blade is gone', !spend.items.items.some((i) => i != null && i.tierId === 'rusty'));
+
+  // A refusal spends nothing — the wallet and the pack are untouched.
+  const refused = new Farmer({ id: 'F' });
+  refused.money = 100;
+  refused.items.items[SWORD_SLOT] = createSword('rusty');
+  refused.items.items[6] = createDebrisItem('(O)335', 5);
+  const no = executeForgeUpgrade(refused);
+  ok('executeForgeUpgrade: a refusal spends nothing', no.ok === false && refused.money === 100 && countStacks(refused.items, '(O)335') === 5);
+  ok('executeForgeUpgrade: the refusal keeps the old blade', refused.items.items[SWORD_SLOT].tierId === 'rusty');
+
+  // The second rung: steel -> warded, all three materials consumed.
+  const ward = new Farmer({ id: 'Farmer' });
+  ward.money = 2000;
+  ward.items.items[SWORD_SLOT] = createSword('steel');
+  ward.items.items[6] = createDebrisItem('(O)336', 3);
+  ward.items.items[7] = createDebrisItem('(O)958', 3);
+  ward.items.items[8] = createDebrisItem('(O)959', 2);
+  const warded = executeForgeUpgrade(ward);
+  ok('executeForgeUpgrade: steel -> warded succeeds', warded.ok === true && warded.to === 'warded');
+  eq('executeForgeUpgrade: the warded price', ward.money, 1500);
+  ok('executeForgeUpgrade: the warded blade is warded', ward.items.items[SWORD_SLOT].isWarded === true && ward.items.items[SWORD_SLOT].tierId === 'warded');
+  eq('executeForgeUpgrade: all three materials are consumed', [countStacks(ward.items, '(O)336'), countStacks(ward.items, '(O)958'), countStacks(ward.items, '(O)959')], [0, 0, 0]);
+
+  // The hand cache refreshes when the weapon slot is what is held (Farmer has no selectSlot, so the
+  // direct write is the path), and stays put when the farmer holds something else.
+  const inHand = new Farmer({ id: 'Farmer' });
+  inHand.money = 1000;
+  inHand.items.items[SWORD_SLOT] = createSword('rusty');
+  inHand.items.items[6] = createDebrisItem('(O)335', 5);
+  inHand.currentToolIndex = SWORD_SLOT;
+  inHand.currentTool = inHand.items.items[SWORD_SLOT];
+  executeForgeUpgrade(inHand);
+  ok('executeForgeUpgrade: the hand refreshes when the sword is held', inHand.currentTool?.tierId === 'steel');
+
+  const otherHand = new Farmer({ id: 'F' });
+  otherHand.money = 1000;
+  otherHand.items.items[SWORD_SLOT] = createSword('rusty');
+  otherHand.items.items[6] = createDebrisItem('(O)335', 5);
+  otherHand.currentToolIndex = 0;
+  otherHand.currentTool = { toolType: 'Hoe' }; // holding the hoe, not the sword
+  const hoe = otherHand.currentTool;
+  executeForgeUpgrade(otherHand);
+  ok('executeForgeUpgrade: the hand is untouched when the sword is not held', otherHand.currentTool === hoe);
+
+  // shopState surfaces the sword read the counter's row renders (farmer === player, the demo wiring).
+  const shopActor = new Farmer({ id: 'Farmer' });
+  shopActor.money = 1000;
+  shopActor.items.items[SWORD_SLOT] = createSword('rusty');
+  shopActor.items.items[6] = createDebrisItem('(O)335', 5);
+  const shopStateSword = shopState(shopActor, shopActor).sword;
+  ok('shopState: the sword row names the next rung', shopStateSword.recipe?.to === 'steel' && shopStateSword.ok === true);
+  const shopBroke = new Farmer({ id: 'F' });
+  shopBroke.items.items[SWORD_SLOT] = createSword('rusty'); // no gold, no bars
+  ok('shopState: a broke sword row is not affordable', shopState(shopBroke, shopBroke).sword.ok === false);
+  ok('shopState: a swordless farmer has no sword row', shopState(new Farmer({ id: 'F' }), new Farmer({ id: 'F' })).sword.recipe === null);
 }
 
 // ---------------------------------------------------------------------------

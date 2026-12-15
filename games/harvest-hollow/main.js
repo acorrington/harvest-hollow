@@ -82,14 +82,16 @@ export function startGame(options = {}) {
     // Deterministic simulation: farming maths stay frame-rate independent, and a 144 Hz monitor
     // cannot desync growth timers from movement. Rendering still runs at display rate.
     fixedTimestepMs: 1000 / 60,
-    // world -> light (multiply) -> ui. Order here is the composite order.
+    // world -> light (multiply) -> fog (source-over) -> ui. Order here is the composite order.
     //
-    // `world` and `light` are `'logical'` (the default): they cover the visible world area, so the camera
-    // transform and the light pass are in the same units and the multiply lands on the right tiles. `ui`
-    // is `'native'` — the canvas's own pixel size, drawn in CSS pixels at `dpr` — because a HUD baked
-    // into a zoomed logical surface is illegible: at `=`'s ceiling the farm is 320 logical px wide, and
-    // a 13 px label would be rasterised inside that strip and then upscaled by k.
-    bufferLayers: [{ id: 'world' }, { id: 'light' }, { id: 'ui', resolution: 'native' }],
+    // `world`, `light` and `fog` are `'logical'` (the default): they cover the visible world area, so the
+    // camera transform and the light pass are in the same units and the multiply lands on the right
+    // tiles. Milestone 2's `fog` is source-over (not a LIGHT_TARGETS name), so its night bands veil the
+    // lit world instead of multiplying it, and it sits between the light and the ui. `ui` is `'native'` —
+    // the canvas's own pixel size, drawn in CSS pixels at `dpr` — because a HUD baked into a zoomed
+    // logical surface is illegible: at `=`'s ceiling the farm is 320 logical px wide, and a 13 px label
+    // would be rasterised inside that strip and then upscaled by k.
+    bufferLayers: [{ id: 'world' }, { id: 'light' }, { id: 'fog' }, { id: 'ui', resolution: 'native' }],
     // The canvas always covers its parent, which is how `Game1` sizes its backbuffer in windowed and
     // full-screen mode: a bigger window shows more of the map rather than growing the picture, so the
     // stage never shows letterbox bars and `-` / `=` become a real field-of-view control.

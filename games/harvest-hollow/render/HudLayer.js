@@ -10,13 +10,41 @@
  * the shipping-bin readout (a farm-only thing — the bin lives on the farm and only sells there)
  * becomes the mine's depth readout, so the panel never names a bin the player cannot reach.
  *
+ * Milestone 3 additions (all in the `ui` buffer, CSS-pixel space, fitted around the existing
+ * 232x160 panel + bottom rows):
+ *
+ *   - **hotbar row** — bottom-centre: the 8 hotbar slots (`items.items[0..7]`), the selected slot
+ *     (`player.currentToolIndex`) outlined, its name printed above. The wheel/Digit keys cycle.
+ *   - **pinned objective** — under the panel's top-left corner: the errand the notice board pins
+ *     (`pinnedObjective(session.state.errands)`), or nothing when unpinned.
+ *   - **beacon tracker** — under the panel's top-right corner: the seeded beacon count and whether
+ *     the farmer stands near one, from the injected `beaconTracker` dep.
+ *   - **`[E]` prompt** — above the hotbar: whatever the shell's per-tick scan says is reachable
+ *     (`state.promptText`), e.g. "[E] Talk to Gideon".
+ *   - **vignette** — a screen-edge darkening that thickens with the hour: clear by day, amber at
+ *     the golden hour, heavy from the curfew bell, heaviest in a cave. Drawn first so every panel
+ *     stays crisp over it.
+ *
  * @module render/HudLayer
  */
 import { beginHud, panel, drawBar } from '../../../engine/ui/hudHelpers.js';
 import { clamp01 } from '../../../engine/math.js';
-import { TOOLS, COLORS, formatClock, cap } from '../constants.js';
+import { TOOLS, TOOL_ORDER, COLORS, formatClock, cap, SEASON_DISPLAY, AMBER_MINUTE, CURFEW_MINUTE } from '../constants.js';
 import { FACING_NAME } from '../world/Player.js';
+// Milestone 3 (round-2 fix): the hotbar swatch resolves a tool slot against {@link TOOLS} —
+// `Tool` instances never carry a `color` field of their own, so the old `slot.color` branch
+// was dead code and every tool slot drew the item letter instead of its chip swatch.
+import { Tool } from '../../../js/tools/Tool.js';
 import { tileName } from './painters.js';
+// Milestone 2: the night readouts. `getSafetyState` is the same Safe/Exposed answer the HUD badge and
+// Milestone 4's monster AI share; the lantern helpers build the player's dynamic light so the badge
+// knows a lit lantern counts as cover.
+import { getSafetyState } from '../../../js/lighting/LightRegistry.js';
+import { lanternRadius, lanternRepels } from '../../../js/lighting/Lantern.js';
+// Milestone 3: the pinned-objective line reads the errand bag through the headless manager, so the
+// HUD and the notice board can never disagree about what is pinned.
+import { pinnedObjective } from '../../../js/errands/ErrandManager.js';
+import { ERRANDS } from '../../../js/errands/errandDefs.js';
 
 /**
  * Builds the HUD draw layer.
@@ -26,10 +54,16 @@ import { tileName } from './painters.js';
  *   shared shipping bin the panel reads even while the farmer stands elsewhere
  * @param {object} deps.player the `Player` (a `Farmer`) — stamina, water, tool, carried items, message
  * @param {object} deps.session the `GameSession` — `activeLocationKey` selects the mine-aware panel arm
- * @param {object} deps.state the runtime state (`screen`, `toast`, `toastLife`, `hover`)
+ * @param {object} deps.state the runtime state (`screen`, `toast`, `toastLife`, `hover`, `drift`,
+ *   `promptText` — the Milestone 3 `[E]` prompt the shell's per-tick scan writes)
+ * @param {(key: string) => boolean} deps.isDarkLocation whether a location key is a cave (dark at every
+ *   hour) — the shell's answer, fed to `getSafetyState` as `dark` so the badge matches the light layer
+ * @param {() => { total: number, near: boolean }} [deps.beaconTracker] the Milestone 3 beacon read —
+ *   how many beacons are seeded in the run, and whether the farmer stands near one. Omitted (or
+ *   answering nothing) skips the tracker line.
  * @returns {{ id: string, target: string, order: number, draw: (ctx: CanvasRenderingContext2D, eng: object) => void }}
  */
-function createHudLayer({ world, player, session, state }) {
+function createHudLayer({ world, player, session, state, isDarkLocation, beaconTracker }) {
   return {
     id: 'hud',
     target: 'ui',
@@ -53,23 +87,63 @@ function createHudLayer({ world, player, session, state }) {
       // The engine's own overlay is drawn in the same CSS-pixel space at (8,8), one 14 px line tall.
       const offset = eng.showFps ? 22 : 0;
 
+      // Milestone 3: the vignette — a screen-edge darkening that thickens with the hour, drawn
+      // FIRST so every panel and the hotbar stay crisp over it. Clear by day, a faint amber-hour
+      // shade, heavy from the curfew bell (the same minute the doors lock), heaviest in a cave
+      // (`isDarkLocation` — dark at every hour, so the shade never lifts there).
+      const minuteNow = world.clock;
+      const vignetteAlpha = isDarkLocation(session.activeLocationKey)
+        ? 0.45
+        : minuteNow >= CURFEW_MINUTE
+          ? 0.38
+          : minuteNow >= AMBER_MINUTE
+            ? 0.16
+            : 0;
+      if (vignetteAlpha > 0) {
+        const cx = hud.w / 2;
+        const cy = hud.h / 2;
+        const gradient = ctx.createRadialGradient(cx, cy, Math.min(hud.w, hud.h) * 0.35, cx, cy, Math.max(hud.w, hud.h) * 0.72);
+        gradient.addColorStop(0, 'rgba(6,8,6,0)');
+        gradient.addColorStop(1, `rgba(6,8,6,${vignetteAlpha})`);
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0, 0, hud.w, hud.h);
+      }
+
       // Phase 14: the panel grew one row — the calendar/weather line at y=126 (118 -> 142 tall).
-      panel(ctx, 12, 12 + offset, 232, 142);
+      // Milestone 2: one more row at y=142 for the lantern fuel meter and the Safe/Exposed badge
+      // (142 -> 160 tall), so the night readouts live under the day's panel instead of floating.
+      panel(ctx, 12, 12 + offset, 232, 160);
       ctx.fillStyle = '#f0e6d6';
       ctx.font = 'bold 13px ui-monospace, "Cascadia Mono", Consolas, monospace';
       ctx.textBaseline = 'top';
       // Phase 14: the source's own date format — `Game1.Date` reads "Spring 1, Year 1" on its HUD;
       // the demo panel carries the season and day here, the year on the calendar row below.
-      ctx.fillText(`${cap(world.season)} ${world.day}`, 22, 20 + offset);
+      ctx.fillText(`${SEASON_DISPLAY[world.season] ?? cap(world.season)} ${world.day}`, 22, 20 + offset);
       ctx.font = '13px ui-monospace, "Cascadia Mono", Consolas, monospace';
-      ctx.fillStyle = '#cbbfae';
-      ctx.fillText(formatClock(world.clock), 92, 20 + offset);
+      // Milestone 2: the clock wears the day's phase. Plain `#cbbfae` through the morning, amber from
+      // the golden hour (16:00), and a pulsing red from the curfew bell (18:00) — the same minute the
+      // `WARP_LOCATION` gate locks the town doors, so the colour and the lock share one clock. The
+      // pulse breathes on `state.drift`, which freezes with the engine, so a paused night holds still.
+      const minute = world.clock;
+      let clockColor = '#cbbfae';
+      if (minute >= CURFEW_MINUTE) {
+        const pulse = 0.5 + 0.5 * Math.sin(state.drift * 6);
+        clockColor = `rgb(${Math.round(200 + 55 * pulse)}, 74, 62)`;
+      } else if (minute >= AMBER_MINUTE) {
+        clockColor = '#e8a54a';
+      }
+      ctx.fillStyle = clockColor;
+      // x=102, not 92: the date reads "Autumn 28" at bold 13px — ten characters, ~78px from x=22,
+      // so a 92px clock start touched the date's tail on the longest day names. The clock ends
+      // ~164 ("12:00 AM"), clear of the coins column at 186.
+      ctx.fillText(formatClock(world.clock), 102, 20 + offset);
       ctx.fillStyle = '#e8c56a';
       ctx.fillText(`${world.coins}g`, 186, 20 + offset);
 
       // Energy + water, both read straight off the ported fields. `stamina` is `Farmer.stamina` (L532) over
-      // `Farmer.maxStamina` (L599, 270), so the number on screen is the number a swing spends — a charged hoe
-      // costs `2 * power - farmingLevel * 0.1` of it (Hoe.cs L56-59). The tank is `WateringCan.waterLeft`
+      // `Farmer.maxStamina` (L599, 270 in the source; the demo's Player passes 100 — Q-147), so the number
+      // on screen is the number a swing spends — a charged hoe costs `2 * power - farmingLevel * 0.1` of it
+      // (Hoe.cs L56-59). The tank is `WateringCan.waterLeft`
       // (WateringCan.cs L23) over that can's `waterCanMax` (L21): 40 on a stone can, 100 on an iridium one.
       //
       // `stamina` is allowed to read negative — a swing is paid for *after* it is committed, so the last one
@@ -169,6 +243,129 @@ function createHudLayer({ world, player, session, state }) {
       ctx.textAlign = 'right';
       ctx.fillText(weatherWord, 232, 126 + offset);
       ctx.textAlign = 'left';
+
+      // Milestone 2: the night row — the lantern's fuel meter and the Safe/Exposed badge. The bar reads
+      // the persisted bag (`session.state.night.lantern`); the badge is `getSafetyState`'s answer for the
+      // farmer's tile, with a lit lantern passed as a dynamic light so holding one counts as cover. A
+      // cave (`isDarkLocation`) needs cover at every hour, the outdoors once nightfall lands, and a
+      // non-dark interior (`isOutdoors === false`) is shelter at any hour.
+      const night = session.state.night;
+      const lantern = night?.lantern ?? null;
+      // A positive tank is at least `flicker` tier, so it must not print 0% — round then clamp to
+      // 1 so the readout and `lanternTier` agree (dim = exactly 0 fuel).
+      const rawFuel = lantern?.fuel ?? 0;
+      const fuel = rawFuel <= 0 ? 0 : Math.max(1, Math.round(rawFuel));
+      drawBar(ctx, 22, 143 + offset, 70, 7, clamp01(fuel / 100), COLORS.lamp);
+      ctx.fillStyle = '#8d8375';
+      ctx.font = '11px ui-monospace, "Cascadia Mono", Consolas, monospace';
+      ctx.fillText(`lantern ${fuel}%`, 98, 142 + offset);
+      const lanternLight =
+        lantern?.isOn
+          ? {
+              x: player.tilePoint.x,
+              y: player.tilePoint.y,
+              radius: lanternRadius(lantern),
+              repels: lanternRepels(lantern),
+              tier: 'soft', // the lantern's safety tier — the dim aura is excluded via `repels: false`
+            }
+          : null;
+      const safety = night
+        ? getSafetyState(night.lightRegistry, session.activeLocationKey, player.tilePoint.x, player.tilePoint.y, {
+            minute: world.clock,
+            lantern: lanternLight,
+            dark: isDarkLocation(session.activeLocationKey),
+            indoor: session.activeLocation?.isOutdoors === false,
+          })
+        : { safe: true, tier: 'none' };
+      ctx.textAlign = 'right';
+      ctx.fillStyle = safety.safe ? '#7fc44f' : '#ff7a6b';
+      ctx.fillText(safety.safe ? 'SAFE' : 'EXPOSED', 232, 142 + offset);
+      ctx.textAlign = 'left';
+
+      // Milestone 3: the pinned objective, under the panel's top-left corner. The errand bag is the
+      // single source of truth (`pinnedObjective`); nothing pinned prints nothing — the line is a
+      // promise the notice board made, not a permanent fixture.
+      ctx.font = '11px ui-monospace, "Cascadia Mono", Consolas, monospace';
+      const pinnedId = session.state.errands != null ? pinnedObjective(session.state.errands) : null;
+      if (pinnedId != null && ERRANDS[pinnedId] != null) {
+        ctx.fillStyle = '#e8c56a';
+        ctx.fillText(`objective: ${ERRANDS[pinnedId].name}`, 12, 178 + offset);
+      }
+
+      // Milestone 3: the beacon tracker, right-aligned on the same row. The shell counts the seeded
+      // beacons (the always-lit statics) and answers whether the farmer stands near one — the same
+      // proximity that flips the townsfolk's beacon-reactions dialogue pool.
+      if (typeof beaconTracker === 'function') {
+        const beacon = beaconTracker();
+        if (beacon != null) {
+          ctx.textAlign = 'right';
+          ctx.fillStyle = beacon.near === true ? '#7fc44f' : '#8d8375';
+          ctx.fillText(beacon.near === true ? 'beacon: near' : `beacons ${beacon.total}`, hud.w - 14, 178 + offset);
+          ctx.textAlign = 'left';
+        }
+      }
+
+      // Milestone 3: the hotbar row — bottom-centre, the 8 hotbar slots (`items.items[0..7]`), the
+      // selected slot (`player.currentToolIndex`) outlined and its name printed above. Tools carry
+      // their chip colour; items carry their first letter and stack count. Digits pick, the wheel
+      // cycles (the shell's `MouseWheel` arm) — this row is the readout for both.
+      const slots = player.items?.items ?? [];
+      const slotSize = 30;
+      const slotGap = 4;
+      const rowWidth = 8 * slotSize + 7 * slotGap;
+      const rowX = Math.round(hud.w / 2 - rowWidth / 2);
+      const rowY = hud.h - 100;
+      const selected = player.currentToolIndex;
+      for (let i = 0; i < 8; i++) {
+        const x = rowX + i * (slotSize + slotGap);
+        ctx.fillStyle = i === selected ? 'rgba(240,230,214,0.18)' : 'rgba(8,10,8,0.55)';
+        ctx.fillRect(x, rowY, slotSize, slotSize);
+        ctx.strokeStyle = i === selected ? '#f0e6d6' : 'rgba(240,230,214,0.22)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x + 0.5, rowY + 0.5, slotSize - 1, slotSize - 1);
+        const slot = slots[i];
+        if (slot == null) continue;
+        // A Tool: its chip colour from {@link TOOLS}, keyed by the slot's OWN name — the six tool
+        // slots are `TOOL_ORDER[i]` (the same id the panel chip and the tests read), and the
+        // table carries the colour. A tool parked outside the six tool slots (a corrupt payload)
+        // falls through to the item letter below, never a blank swatch.
+        const toolChip = i < TOOL_ORDER.length ? TOOLS[TOOL_ORDER[i]] : null;
+        if (slot instanceof Tool && toolChip != null) { // audit-ignore-instanceof: host-side HUD rendering on the ported Tool class — swatch vs item letter, not cross-port coupling
+          ctx.fillStyle = toolChip.color;
+          ctx.fillRect(x + 5, rowY + 5, slotSize - 10, slotSize - 10);
+        } else {
+          // An item: first letter + stack count, bottom-right.
+          ctx.fillStyle = '#efe6d8';
+          ctx.font = 'bold 12px ui-monospace, "Cascadia Mono", Consolas, monospace';
+          ctx.fillText(String(slot.name ?? '?').charAt(0).toUpperCase(), x + 4, rowY + 4);
+          if ((slot.stack ?? 1) > 1) {
+            ctx.font = '10px ui-monospace, "Cascadia Mono", Consolas, monospace';
+            ctx.fillStyle = '#e8c56a';
+            ctx.textAlign = 'right';
+            ctx.fillText(String(slot.stack), x + slotSize - 3, rowY + slotSize - 13);
+            ctx.textAlign = 'left';
+          }
+        }
+      }
+      const held = slots[selected] ?? null;
+      if (held != null) {
+        ctx.font = '11px ui-monospace, "Cascadia Mono", Consolas, monospace';
+        ctx.fillStyle = '#cbbfae';
+        ctx.textAlign = 'center';
+        ctx.fillText(held.name ?? '', hud.w / 2, rowY - 14);
+        ctx.textAlign = 'left';
+      }
+
+      // Milestone 3: the `[E]` prompt — whatever the shell's per-tick scan says is reachable
+      // (an NPC in talk range, the notice board, a door), centred above the hotbar. The shell owns
+      // the text; the HUD only prints it, so the prompt and the key that answers it never drift.
+      if (typeof state.promptText === 'string' && state.promptText.length > 0) {
+        ctx.font = '12px ui-monospace, "Cascadia Mono", Consolas, monospace';
+        ctx.fillStyle = '#f4ecdd';
+        ctx.textAlign = 'center';
+        ctx.fillText(state.promptText, hud.w / 2, rowY - 32);
+        ctx.textAlign = 'left';
+      }
 
       // Toast, bottom-centre.
       if (state.toastLife > 0 && state.toast) {

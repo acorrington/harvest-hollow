@@ -661,26 +661,26 @@ check('the pickaxe constructor carries the source data (Pickaxe.cs L22-25)', () 
   assert.equal(pickaxe.boulderTileY, 0, 'L15');
 });
 
-check('stamina is 2 * (power + 1) minus a tenth of the mining level (Pickaxe.cs L86-89)', () => {
+check('stamina is a flat 2 per swing whatever the charge or the skill (M4 Q-150)', () => {
   const farm = makeFarm();
   const farmer = makeFarmer(farm, { stamina: 270, facing: FACING.UP });
   const pickaxe = new Pickaxe(UPGRADE_TIER.stone);
-  // Power 0: 2 * (0 + 1) - 0 = 2. Note the `+ 1`: the pickaxe's cost floor sits one unit above the
-  // hoe's at the same charge (Hoe.cs L56-59 has no such +1).
+  // Power 0 paid 2 under the source formula too (the pickaxe's `+ 1` floor); the demo keeps the number
+  // but drops the formula — every swing pays the same flat 2.
   const result = pickaxe.doFunction(farm, px(farm, 10, 9).x, px(farm, 10, 9).y, 0, farmer);
-  assert.equal(result.staminaUsed, 2, 'L86-89 at power 0');
-  assert.equal(farmer.stamina, 268, 'L89: the stamina is spent');
+  assert.equal(result.staminaUsed, 2, 'flat 2 (Q-150)');
+  assert.equal(farmer.stamina, 268, 'the stamina is spent');
 
-  // A charged swing costs more: power 2 → 2 * 3 = 6.
+  // A charged swing costs the same 2 — the `2 * (power + 1)` scaling is gone.
   farmer.toolPower = 2;
   pickaxe.doFunction(farm, px(farm, 10, 9).x, px(farm, 10, 9).y, 2, farmer);
-  assert.equal(farmer.stamina, 262, 'L86-89 at power 2 (the charge is read from who.toolPower, L85)');
+  assert.equal(farmer.stamina, 266, 'flat 2 at power 2 (Q-150): 268 - 2');
 
-  // The mining level shaves a tenth per level (L88).
+  // The mining level no longer shaves a tenth per level — the demo cost is flat.
   farmer.miningLevel = 10;
   farmer.toolPower = 0;
   pickaxe.doFunction(farm, px(farm, 10, 9).x, px(farm, 10, 9).y, 0, farmer);
-  assert.equal(farmer.stamina, 262 - 1, 'L88: 2 - 10 * 0.1 = 1');
+  assert.equal(farmer.stamina, 264, 'flat 2 even at mining level 10 (Q-150): 266 - 2');
 });
 
 check('the location veto ends the swing before any object is looked at (Pickaxe.cs L94-97)', () => {

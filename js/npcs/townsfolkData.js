@@ -1,0 +1,442 @@
+/**
+ * townsfolkData.js — Harvest Hollow's four townsfolk as pure content data: their three-state daily
+ * routines, their five dialogue pools, and their shop inventories / special recipes. This is the
+ * headless half of Milestone 3 — everything a plain-Node test can assert without touching the DOM —
+ * so the shell (`games/harvest-hollow/`) keeps only the presentation half: portrait sprites, the
+ * dialogue box styling and the overlay chrome.
+ *
+ * The split follows the architecture consult (Q1, Option A): logic AND content both live under
+ * `js/npcs/` so the headless suites can validate all four townsfolk without importing from `games/`.
+ *
+ * --- The routine ---------------------------------------------------------------
+ * Every townsfolk runs the same three-state day, keyed off the absolute minute of `world.clock`
+ * (the single stored clock value, see `js/lighting/HollowClock.js`):
+ *
+ *   work    6:00 AM – 12:00 PM  (minute 360–720)   at their place of work
+ *   errand  12:00 PM – 6:00 PM  (minute 720–1080)  out and about at the Crossroads
+ *   indoor  6:00 PM – 2:00 AM   (minute 1080–1560) back inside, locked in at the curfew bell
+ *
+ * The indoor state begins exactly at the curfew bell (minute 1080, {@link
+ * import('../lighting/HollowClock.js').CURFEW_MINUTE}) — the same instant the town doors lock, so a
+ * townsfolk is always indoors when their door is locked. Marge's Diner is the one exception to the
+ * lock: the Late-Night Kitchen errand ({@link import('../errands/errandDefs.js')}) keeps it open to
+ * 7:00 PM, and {@link dinerOpenUntilMinute} answers the minute the door actually locks.
+ *
+ * Anchors are fixed tiles per state — no pathfinding in Milestone 3 (Q5). The shell reads the anchor
+ * and parks the {@link NpcActor} there; a townsfolk never walks between states, it simply appears at
+ * the next anchor when the minute crosses a boundary.
+ *
+ * --- The dialogue pools ---------------------------------------------------------
+ * Five buckets per townsfolk, selected by priority in `selectDialoguePool.js`:
+ *   lockedDoorKnock > firstMeeting > beaconReactions > preCurfewWarning > daytimeChatter
+ * Each pool is a short array of lines. `daytimeChatter` rotates through its lines; the rest are
+ * single lines (or a small fixed set for beacon reactions). Lines are strings — the shell prefixes
+ * the speaker's name and portrait.
+ *
+ * --- The shops -----------------------------------------------------------------
+ * `shop.buy` is what the NPC sells to the player (item id -> price), `shop.sell` is what the NPC buys
+ * from the player (item id -> price). `shop.special` is the townsfolk's craft: Gideon's smelting,
+ * Clara's brewing/pressing, Marge's cooking. Prices are demo choices (the xnb `Data/Objects` pack is
+ * unported); the item ids are the catalog's qualified ids, and the new Milestone-3 ids
+ * (`(O)950`+) are pinned as demo choices in `references/quirks.md` next to Q-116.
+ *
+ * Nothing here touches the DOM, the engine or the session — it is a frozen table a host could load.
+ *
+ * @module js/npcs/townsfolkData
+ */
+
+// ---------------------------------------------------------------------------
+// Item ids (qualified). The Milestone-3 content ids live in the unused (O)950+ band.
+// ---------------------------------------------------------------------------
+
+/** Parsnip — the one crop that predates Milestone 3 (CROP_DATA key 472, harvest item 18). */
+export const ITEM_PARSNIP = '(O)18';
+/** Parsnip seeds — the sowing item (CROP_DATA key 472). */
+export const ITEM_PARSNIP_SEEDS = '(O)472';
+/** Lantern oil — Clara's pressed oil, refills the lantern (ShopOverlay's `(O)441`). */
+export const ITEM_LANTERN_OIL = '(O)441';
+/** Torch — Vance's teaching item, the craftable light (recipe `390 5//93 1`). */
+export const ITEM_TORCH = '(O)93';
+/** Stone — the torch recipe's input (`390 5 -> 93 1`). */
+export const ITEM_STONE = '(O)390';
+/** Wood — errand + smelting-fuel input. */
+export const ITEM_WOOD = '(O)388';
+/** Coal — smelting fuel. */
+export const ITEM_COAL = '(O)382';
+/** Copper ore / copper bar — the smelting pair and the Reinforced Watch errand input. */
+export const ITEM_COPPER_ORE = '(O)378';
+export const ITEM_COPPER_BAR = '(O)334';
+/** Iron ore / iron bar — the smelting pair. */
+export const ITEM_IRON_ORE = '(O)380';
+export const ITEM_IRON_BAR = '(O)335';
+/** Gold ore — the Deep-Dweller's guarded-vein drop (Milestone 4's drop seam). */
+export const ITEM_GOLD_ORE = '(O)384';
+
+// --- the Milestone-3 content band (demo choices, pinned in quirks.md) ---------
+/** Turnip — an autumn crop and a +15 stamina snack. */
+export const ITEM_TURNIP = '(O)950';
+/** Turnip seeds — Clara sells them; an autumn crop. */
+export const ITEM_TURNIP_SEEDS = '(O)951';
+/** Golden squash — an autumn crop, the Late-Night Kitchen errand input. */
+export const ITEM_GOLDEN_SQUASH = '(O)952';
+/** Golden squash seeds — Clara sells them; an autumn crop. */
+export const ITEM_GOLDEN_SQUASH_SEEDS = '(O)953';
+/** Diner stew — Marge's cooked dish, +40 stamina / +30 health. */
+export const ITEM_DINER_STEW = '(O)954';
+/** Hearty pie — Marge's cooked dish, +90 stamina / +75 health. */
+export const ITEM_HEARTY_PIE = '(O)955';
+/** Dusk tonic — Clara's brew, +60 stamina and a brief speed boost. */
+export const ITEM_DUSK_TONIC = '(O)956';
+/** Amber oil — Clara's pressed oil, a richer lantern fuel than lantern oil. */
+export const ITEM_AMBER_OIL = '(O)957';
+/** Shadow dust — the Reinforced Watch errand input (a monster drop, Milestone 4's seam). */
+export const ITEM_SHADOW_DUST = '(O)958';
+/** Moon-bloom — the Warded Sword's forging ingredient; a rare Hollowed / Deep-Dweller drop (M4). */
+export const ITEM_MOON_BLOOM = '(O)959';
+
+// ---------------------------------------------------------------------------
+// Routine boundaries (absolute minutes — the day runs 360..1560)
+// ---------------------------------------------------------------------------
+
+/** 12:00 PM — minute 720. The morning-work state ends and the afternoon errand begins. */
+export const ERRAND_START_MINUTE = 12 * 60;
+/** 6:00 PM — minute 1080. The curfew bell: errands end, everyone is indoors, doors lock. */
+export const INDOOR_START_MINUTE = 18 * 60;
+/** 2:00 AM — minute 1560. Pass-out; the day ends and the routine resets at dawn. */
+export const DAY_END_MINUTE = 26 * 60;
+/** 7:00 PM — minute 1140. The Late-Night Kitchen perk's Diner lock-out (one hour past curfew). */
+export const DINER_PERK_LOCK_MINUTE = 19 * 60;
+
+/**
+ * The three routine states, in the order a day runs them. Each is `{ id, start, end }` in absolute
+ * minutes; the anchor tile and location hang off the townsfolk, not the state.
+ * @type {ReadonlyArray<{ id: 'work'|'errand'|'indoor', start: number, end: number }>}
+ */
+export const ROUTINE_STATES = Object.freeze([
+  Object.freeze({ id: 'work', start: 6 * 60, end: ERRAND_START_MINUTE }),
+  Object.freeze({ id: 'errand', start: ERRAND_START_MINUTE, end: INDOOR_START_MINUTE }),
+  Object.freeze({ id: 'indoor', start: INDOOR_START_MINUTE, end: DAY_END_MINUTE }),
+]);
+
+// ---------------------------------------------------------------------------
+// The four townsfolk
+// ---------------------------------------------------------------------------
+
+/**
+ * Gideon — the blacksmith. Works the Forge in the morning, walks the Crossroads at midday, and is
+ * indoors by the curfew bell. His craft is the smelting furnace: 5 ore plus a fuel (1 coal, or 3 wood
+ * as the softer fuel) smelts into 1 bar. He buys ore, coal and bars, and sells torches.
+ */
+const GIDEON = Object.freeze({
+  id: 'gideon',
+  name: 'Gideon',
+  role: 'Blacksmith',
+  /** The location he works in and locks himself inside at — also his shop's home. */
+  home: 'Forge',
+  portrait: 'gideon',
+  routine: Object.freeze({
+    work: Object.freeze({ location: 'Forge', tile: Object.freeze({ x: 6, y: 3 }) }),
+    errand: Object.freeze({ location: 'Crossroads', tile: Object.freeze({ x: 15, y: 15 }) }),
+    indoor: Object.freeze({ location: 'Forge', tile: Object.freeze({ x: 7, y: 5 }) }),
+  }),
+  dialogue: Object.freeze({
+    firstMeeting: Object.freeze([
+      'Gideon sizes you up. "New blood, huh. The forge\'s open if you\'ve got ore worth my time."',
+    ]),
+    daytime: Object.freeze([
+      '"Steel doesn\'t lie. Neither does the dark, out there."',
+      '"Bring me copper or iron and I\'ll make you something that lasts."',
+      '"Keep your lantern fed. Cold iron\'s no good if you\'re too scared to swing it."',
+    ]),
+    preCurfew: Object.freeze([
+      '"Bell\'s about to ring. Get inside — the roads aren\'t safe after six."',
+    ]),
+    lockedDoorKnock: Object.freeze([
+      '"Door\'s locked, friend. Come back when there\'s light to work by."',
+    ]),
+    beacon: Object.freeze([
+      '"That beacon\'s been dark a long time. Light it and maybe the dark\'ll hold off a while."',
+      '"Three beacons, they say. Light all three and the hollow breathes easier. Or so the story goes."',
+    ]),
+  }),
+  shop: Object.freeze({
+    /** What Gideon sells to the player: item id -> price in gold. */
+    buy: Object.freeze({
+      [ITEM_TORCH]: 30,
+    }),
+    /** What Gideon buys from the player: item id -> price in gold. */
+    sell: Object.freeze({
+      [ITEM_COPPER_ORE]: 40,
+      [ITEM_IRON_ORE]: 75,
+      [ITEM_COAL]: 60,
+      [ITEM_COPPER_BAR]: 90,
+      [ITEM_IRON_BAR]: 180,
+    }),
+    /**
+     * The smelting furnace. Each recipe consumes the `inputs` (a map of item id -> count) and grants
+     * the `output` (item id -> count). Fuel is either 1 coal or 3 wood — two recipes, same bar out.
+     */
+    special: Object.freeze({
+      id: 'smelt',
+      label: 'Smelt',
+      recipes: Object.freeze([
+        Object.freeze({
+          id: 'copper-coal',
+          label: 'Copper Bar (5 ore + 1 coal)',
+          inputs: Object.freeze({ [ITEM_COPPER_ORE]: 5, [ITEM_COAL]: 1 }),
+          output: Object.freeze({ [ITEM_COPPER_BAR]: 1 }),
+        }),
+        Object.freeze({
+          id: 'copper-wood',
+          label: 'Copper Bar (5 ore + 3 wood)',
+          inputs: Object.freeze({ [ITEM_COPPER_ORE]: 5, [ITEM_WOOD]: 3 }),
+          output: Object.freeze({ [ITEM_COPPER_BAR]: 1 }),
+        }),
+        Object.freeze({
+          id: 'iron-coal',
+          label: 'Iron Bar (5 ore + 1 coal)',
+          inputs: Object.freeze({ [ITEM_IRON_ORE]: 5, [ITEM_COAL]: 1 }),
+          output: Object.freeze({ [ITEM_IRON_BAR]: 1 }),
+        }),
+        Object.freeze({
+          id: 'iron-wood',
+          label: 'Iron Bar (5 ore + 3 wood)',
+          inputs: Object.freeze({ [ITEM_IRON_ORE]: 5, [ITEM_WOOD]: 3 }),
+          output: Object.freeze({ [ITEM_IRON_BAR]: 1 }),
+        }),
+      ]),
+    }),
+  }),
+});
+
+/**
+ * Clara — the herbalist. Runs the Apothecary: she sells seeds and oil, buys crops and forage, brews
+ * the Dusk Tonic and presses lantern oil and amber oil.
+ */
+const CLARA = Object.freeze({
+  id: 'clara',
+  name: 'Clara',
+  role: 'Herbalist',
+  home: 'Apothecary',
+  portrait: 'clara',
+  routine: Object.freeze({
+    work: Object.freeze({ location: 'Apothecary', tile: Object.freeze({ x: 5, y: 4 }) }),
+    errand: Object.freeze({ location: 'Crossroads', tile: Object.freeze({ x: 25, y: 12 }) }),
+    indoor: Object.freeze({ location: 'Apothecary', tile: Object.freeze({ x: 7, y: 5 }) }),
+  }),
+  dialogue: Object.freeze({
+    firstMeeting: Object.freeze([
+      'Clara looks up from her jars. "You\'re the new farmer. I\'ve got seeds, tonics, and a press that\'ll trade them for oil."',
+    ]),
+    daytime: Object.freeze([
+      '"Autumn\'s short. Plant what\'ll keep — turnips hold the frost better than parsnips do."',
+      '"Bring me what you grow and I\'ll pay you fair. No bargaining."',
+      '"Dusk tonic tastes like dirt and lightning. It works, though."',
+    ]),
+    preCurfew: Object.freeze([
+      '"The light\'s going. Get your lantern lit before the doors lock, dear."',
+    ]),
+    lockedDoorKnock: Object.freeze([
+      '"Locked up for the night. The jars don\'t like the dark any more than you do."',
+    ]),
+    beacon: Object.freeze([
+      '"Beacons? I\'ve only ever pressed oil by candlelight. Light them if you can — the moths never like it."',
+    ]),
+  }),
+  shop: Object.freeze({
+    buy: Object.freeze({
+      [ITEM_PARSNIP_SEEDS]: 20,
+      [ITEM_TURNIP_SEEDS]: 30,
+      [ITEM_GOLDEN_SQUASH_SEEDS]: 60,
+      [ITEM_LANTERN_OIL]: 75,
+      [ITEM_AMBER_OIL]: 120,
+      [ITEM_DUSK_TONIC]: 100,
+    }),
+    sell: Object.freeze({
+      [ITEM_PARSNIP]: 35,
+      [ITEM_TURNIP]: 50,
+      [ITEM_GOLDEN_SQUASH]: 120,
+      [ITEM_WOOD]: 8,
+      [ITEM_STONE]: 15,
+    }),
+    special: Object.freeze({
+      id: 'brew',
+      label: 'Brew / Press',
+      recipes: Object.freeze([
+        Object.freeze({
+          id: 'dusk-tonic',
+          label: 'Dusk Tonic',
+          inputs: Object.freeze({ [ITEM_TURNIP]: 2, [ITEM_GOLDEN_SQUASH]: 1 }),
+          output: Object.freeze({ [ITEM_DUSK_TONIC]: 1 }),
+        }),
+        Object.freeze({
+          id: 'lantern-oil',
+          label: 'Lantern Oil (3 wood)',
+          inputs: Object.freeze({ [ITEM_WOOD]: 3 }),
+          output: Object.freeze({ [ITEM_LANTERN_OIL]: 1 }),
+        }),
+        Object.freeze({
+          id: 'amber-oil',
+          label: 'Amber Oil (2 golden squash + 1 lantern oil)',
+          inputs: Object.freeze({ [ITEM_GOLDEN_SQUASH]: 2, [ITEM_LANTERN_OIL]: 1 }),
+          output: Object.freeze({ [ITEM_AMBER_OIL]: 1 }),
+        }),
+      ]),
+    }),
+  }),
+});
+
+/**
+ * Vance — the watchman. Keeps the Watchtower, patrols the Crossroads at midday, and is indoors by the
+ * bell. He sells torches, teaches the torch and the ward post, and trades in rumors of the beacons
+ * and the mine.
+ */
+const VANCE = Object.freeze({
+  id: 'vance',
+  name: 'Vance',
+  role: 'Watchman',
+  home: 'Watchtower',
+  portrait: 'vance',
+  routine: Object.freeze({
+    work: Object.freeze({ location: 'Watchtower', tile: Object.freeze({ x: 7, y: 5 }) }),
+    errand: Object.freeze({ location: 'Crossroads', tile: Object.freeze({ x: 20, y: 10 }) }),
+    indoor: Object.freeze({ location: 'Watchtower', tile: Object.freeze({ x: 6, y: 5 }) }),
+  }),
+  dialogue: Object.freeze({
+    firstMeeting: Object.freeze([
+      'Vance rests a hand on his lantern. "Watchman. I count what comes out of the dark. You count your beacons — we should talk."',
+    ]),
+    daytime: Object.freeze([
+      '"Moved three last night, west of the crossroads. Too quiet for that many."',
+      '"The mine\'s deeper than it used to be. Something down there keeps score."',
+      '"Carry a torch. Not for the light — for the courage."',
+    ]),
+    preCurfew: Object.freeze([
+      '"Bell\'s nearly. I\'ll be inside by six, and so should you. Don\'t be counting sheep in the roads."',
+    ]),
+    lockedDoorKnock: Object.freeze([
+      '"Door\'s barred. Whatever you\'re after, it\'ll have to wait for daylight."',
+    ]),
+    beacon: Object.freeze([
+      '"Light the beacons and I\'ll watch the roads one less way. That\'s the deal."',
+      '"When all three burn, even the midday gets a little easier to believe in."',
+    ]),
+  }),
+  shop: Object.freeze({
+    buy: Object.freeze({
+      [ITEM_TORCH]: 30,
+    }),
+    sell: Object.freeze({}),
+    /** Vance "teaches" rather than crafts: the lessons unlock knowledge, not items. */
+    special: Object.freeze({
+      id: 'teach',
+      label: 'Learn',
+      recipes: Object.freeze([
+        Object.freeze({ id: 'torch', label: 'Torch (5 stone -> 1 torch)', inputs: Object.freeze({}), output: Object.freeze({}), teaches: ITEM_TORCH }),
+        Object.freeze({ id: 'ward-post', label: 'Ward Post (chalk wards)', inputs: Object.freeze({}), output: Object.freeze({}), teaches: 'ward-post' }),
+      ]),
+    }),
+  }),
+});
+
+/**
+ * Marge — the diner owner. Runs the Roadside Diner all day and locks it at the bell — unless the
+ * Late-Night Kitchen errand is done, which keeps the door open an extra hour. Her notice board is
+ * indoors, by the door, and is the town's errand queue.
+ */
+const MARGE = Object.freeze({
+  id: 'marge',
+  name: 'Marge',
+  role: 'Diner Owner',
+  home: 'Diner',
+  portrait: 'marge',
+  routine: Object.freeze({
+    work: Object.freeze({ location: 'Diner', tile: Object.freeze({ x: 6, y: 4 }) }),
+    errand: Object.freeze({ location: 'Crossroads', tile: Object.freeze({ x: 12, y: 18 }) }),
+    indoor: Object.freeze({ location: 'Diner', tile: Object.freeze({ x: 8, y: 5 }) }),
+  }),
+  dialogue: Object.freeze({
+    firstMeeting: Object.freeze([
+      'Marge wipes the counter. "Fresh face! Good. Sit down, eat something, and stop letting that thing outside win."',
+    ]),
+    daytime: Object.freeze([
+      '"Stew\'s hot, the pie\'s honest, and the notice board\'s got work for anyone brave enough."',
+      '"You eat real food or you eat the dark, farmer. Your pick."',
+      '"Board\'s by the door. Read it, or ignore it — but the roads don\'t care either way."',
+    ]),
+    preCurfew: Object.freeze([
+      '"Kitchen\'s closing. Eat now, or go home and bar your door."',
+    ]),
+    lockedDoorKnock: Object.freeze([
+      '"Door\'s locked, hon. Unless I\'m cooking past six — and even then, don\'t knock like that."',
+    ]),
+    beacon: Object.freeze([
+      '"Beacons, huh. Marge used to read those stories to the trucks that don\'t come anymore."',
+    ]),
+  }),
+  shop: Object.freeze({
+    buy: Object.freeze({
+      [ITEM_DINER_STEW]: 60,
+      [ITEM_HEARTY_PIE]: 120,
+    }),
+    sell: Object.freeze({
+      [ITEM_TURNIP]: 40,
+      [ITEM_GOLDEN_SQUASH]: 100,
+    }),
+    special: Object.freeze({
+      id: 'cook',
+      label: 'Cook',
+      recipes: Object.freeze([
+        Object.freeze({
+          id: 'diner-stew',
+          label: 'Diner Stew (2 turnip + 1 wood fuel)',
+          inputs: Object.freeze({ [ITEM_TURNIP]: 2, [ITEM_WOOD]: 1 }),
+          output: Object.freeze({ [ITEM_DINER_STEW]: 1 }),
+        }),
+        Object.freeze({
+          id: 'hearty-pie',
+          label: 'Hearty Pie (2 golden squash + 1 turnip)',
+          inputs: Object.freeze({ [ITEM_GOLDEN_SQUASH]: 2, [ITEM_TURNIP]: 1 }),
+          output: Object.freeze({ [ITEM_HEARTY_PIE]: 1 }),
+        }),
+      ]),
+    }),
+  }),
+});
+
+/**
+ * All four townsfolk, keyed by id and listed in the order the player meets them down the highway.
+ * @type {Readonly<Record<string, object>>}
+ */
+export const TOWNSFOLK = Object.freeze({
+  gideon: GIDEON,
+  clara: CLARA,
+  vance: VANCE,
+  marge: MARGE,
+});
+
+/** The townsfolk ids, in meeting order. @type {ReadonlyArray<string>} */
+export const TOWNSFOLK_IDS = Object.freeze(['gideon', 'clara', 'vance', 'marge']);
+
+/**
+ * The minute a location's door actually locks. Every curfew-locked interior locks at the bell
+ * (minute 1080); the Diner alone holds an hour past it when the Late-Night Kitchen errand is done.
+ * @param {string} locationKey the interior's key (`'Diner'`, `'Forge'`, ...)
+ * @param {boolean} [lateNightKitchen=false] whether the Late-Night Kitchen errand is complete
+ * @returns {number} the lock-out minute (absolute)
+ */
+export function doorLockMinute(locationKey, lateNightKitchen = false) {
+  if (locationKey === 'Diner' && lateNightKitchen) return DINER_PERK_LOCK_MINUTE;
+  return INDOOR_START_MINUTE;
+}
+
+/**
+ * Is a townsfolk indoors (locked in) at a minute? True from the bell onward — the same instant their
+ * door locks — so the shell can answer "can the player reach them?" without a second clock.
+ * @param {object} npc a {@link TOWNSFOLK} entry
+ * @param {number} minute the absolute minute
+ * @returns {boolean}
+ */
+export function isIndoorAt(npc, minute) {
+  return minute >= INDOOR_START_MINUTE;
+}

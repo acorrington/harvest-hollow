@@ -13,7 +13,7 @@
  */
 import { beginHud, panel } from '../../../engine/ui/hudHelpers.js';
 import { clamp01 } from '../../../engine/math.js';
-import { cap, formatClock } from '../constants.js';
+import { cap, formatClock, SEASON_DISPLAY } from '../constants.js';
 
 /**
  * Sleep wipe + the paused card. Both draw to the UI buffer so they sit above the light pass.
@@ -136,7 +136,7 @@ function createTitleLayer({ world, session, state }) {
       ctx.font = 'bold 15px ui-monospace, "Cascadia Mono", Consolas, monospace';
       ctx.fillStyle = '#f0e6d6';
       ctx.fillText(
-        `${cap(world.season)} ${world.day}, Year ${session.state.date?.year ?? 1} · ${formatClock(world.clock)} · seed ${world.seed}`,
+        `${SEASON_DISPLAY[world.season] ?? cap(world.season)} ${world.day}, Year ${session.state.date?.year ?? 1} · ${formatClock(world.clock)} · seed ${world.seed}`,
         cx,
         y + 128,
       );

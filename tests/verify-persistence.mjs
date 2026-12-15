@@ -12,7 +12,8 @@
  *     `SNAPSHOT_IMPORTED` event ordering (validate -> deserialize -> emit).
  *  3. The serializers - the Stardew demo's lossless snapshot driven through the REAL game under
  *     the DOM stubs (SAVE_GAME -> mutate -> LOAD_GAME, the mine-shaft lobby landing, the clock
- *     persistence, the validate gate, the sleep auto-save on KeyT, the F6 quick-load and the title
+ *     persistence, the held-slot index, the perk-lamp rebuild off the restored errand bag and the
+ *     KeyR strip, the validate gate, the sleep auto-save on KeyT, the F6 quick-load and the title
  *     Continue), and a minimal second-game ruleset defined inline as the proof that the engine
  *     layer is game-agnostic: its ruleset carries NO save commands at all - the host drives the
  *     engine seams directly.
@@ -175,6 +176,16 @@ const {
 } = await import('../games/harvest-hollow/ruleset/serializer.js');
 const { DAY_START_MINUTE } = await import('../games/harvest-hollow/constants.js');
 const mainModule = await import('../games/harvest-hollow/main.js');
+// Milestone 2: the placed-light helper the night round-trip check plants and inspects (the same
+// instance main.js pulls in, so the registry the session carries is the one these calls touch).
+const { placeLight } = await import('../js/lighting/LightRegistry.js');
+// Milestone 3 (round-2 fix): the held-slot pin parks an item in the pack to prove the saved
+// `currentToolIndex` restores an item hold, not just a tool chip.
+const { createDebrisItem } = await import('../games/harvest-hollow/ruleset/itemCatalog.js');
+// Milestone 4 (save v4): the sword ladder the forged-blade round-trips plant and inspect, and the
+// options-only ctor the untagged-blade fallback and the legacy v1/v2 hotbar arm rebuild through.
+const { createSword } = await import('../js/tools/swordTiers.js');
+const { MeleeWeapon } = await import('../js/tools/MeleeWeapon.js');
 
 const results = [];
 function check(name, fn) {
@@ -885,7 +896,10 @@ check('SAVE_GAME -> mutate -> LOAD_GAME restores money, position, tool and stami
     assert.deepEqual(receipt.summary, {
       date: `Y${session.state.date.year} S${session.state.date.season} D${session.state.date.dayOfMonth}`,
       money: moneyAtSave,
-      location: 'Farm',
+      // Milestone 1: the session boots on the Homestead and the farmer never leaves it here, so the
+      // slot records the location he actually stands in at save time — `captureLocation` reads
+      // `farmer.currentLocation`, not the farm the world object belongs to.
+      location: 'Homestead',
     });
 
     const envelope = saves.load('slot1');
@@ -942,6 +956,217 @@ check('the clock rides the save: a mid-day save resumes at its minute, not the m
     game.world.clock = undefined; // simulate the never-ticked world the guard exists for
     session.importSnapshot(noClock);
     assert.equal(game.world.clock, DAY_START_MINUTE, 'the clockless load must reset to the morning minute');
+    engine.destroy();
+  } finally {
+    restore();
+  }
+});
+
+check('the night rides the save: the lantern bag and placed lights round-trip, statics re-seed, shaft rows prune, and a v1 payload imports clean', () => {
+  const { game, engine, restore } = bootGame();
+  try {
+    const { session, saves } = game;
+
+    // ---- plant a distinctive night state --------------------------------------
+    const night = session.state.night;
+    night.lantern.fuel = 63.5;
+    night.lantern.isOn = true;
+    night.lantern.autoOnFiredToday = true;
+    placeLight(night.lightRegistry, { locationKey: 'Homestead', x: 24, y: 11, kind: 'torch' });
+    placeLight(night.lightRegistry, { locationKey: 'Homestead', x: 20, y: 20, kind: 'ward' });
+    placeLight(night.lightRegistry, { locationKey: 'UndergroundMine7', x: 5, y: 9, kind: 'torch' });
+
+    session.dispatch({ type: 'SAVE_GAME', slot: 'night' });
+    const payload = saves.load('night').payload;
+
+    // The payload carries the bag as-is and the placed rows only — the four static lights are
+    // world furniture (re-seeded by the shell at boot), so they never ride the save.
+    assert.deepEqual(payload.state.night.lantern, { fuel: 63.5, isOn: true, autoOnFiredToday: true });
+    assert.deepEqual(
+      payload.state.night.placedLights.map((r) => `${r.locationKey}|${r.kind}`).sort(),
+      ['Homestead|torch', 'Homestead|ward', 'UndergroundMine7|torch'],
+    );
+    const torchRow = payload.state.night.placedLights.find((r) => r.kind === 'torch' && r.locationKey === 'Homestead');
+    assert.deepEqual(torchRow, { locationKey: 'Homestead', x: 24, y: 11, kind: 'torch', nightsLeft: 2 });
+
+    // ---- mutate everything, then load it back --------------------------------
+    night.lantern.fuel = 3;
+    night.lantern.isOn = false;
+    night.lantern.autoOnFiredToday = false;
+    // Drop every placed row and add a live one the save knows nothing about.
+    night.lightRegistry.lights = night.lightRegistry.lights.filter((l) => l.placed !== true);
+    placeLight(night.lightRegistry, { locationKey: 'Farm', x: 1, y: 1, kind: 'torch' });
+
+    session.dispatch({ type: 'LOAD_GAME', slot: 'night' });
+
+    // The bag rolls back field by field.
+    assert.deepEqual(
+      { fuel: night.lantern.fuel, isOn: night.lantern.isOn, fired: night.lantern.autoOnFiredToday },
+      { fuel: 63.5, isOn: true, fired: true },
+    );
+
+    // The placed rows swap in: the live extra torch is gone, the shaft torch never survives, the
+    // two Homestead rows land with their nights.
+    const lights = night.lightRegistry.lights;
+    assert.equal(lights.filter((l) => l.placed).length, 2, 'only the two Homestead rows survive the load');
+    assert.ok(!lights.some((l) => /^UndergroundMine\d+$/.test(l.locationKey)), 'the shaft torch never survives');
+    assert.ok(!lights.some((l) => l.locationKey === 'Farm' && l.kind === 'torch'), 'the live extra torch is replaced');
+    const homesteadTorch = lights.find((l) => l.locationKey === 'Homestead' && l.kind === 'torch');
+    assert.equal(homesteadTorch?.nightsLeft, 2, 'the torch keeps its two nights');
+
+    // The four static lights re-seeded by the shell are untouched — never duplicated by the import.
+    const statics = lights.filter((l) => l.placed === false);
+    assert.equal(statics.length, 4, 'the static lights ride no save and stay seeded');
+    assert.equal(new Set(statics.map((l) => l.id)).size, 4, 'no static duplicated');
+
+    // ---- v1: no `night` key, version 1 — imports clean, leaves the bag alone ----
+    // A deep copy: the shallow spread would share the nested `state` object with `payload`.
+    const v1 = JSON.parse(JSON.stringify(payload));
+    v1.version = 1;
+    delete v1.state.night;
+    night.lantern.fuel = 42; // a distinctive live value the v1 load must NOT touch
+    const placedBefore = night.lightRegistry.lights.filter((l) => l.placed).length;
+    session.importSnapshot(v1);
+    assert.equal(night.lantern.fuel, 42, 'a v1 payload leaves the lantern bag alone');
+    assert.equal(night.lightRegistry.lights.filter((l) => l.placed).length, placedBefore, 'a v1 payload leaves the registry alone');
+    engine.destroy();
+  } finally {
+    restore();
+  }
+});
+
+check('the held slot index rides the save: an item hold restores exactly, and a corrupt index falls back to the tool chip', () => {
+  const { game, engine, restore } = bootGame();
+  try {
+    const { session, saves } = game;
+    const { player } = game;
+
+    // Park an item in the first free pack slot and hold it: an item slot carries no tool name, so
+    // the chip stays stale-but-safe — the saved INDEX is the only record of where the hand was.
+    player.addItemToInventory(createDebrisItem('(O)950', 1));
+    const heldIndex = player.items.items.findIndex((it) => it != null && it.qualifiedItemId === '(O)950');
+    assert.ok(heldIndex >= 6, 'the turnip must land in the pack (slots 0-5 are the tools)');
+    player.selectSlot(heldIndex);
+    assert.equal(player.currentToolIndex, heldIndex);
+    assert.equal(player.currentTool, null, 'an item hold carries no tool');
+
+    session.dispatch({ type: 'SAVE_GAME', slot: 'hand' });
+    player.selectSlot(0); // move the hand away — the live state must actually differ
+    assert.equal(player.currentToolIndex, 0);
+    session.dispatch({ type: 'LOAD_GAME', slot: 'hand' });
+    assert.equal(player.currentToolIndex, heldIndex, 'the saved slot index must restore');
+    assert.equal(player.currentTool, null, 'the item slot must hold no tool after the load');
+
+    // A corrupt index (out of range, then non-integer): the range-checked arm refuses it and the
+    // tool-chip fallback lands the hand on the saved chip instead — never a throw, never slot 26.
+    const payload = saves.load('hand').payload;
+    session.importSnapshot({ ...payload, farmer: { ...payload.farmer, tool: 'pickaxe', currentToolIndex: 99 } });
+    assert.equal(player.currentToolIndex, 3, 'slot 99 is out of range: the pickaxe chip must take the hand');
+    session.importSnapshot({ ...payload, farmer: { ...payload.farmer, tool: 'axe', currentToolIndex: 'three' } });
+    assert.equal(player.currentToolIndex, 4, 'a non-integer index must fall back to the axe chip');
+
+    engine.destroy();
+  } finally {
+    restore();
+  }
+});
+
+check('perk lamps rebuild off the restored errand bag: a load re-seeds exactly what the bag earned, and a v1 load strips the stale lamps', () => {
+  const { game, engine, restore } = bootGame();
+  try {
+    const { session, saves } = game;
+    const registry = session.state.night.lightRegistry;
+    const furniture = () => registry.lights.filter((l) => l.placed !== true);
+    assert.equal(furniture().length, 4, 'boot seeds the four statics and nothing else');
+
+    // Earn the Roadside Lamps perk in the bag, save, strip the live bag, load it back: the
+    // SNAPSHOT_IMPORTED listener re-seeds off the RESTORED bag — 4 statics + the 3 lamps.
+    session.state.errands.completed = ['roadsideLamps'];
+    session.dispatch({ type: 'SAVE_GAME', slot: 'perk' });
+    session.state.errands.completed = [];
+    session.state.errands.pinnedId = null;
+    session.dispatch({ type: 'LOAD_GAME', slot: 'perk' });
+    assert.deepEqual(session.state.errands.completed, ['roadsideLamps'], 'the bag rides the save');
+    assert.equal(furniture().length, 7, 'the load re-seeds 4 statics + the 3 roadside lamps');
+    assert.equal(new Set(furniture().map((l) => l.id)).size, 7, 'no lamp duplicated');
+    // The perk lamps land at their pinned spots — a kind count would not do: one of the four
+    // statics is itself the Crossroads streetlamp, so streetlamps total four.
+    const ids = new Set(furniture().map((l) => l.id));
+    assert.ok(
+      ids.has('Homestead|streetlamp|42|18') && ids.has('Homestead|streetlamp|46|16') && ids.has('Crossroads|streetlamp|3|17'),
+      'the three perk lamps land at their pinned spots',
+    );
+
+    // v1: neither Milestone-3 key rides the old schema — the fresh bag must strip the lamps back
+    // to the statics, so a stale run's streetlamps never survive an old-save load.
+    const v1 = JSON.parse(JSON.stringify(saves.load('perk').payload));
+    v1.version = 1;
+    delete v1.state.errands;
+    delete v1.state.npcs;
+    session.importSnapshot(v1);
+    assert.deepEqual(session.state.errands, { completed: [], pinnedId: null }, 'a v1 load re-seeds the bag');
+    assert.equal(furniture().length, 4, 'a v1 load strips the stale run\'s streetlamps');
+
+    engine.destroy();
+  } finally {
+    restore();
+  }
+});
+
+check('KeyR strips the perk lamps and resets the townsfolk: the fresh run re-seeds only the statics', () => {
+  const { game, engine, restore } = bootGame();
+  try {
+    const { session, saves } = game;
+    const registry = session.state.night.lightRegistry;
+    const furniture = () => registry.lights.filter((l) => l.placed !== true);
+
+    // Land a perk-bearing save through the load seam, meet Vance, then reset the run with KeyR.
+    session.state.errands.completed = ['roadsideLamps'];
+    session.dispatch({ type: 'SAVE_GAME', slot: 'perk' });
+    session.dispatch({ type: 'LOAD_GAME', slot: 'perk' });
+    assert.equal(furniture().length, 7, 'the load re-seeds 4 statics + the 3 lamps');
+    session.state.npcs.vance = { met: true, rotation: 1, taught: ['torch'] };
+
+    keys.down('KeyR');
+    keys.up('KeyR');
+    drive(engine, 2);
+
+    assert.deepEqual(session.state.errands, { completed: [], pinnedId: null }, 'KeyR must reset the errand bag');
+    assert.deepEqual(session.state.npcs.vance, { met: false, rotation: 0 }, 'KeyR must reset the townsfolk');
+    assert.equal(furniture().length, 4, 'KeyR must strip the lamps and keep the four statics');
+
+    engine.destroy();
+  } finally {
+    restore();
+  }
+});
+
+check('KeyR restocks the tools and empties the pack: slots 6-25 nulled, starter tools 0-5 stay (round-2 fix)', () => {
+  const { game, engine, restore } = bootGame();
+  try {
+    const { player } = game;
+    // Stuff every non-tool slot with carried goods — bought items, held drops — so a fresh run
+    // that only re-stocked the tools would leak them into the new run.
+    for (let i = 6; i < player.maxItems; i++) {
+      player.items.items[i] = createDebrisItem('(O)388', 1);
+    }
+    assert.equal(player.items.items.filter((s) => s != null).length, player.maxItems, 'the pack is stuffed');
+
+    keys.down('KeyR');
+    keys.up('KeyR');
+    drive(engine, 2);
+
+    // Slots 0-5 keep the starter gear (tools and the seed stack); 6-25 are nulled — the KeyR
+    // comment's "slots 6-25 emptied" promise now holds.
+    for (let i = 0; i <= 5; i++) {
+      assert.ok(player.items.items[i] != null, `slot ${i} must keep its starter gear`);
+    }
+    for (let i = 6; i < player.maxItems; i++) {
+      assert.equal(player.items.items[i], null, `slot ${i} must be emptied by the fresh run`);
+    }
+    assert.equal(player.currentToolIndex, 0, 'the fresh run holds slot 0');
+    assert.equal(player.tool, 'hoe');
+
     engine.destroy();
   } finally {
     restore();
@@ -1010,7 +1235,8 @@ check('the validate gate through the game: a foreign payload is refused before a
     expectSaveCode(() => session.importSnapshot({ ...envelope.payload, version: NaN }), 'VALIDATION_FAILED');
     expectSaveCode(() => session.importSnapshot({ ...envelope.payload, version: 1.5 }), 'VALIDATION_FAILED');
     assert.equal(player.money, moneyBefore, 'a rejected load must not touch the wallet');
-    assert.equal(session.activeLocationKey, 'Farm', 'a rejected load must not warp anyone');
+    // Milestone 1 boot is the Homestead, so "no warp" means the active key is still where it booted.
+    assert.equal(session.activeLocationKey, 'Homestead', 'a rejected load must not warp anyone');
 
     engine.destroy();
   } finally {
@@ -1173,6 +1399,252 @@ check('sleeping auto-saves the fresh morning to the auto slot, and F6 quick-load
     assert.equal(game.state.screen, 'playing', 'a successful Continue must lift the card');
     assert.equal(player.money, moneyAtSleep, 'Continue must restore the morning wallet');
 
+    engine.destroy();
+  } finally {
+    restore();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Layer 3c: Milestone 4 - the save v4 migration (sword tiers, blightCount, stamina pin)
+// ---------------------------------------------------------------------------
+
+check('a forged sword rides its forge tier through the v4 save round-trip', () => {
+  const { game, engine, restore } = bootGame();
+  try {
+    const { session, player } = game;
+
+    // The top rung, the way the shop's forge leaves it (the forge transactions themselves are
+    // pinned in verify-progression; here the TIER must survive the save both ways).
+    player.items.items[5] = createSword('warded');
+
+    const payload = session.exportSnapshot();
+    const spec = payload.farmer.items[5];
+    assert.equal(spec.tierId, 'warded', 'the spec must name the forge rung');
+    assert.equal(spec.minDamage, 30, 'the fixed Warded damage must ride');
+    assert.equal(spec.maxDamage, 30);
+    assert.equal(spec.isWarded, true, 'the warded flag must ride - the Hollowed gate reads it');
+
+    // Degrade the live blade, then load: the tier must come back as the Warded Sword.
+    player.items.items[5] = createSword('rusty');
+    session.importSnapshot(payload);
+    const sword = player.items.items[5];
+    assert.equal(sword.tierId, 'warded', 'the tier must rebuild through createSword');
+    assert.equal(sword.minDamage, 30);
+    assert.equal(sword.isWarded, true);
+    assert.equal(player.hotbar.sword, sword, 'the compat view must show the rebuilt blade');
+    engine.destroy();
+  } finally {
+    restore();
+  }
+});
+
+check('an untagged blade round-trips its persisted damage through the ctor fallback', () => {
+  const { game, engine, restore } = bootGame();
+  try {
+    const { session, player } = game;
+
+    // A pre-M4 / custom blade: no tier, its own damage, warded. Never a forge target.
+    player.items.items[5] = new MeleeWeapon({ name: 'Old Blade', minDamage: 3, maxDamage: 7, isWarded: true });
+
+    const payload = session.exportSnapshot();
+    const spec = payload.farmer.items[5];
+    assert.equal(spec.tierId, null, 'an untagged blade must save tierId null');
+    assert.equal(spec.minDamage, 3);
+    assert.equal(spec.isWarded, true);
+
+    // Degrade to the starter blade, then load: the fallback honors the persisted numbers.
+    player.items.items[5] = createSword('rusty');
+    session.importSnapshot(payload);
+    const sword = player.items.items[5];
+    assert.equal(sword.tierId, null, 'the fallback must not invent a tier');
+    assert.equal(sword.minDamage, 3, 'the persisted damage must be honored, not the ctor default');
+    assert.equal(sword.maxDamage, 7);
+    assert.equal(sword.isWarded, true);
+    engine.destroy();
+  } finally {
+    restore();
+  }
+});
+
+check('a blighted crop rides blightCount through the save, and an unblighted one keeps the bare shape', () => {
+  const { game, engine, restore } = bootGame();
+  try {
+    const { session, world } = game;
+
+    // The starter plot is sown: find two planted HoeDirt.
+    const planted = [...world.terrainFeatures.values()].filter((f) => f.isHoeDirt === true && f.crop != null);
+    assert.ok(planted.length >= 2, 'the starter plot must carry planted crops');
+    planted[0].crop.blightCount = 2; // the Blight-Crawler counter (Q-148), a demo-extension field
+
+    const payload = session.exportSnapshot();
+    const dirtSpecs = payload.world.terrainFeatures.filter((s) => s != null && s.__type === 'dirt' && s.crop != null);
+    assert.ok(dirtSpecs.some((s) => s.crop.blightCount === 2), 'the blighted crop must ride blightCount');
+    assert.ok(
+      dirtSpecs.some((s) => !('blightCount' in s.crop)),
+      'an unblighted crop must keep the bare v3 shape (no blightCount key)',
+    );
+
+    // Round-trip: the counter comes back on the rebuilt crop.
+    session.importSnapshot(payload);
+    const restored = [...world.terrainFeatures.values()].some(
+      (f) => f.isHoeDirt === true && f.crop?.blightCount === 2,
+    );
+    assert.ok(restored, 'the rebuilt crop must carry blightCount back');
+    engine.destroy();
+  } finally {
+    restore();
+  }
+});
+
+check('a v3 payload still on the 270 stamina tank rescales onto the live 100 bar, clamped', () => {
+  const { game, engine, restore } = bootGame();
+  try {
+    const { session, player } = game;
+    const payload = session.exportSnapshot();
+
+    // v3 shape: the source's 270 default tank (Farmer.cs L599) with a half-full bar.
+    payload.farmer.maxStamina = 270;
+    payload.farmer.stamina = 135;
+    session.importSnapshot(payload);
+    assert.equal(player.maxStamina, 100, 'the live tank must win - the payload 270 must not ride');
+    assert.equal(player.stamina, 50, 'half of 270 must land on the 100 bar as 50');
+
+    // Overfill: 300/270 rescales to 111 but must clamp to the 100 tank.
+    session.importSnapshot({ ...payload, farmer: { ...payload.farmer, stamina: 300 } });
+    assert.equal(player.stamina, 100, 'an overfilled bar must clamp to the tank');
+
+    // Underfill: negative stamina floors at 0.
+    session.importSnapshot({ ...payload, farmer: { ...payload.farmer, stamina: -5 } });
+    assert.equal(player.stamina, 0, 'negative stamina must floor at 0');
+
+    // Health gets the same [0, live max] clamp (corruption defense).
+    session.importSnapshot({ ...payload, farmer: { ...payload.farmer, health: 150 } });
+    assert.equal(player.health, 100, 'health must clamp to the live max');
+    engine.destroy();
+  } finally {
+    restore();
+  }
+});
+
+check('corrupt numeric bars never ride: NaN/Infinity fall back to live defaults, health clamps to the final tank', () => {
+  const { game, engine, restore } = bootGame();
+  try {
+    const { session, player } = game;
+    const payload = session.exportSnapshot();
+
+    // NaN/Infinity fail Number.isFinite — a bare typeof check lets them through and the
+    // clamp math (Math.max(NaN, 0)) would poison the bar. They fall back to the live values.
+    session.importSnapshot({ ...payload, farmer: { ...payload.farmer, stamina: NaN, health: Infinity } });
+    assert.equal(player.stamina, player.maxStamina, 'NaN stamina falls back to the live bar');
+    assert.equal(player.health, player.maxHealth, 'Infinity health falls back to a full bar');
+
+    // Health clamps to the FINAL maxHealth: 150 clamps to the 100 tank when no wider tank
+    // rides with it...
+    session.importSnapshot({ ...payload, farmer: { ...payload.farmer, health: 150 } });
+    assert.equal(player.maxHealth, 100, 'the tank rides from the payload, else the live bar');
+    assert.equal(player.health, 100, '150 clamps to the 100 tank');
+
+    // ...but under a wider payload tank it rides consistently (150 <= 270, never overfull).
+    session.importSnapshot({ ...payload, farmer: { ...payload.farmer, health: 150, maxHealth: 270 } });
+    assert.equal(player.maxHealth, 270, 'the wider payload tank rides');
+    assert.equal(player.health, 150, '150 sits under the 270 tank - it rides');
+
+    // A corrupt 0/negative tank fails the > 0 guard and falls back to the LIVE bar (270 at
+    // this point in the sequence), so the clamp can never answer a negative health.
+    session.importSnapshot({ ...payload, farmer: { ...payload.farmer, health: 50, maxHealth: 0 } });
+    assert.equal(player.maxHealth, 270, 'a 0 tank falls back to the live bar');
+    assert.equal(player.health, 50, 'the saved health rides under the live tank');
+
+    session.importSnapshot({ ...payload, farmer: { ...payload.farmer, health: 80, maxHealth: -5 } });
+    assert.equal(player.maxHealth, 270, 'a negative tank falls back to the live bar');
+    assert.equal(player.health, 80, 'the saved health rides under the live tank');
+
+    engine.destroy();
+  } finally {
+    restore();
+  }
+});
+
+check('a v3 save loads into v4 end to end: tierless sword, 270 tank, no blightCount', () => {
+  const { game, engine, restore } = bootGame();
+  try {
+    const { session, player } = game;
+    const payload = session.exportSnapshot();
+
+    // The schema this build still reads (validate accepts 1..VERSION), shaped as v3 wrote it:
+    // no sword tier fields, no crop blightCount, the source's 270 stamina tank.
+    payload.version = 3;
+    const swordSpec = payload.farmer.items[5];
+    assert.ok(swordSpec != null && swordSpec.__type === 'tool', 'slot 5 must hold the sword spec');
+    delete swordSpec.tierId;
+    delete swordSpec.minDamage;
+    delete swordSpec.maxDamage;
+    delete swordSpec.isWarded;
+    for (const spec of payload.world.terrainFeatures) {
+      if (spec != null && spec.crop != null) delete spec.crop.blightCount;
+    }
+    payload.farmer.maxStamina = 270;
+    payload.farmer.stamina = 135;
+
+    session.importSnapshot(payload);
+    const sword = player.items.items[5];
+    assert.ok(sword != null, 'the sword slot must rebuild');
+    assert.equal(sword.tierId, null, 'a tierless spec must stay untagged (never a forge target)');
+    assert.equal(sword.minDamage, 2, 'the ctor default damage must stand in for v3');
+    assert.equal(sword.maxDamage, 5);
+    assert.equal(sword.isWarded, false);
+    assert.equal(player.maxStamina, 100, 'the live tank must win');
+    assert.equal(player.stamina, 50, 'the half bar must rescale onto 100');
+    engine.destroy();
+  } finally {
+    restore();
+  }
+});
+
+check('the legacy v1/v2 hotbar migration rebuilds its sword untagged, never a forge target', () => {
+  const { game, engine, restore } = bootGame();
+  try {
+    const { session, player } = game;
+
+    // A minimal v1 payload: the separate hotbar payload (no unified `items`), the shape the
+    // v1/v2 serializer wrote. deserialize null-guards everything else away.
+    const v1 = {
+      game: SAVE_GAME_TAG,
+      version: 1,
+      farmer: {
+        money: 100,
+        hotbar: { sword: { upgradeLevel: 0 } },
+        items: [],
+      },
+    };
+    session.importSnapshot(v1);
+    const sword = player.items.items[5];
+    assert.ok(sword != null, 'the legacy migration must rebuild the sword slot');
+    assert.equal(sword.tierId, null, 'the legacy blade must stay untagged - not a forge target');
+    assert.equal(sword.minDamage, 2, 'the options-only ctor defaults must stand');
+    assert.equal(sword.maxDamage, 5);
+    assert.equal(sword.isWarded, false);
+    engine.destroy();
+  } finally {
+    restore();
+  }
+});
+
+check('the downed latch is transient: it never rides the save, and a load wakes the farmer', () => {
+  const { game, engine, restore } = bootGame();
+  try {
+    const { session, player } = game;
+
+    // A 0-HP collapse latches `isDowned` (Farmer.js L2387). The latch is live state, not save
+    // state: the serializer's transient cleanup (mirroring Player.reset) clears it on load, so a
+    // loaded farmer is always awake - never mid-collapse.
+    player.isDowned = true;
+    const payload = session.exportSnapshot();
+    assert.ok(!('isDowned' in payload.farmer), 'the latch must not ride the save');
+
+    session.importSnapshot(payload);
+    assert.equal(player.isDowned, false, 'a loaded farmer wakes');
     engine.destroy();
   } finally {
     restore();

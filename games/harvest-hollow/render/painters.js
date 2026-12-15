@@ -9,7 +9,7 @@
  * @module render/painters
  */
 import {
-  SIM_TILE, ART_TILE, PIXEL_ZOOM, PLAYER_ART_HEIGHT, DAY_END_MINUTE, TOOLS, COLORS, TILE_TYPE,
+  SIM_TILE, ART_TILE, PIXEL_ZOOM, PLAYER_ART_HEIGHT, TOOLS, COLORS, TILE_TYPE,
 } from '../constants.js';
 import { clamp01 } from '../../../engine/math.js';
 import { FACING } from '../../../js/characters/Character.js';
@@ -78,13 +78,18 @@ function paintPlayerArt(ctx, farmer) {
 }
 
 /**
- * Phase 13: the mine's monster art — one green slime blob with a health bar, anchored the way the
- * sim anchors it: `Monster.setTilePosition` (Monster.js L309-315, NPC.cs L7163-7166) puts the sprite
- * origin at the tile's **top-left** (`position = { x: tileX * 64, y: tileY * 64 }`), so the blob is
- * centred on the tile and its feet sit near the tile's bottom edge. Gated on the nominal
+ * Phase 13 + M4: the mine's monster art — anchored the way the sim anchors it:
+ * `Monster.setTilePosition` (Monster.js L309-315, NPC.cs L7163-7166) puts the sprite
+ * origin at the tile's **top-left** (`position = { x: tileX * 64, y: tileY * 64 }`), so the
+ * art is centred on the tile and its feet sit near the tile's bottom edge. Gated on the nominal
  * `isMonster` tag (Rule 4 — no cross-port `instanceof`); the health bar reads `health` /
  * `maxHealth` (Monster.js L165-167, L258-273) straight off the ported fields, so a hit you just
  * landed is visible without the damage number.
+ *
+ * M4 branches the body on the nominal `archetype` tag — the four band monsters each get one
+ * palette and silhouette, and the untagged case keeps the Phase 13 slime blob (the seam is gone
+ * from generated mines, but test rigs and any future untagged monster still paint). The bar sits
+ * just above each silhouette's top so nothing overlaps.
  * @param {CanvasRenderingContext2D} ctx @param {import('../../../js/characters/Monster.js').Monster} monster
  */
 function paintMonsterArt(ctx, monster) {
@@ -93,7 +98,7 @@ function paintMonsterArt(ctx, monster) {
 
   const pos = monster.position ?? { x: 0, y: 0 };
   const size = monster.tileSize ?? SIM_TILE;
-  // Tile centre for x; near the tile's bottom edge for y, so the blob stands on the floor.
+  // Tile centre for x; near the tile's bottom edge for y, so the monster stands on the floor.
   const ax = pos.x + size / 2;
   const ay = pos.y + size - 8;
 
@@ -101,27 +106,158 @@ function paintMonsterArt(ctx, monster) {
   ctx.translate(Math.round(ax), Math.round(ay));
   ctx.scale(PIXEL_ZOOM, PIXEL_ZOOM);
 
-  // Shadow, then the blob: body, dome, highlight, two eyes — the same ART-scale primitives as the farmer.
+  // Shadow first, then the body — the same ART-scale primitives as the farmer. The Wisp-Lure
+  // floats, so it gets a smaller shadow; everything else plants a full-width one.
+  const floating = monster.archetype === 'wispLure';
   ctx.fillStyle = 'rgba(0,0,0,0.28)';
-  ctx.fillRect(-6, -2, 12, 3);
-  ctx.fillStyle = COLORS.slimeBody;
-  ctx.fillRect(-6, -10, 12, 10);
-  ctx.fillRect(-4, -12, 8, 2);
-  ctx.fillStyle = COLORS.slimeHi;
-  ctx.fillRect(-4, -11, 4, 3);
-  ctx.fillStyle = '#1e3a14';
-  ctx.fillRect(-3, -7, 2, 2);
-  ctx.fillRect(1, -7, 2, 2);
+  if (floating) ctx.fillRect(-4, -2, 8, 3);
+  else ctx.fillRect(-6, -2, 12, 3);
+
+  // `barTop`: where the health bar sits — just above the silhouette's tallest pixel.
+  let barTop;
+  let barFill = COLORS.slimeHi; // the untagged slime keeps its Phase 13 green bar
+  switch (monster.archetype) {
+    case 'blightCrawler': {
+      // Low, wide, blighted: a squat body under a ridge, red eyes, four stubby legs.
+      ctx.fillStyle = COLORS.crawlerBody;
+      ctx.fillRect(-7, -8, 14, 8); // body
+      ctx.fillRect(-5, -10, 10, 2); // ridge
+      ctx.fillRect(-8, -3, 2, 3); // legs
+      ctx.fillRect(6, -3, 2, 3);
+      ctx.fillStyle = COLORS.crawlerEye;
+      ctx.fillRect(-4, -6, 2, 2); // eyes
+      ctx.fillRect(2, -6, 2, 2);
+      barTop = -15;
+      break;
+    }
+    case 'wispLure': {
+      // A pale glowing orb with a dangling tail — no legs, it hovers over its shadow.
+      ctx.fillStyle = COLORS.wispBody;
+      ctx.fillRect(-5, -12, 10, 9); // orb
+      ctx.fillRect(-3, -14, 6, 2); // crown
+      ctx.fillRect(-1, -3, 2, 3); // tail
+      ctx.fillStyle = COLORS.wispGlow;
+      ctx.fillRect(-3, -11, 5, 5); // inner glow
+      barTop = -19;
+      break;
+    }
+    case 'hollowed': {
+      // Tall and hollow: a grey figure under a hood, empty white eyes, hairline cracks.
+      ctx.fillStyle = COLORS.hollowedBody;
+      ctx.fillRect(-6, -15, 12, 15); // body
+      ctx.fillRect(-5, -18, 10, 3); // hood
+      ctx.fillStyle = COLORS.hollowedEye;
+      ctx.fillRect(-3, -12, 2, 2); // hollow eyes
+      ctx.fillRect(1, -12, 2, 2);
+      ctx.fillStyle = '#2a2a32';
+      ctx.fillRect(-1, -9, 1, 5); // cracks
+      ctx.fillRect(2, -6, 1, 4);
+      barTop = -23;
+      barFill = COLORS.healthBar;
+      break;
+    }
+    case 'deepDweller': {
+      // Heavy and broad: a rust bulk under a low head, thick arms at the sides.
+      ctx.fillStyle = COLORS.dwellerBody;
+      ctx.fillRect(-7, -10, 14, 10); // body
+      ctx.fillRect(-4, -13, 8, 3); // head
+      ctx.fillRect(-9, -8, 2, 6); // arms
+      ctx.fillRect(7, -8, 2, 6);
+      ctx.fillStyle = COLORS.dwellerEye;
+      ctx.fillRect(-2, -12, 2, 2); // eyes
+      ctx.fillRect(1, -12, 2, 2);
+      barTop = -18;
+      barFill = COLORS.healthBar;
+      break;
+    }
+    default: {
+      // The Phase 13 slime blob: body, dome, highlight, two eyes.
+      ctx.fillStyle = COLORS.slimeBody;
+      ctx.fillRect(-6, -10, 12, 10);
+      ctx.fillRect(-4, -12, 8, 2);
+      ctx.fillStyle = COLORS.slimeHi;
+      ctx.fillRect(-4, -11, 4, 3);
+      ctx.fillStyle = '#1e3a14';
+      ctx.fillRect(-3, -7, 2, 2);
+      ctx.fillRect(1, -7, 2, 2);
+      barTop = -17;
+      break;
+    }
+  }
 
   // Health bar above the head: the fraction of `maxHealth` still standing, in the sim's own numbers.
   const max = monster.maxHealth > 0 ? monster.maxHealth : 1;
   const frac = clamp01(monster.health / max);
   ctx.fillStyle = 'rgba(0,0,0,0.55)';
-  ctx.fillRect(-8, -17, 16, 3);
-  ctx.fillStyle = COLORS.slimeHi;
-  ctx.fillRect(-8, -17, Math.round(16 * frac), 3);
+  ctx.fillRect(-8, barTop, 16, 3);
+  ctx.fillStyle = barFill;
+  ctx.fillRect(-8, barTop, Math.round(16 * frac), 3);
 
   ctx.restore();
+}
+
+/**
+ * Milestone 3: the townsfolk art — a small villager bust per portrait id, anchored the way the sim
+ * anchors it (tile top-left + half a tile across, near the tile's bottom edge — the same self-anchoring
+ * as {@link paintMonsterArt}). Gated on the nominal `isNpc` tag, never `isMonster`: the townsfolk are
+ * lean plain objects parked at their routine anchors, not ported `Character`s. One palette per portrait
+ * id keeps all four townsfolk readable at a glance in the Crossroads crowd.
+ * @param {CanvasRenderingContext2D} ctx @param {object} npc the shell's NpcActor (`npc.portrait`, `npc.name`)
+ */
+function paintNpcArt(ctx, npc) {
+  if (npc.isNpc !== true) return; // the nominal tag — only the shell's NpcActors carry it
+
+  // Portrait palettes: shirt / hat / skin, one per townsfolk portrait id.
+  const PALETTES = {
+    gideon: { shirt: '#7a3b2e', hat: '#3d2a20', skin: '#c9976b' },
+    clara: { shirt: '#3e6b4f', hat: '#28402f', skin: '#d9ab7f' },
+    vance: { shirt: '#33506e', hat: '#1f3247', skin: '#c4906a' },
+    marge: { shirt: '#a06a2c', hat: '#6b4519', skin: '#d9ab7f' },
+  };
+  const pal = PALETTES[npc.portrait] ?? { shirt: '#5b5b6e', hat: '#3a3a46', skin: '#cba17a' };
+
+  const pos = npc.position ?? { x: 0, y: 0 };
+  const size = npc.tileSize ?? SIM_TILE;
+  const ax = pos.x + size / 2;
+  const ay = pos.y + size - 8;
+
+  ctx.save();
+  ctx.translate(Math.round(ax), Math.round(ay));
+  ctx.scale(PIXEL_ZOOM, PIXEL_ZOOM);
+
+  // Shadow, then the villager: legs, torso, head, hat — the same ART-scale primitives as the farmer.
+  ctx.fillStyle = 'rgba(0,0,0,0.28)';
+  ctx.fillRect(-6, -2, 12, 3);
+  ctx.fillStyle = '#2f2a24'; // pants
+  ctx.fillRect(-4, -4, 3, 4);
+  ctx.fillRect(1, -4, 3, 4);
+  ctx.fillStyle = pal.shirt; // torso
+  ctx.fillRect(-5, -11, 10, 7);
+  ctx.fillStyle = pal.skin; // head
+  ctx.fillRect(-4, -16, 8, 5);
+  ctx.fillStyle = pal.hat; // hat brim + crown
+  ctx.fillRect(-6, -16, 12, 2);
+  ctx.fillRect(-4, -19, 8, 3);
+
+  // Eyes — a facing hint if the actor carries one, otherwise both eyes on.
+  ctx.fillStyle = '#2b2018';
+  ctx.fillRect(-3, -14, 2, 2);
+  ctx.fillRect(1, -14, 2, 2);
+
+  ctx.restore();
+
+  // Name tag: small, dim, only when the actor is near enough to talk to (the shell sets `nearby`).
+  if (npc.nearby === true) {
+    ctx.save();
+    ctx.translate(Math.round(ax), Math.round(ay));
+    ctx.font = '10px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    ctx.fillText(npc.name ?? '???', 1, -23);
+    ctx.fillStyle = '#e8d9b0';
+    ctx.fillText(npc.name ?? '???', 0, -24);
+    ctx.restore();
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -550,13 +686,6 @@ function paintGrass(ctx, grass) {
   ctx.restore();
 }
 
-/** @returns {number} 0 at midday, ~0.62 at 20:00, matching the demo's short day. */
-function nightAmount(clock) {
-  const dusk = 15 * 60;
-  if (clock <= dusk) return 0;
-  return clamp01((clock - dusk) / (DAY_END_MINUTE - dusk)) * 0.62;
-}
-
 /**
  * One line about a tile for the HUD's debug readout. A worked tile answers from its terrain feature,
  * because that is what the tile holds now: `HoeDirt` and, if it was sown, the `Crop` standing in it. The
@@ -599,6 +728,6 @@ function tileName(world, tx, ty) {
 }
 
 export {
-  paintPlayerArt, paintMonsterArt, paintProp, paintResourceClump, paintStoneObject,
-  paintChest, paintShippingBin, paintTree, paintGrass, nightAmount, tileName,
+  paintPlayerArt, paintMonsterArt, paintNpcArt, paintProp, paintResourceClump, paintStoneObject,
+  paintChest, paintShippingBin, paintTree, paintGrass, tileName,
 };

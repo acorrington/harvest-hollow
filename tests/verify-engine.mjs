@@ -143,6 +143,21 @@ const { GameView } = viewModule;
 // scope. Its auto-boot guard needs `document.getElementById`, which the stub deliberately omits
 // until the integration check below installs it.
 const mainModule = await import('../games/harvest-hollow/main.js');
+// Milestone 2: the day-end minute the shell's `time` system rolls the day over at (the 2:00 AM
+// pass-out, 1560 absolute minutes). The rollover check below collapses the clock onto it rather
+// than the demo's old 20:00 end-of-day.
+const { DAY_END_MINUTE } = await import('../games/harvest-hollow/constants.js');
+// Milestone 4: the Cozy Fail rescue wake stamina. The 2:00 AM pass-out now routes through the fail
+// entry point (`triggerCozyFail('passOut')`), so the rollover check below pins the 50/100 wake the
+// resolver hands `beginSleep` — not the full refill the bed and the KeyT debug rollover still give.
+const { FAIL_WAKE_STAMINA } = await import('../js/monsters/cozyFail.js');
+// Milestone 2: the three lighting modules — the day clock's arithmetic, the lantern bag and the
+// per-location light registry. main.js already pulled them in (same specifier resolution, so the
+// very instances the shell runs with); importing them directly lets the checks below pin the pure
+// math without booting a game.
+const hollowClockModule = await import('../js/lighting/HollowClock.js');
+const lanternModule = await import('../js/lighting/Lantern.js');
+const lightRegistryModule = await import('../js/lighting/LightRegistry.js');
 // Step 5's MineShaft render pass imports the host draw functions and the demo ruleset directly:
 // both are pure over a location + a recording context, so the check below needs no running engine.
 // (main.js already pulled the same modules in, so these resolve to the identical instances.)
@@ -1146,7 +1161,7 @@ check('the demo farm boots, renders and plays a whole day headlessly', () => {
     const game = mainModule.startGame({ canvas });
     assert.ok(game && game.world && game.player && game.camera, 'startGame() must hand back the farm handle');
     const engine = game.engine;
-    const { world, player } = game;
+    const { world, player, session } = game;
     assert.ok(world.terrainCanvas, 'terrain was never pre-rendered');
     // Worked ground is no longer a tile value, so "the farm is not empty" is now a statement about the
     // entity dictionaries: `terrainFeatures` holds the `HoeDirt`, the crops stand in it, and the
@@ -1199,20 +1214,28 @@ check('the demo farm boots, renders and plays a whole day headlessly', () => {
       false,
       'the farmer must be driven through the location, not registered directly',
     );
-    assert.equal(world.characters.includes(player), true, 'the farmer is not in world.characters');
+    // Milestone 1 boot: the session opens on the Homestead, not the farm. The boot `WARP_LOCATION`
+    // moved the farmer into the Homestead's character map and spliced the stale farm membership out
+    // (game.js L380-382), so he belongs to exactly one location. The farm stays registered for the
+    // serializer's persistence contract but no longer holds him.
+    const homestead = session.locations.get('Homestead');
+    assert.ok(homestead, 'the session must register the Homestead under key "Homestead"');
+    assert.equal(session.activeLocationKey, 'Homestead', 'the game must boot on the Homestead');
+    assert.equal(homestead.characters.includes(player), true, 'the boot warp never moved the farmer into the Homestead');
+    assert.equal(world.characters.includes(player), false, 'the farm must drop the farmer on the boot warp');
     assert.equal(
       engine.drawLayers.includes(player),
       false,
       'the farmer must not have its own draw layer any more',
     );
     assert.equal(player.facingDirection, mainModule.FACING.DOWN);
-    // Phase 11.0: the sim runs at the source's own 64 px tiles, so the spawn numbers are the
-    // source's: `centerOnTile` gives `(62.5 * 64 - 32, 40.5 * 64 - 32)`, and the farmer's box is
-    // the source's 48x32 (Character.cs L1355), centred on the tile.
-    assert.deepEqual(player.position, { x: 3968, y: 2560 }, 'the spawn should centre the box on tile 62,40');
-    assert.deepEqual(player.getBoundingBox(), { x: 3976, y: 2576, width: 48, height: 32 });
-    assert.deepEqual(player.tile, { x: 62, y: 40 });
-    assert.deepEqual(player.feetTile(), { tx: 62, ty: 40 });
+    // Phase 11.0: the sim runs at the source's own 64 px tiles, so the landing numbers are the
+    // source's: `centerOnTile(23, 14)` — `HOLLOW_START` — gives `(23.5 * 64 - 32, 14.5 * 64 - 32)`,
+    // and the farmer's box is the source's 48x32 (Character.cs L1355), centred on the tile.
+    assert.deepEqual(player.position, { x: 1472, y: 896 }, 'the boot should centre the box on tile 23,14');
+    assert.deepEqual(player.getBoundingBox(), { x: 1480, y: 912, width: 48, height: 32 });
+    assert.deepEqual(player.tile, { x: 23, y: 14 });
+    assert.deepEqual(player.feetTile(), { tx: 23, ty: 14 });
     assert.equal(player.isMoving(), false, 'a spawned farmer should not be mid-step');
 
     const engineErrors = [];
@@ -1318,6 +1341,12 @@ check('the demo farm boots, renders and plays a whole day headlessly', () => {
     // From here on the harness runs the farm as a playing game. `start()` is idempotent, and this call only
     // states the phase the card left the engine in.
     engine.start(GameEngine.GameMode.Playing);
+
+    // Milestone 1: the game now boots on the Homestead, but everything below exercises the farm
+    // mechanics (tilling, walking, the shoreline, click-to-work) on the farm's own tiles. Warp the
+    // farmer back to the farm spawn in one atomic WARP_LOCATION — the same tile `player.reset()`
+    // re-centres on — so each farm assertion runs against the location it was written for.
+    session.dispatch({ type: 'WARP_LOCATION', key: 'Farm', x: 62, y: 40, facing: mainModule.FACING.DOWN });
 
     drive(engine, 90);
     assert.ok(engine.ticks > 80, `engine.ticks=${engine.ticks}`);
@@ -1811,7 +1840,10 @@ check('the demo farm boots, renders and plays a whole day headlessly', () => {
     keys.up('Digit0');
     drive(engine, 1);
 
-    // Collapse: the clock hits 20:00, the scheduler runs the day rollover behind freezeControls.
+    // Collapse: the clock hits the 2:00 AM pass-out (`DAY_END_MINUTE`). Milestone 4 routes that minute
+    // through the Cozy Fail entry point (`triggerCozyFail('passOut')`), so the scheduler runs the day
+    // rollover behind freezeControls and `beginSleep` wakes the farmer on the porch at 6:00 AM the next
+    // morning at the rescue stamina (50/100) — not a peaceful, fully refilled sleep.
     // Snapshot every planted tile's phase first, so the check can prove the *night* did the growing —
     // `GameLocation.dayUpdate` → `HoeDirt.dayUpdate` → `Crop.newDay`, with watered soil advancing and
     // dry soil not. `world.advanceDay` no longer grows anything itself.
@@ -1826,14 +1858,16 @@ check('the demo farm boots, renders and plays a whole day headlessly', () => {
     const tankBefore = player.wateringCan.waterLeft;
     assert.ok(staminaBefore < player.maxStamina, 'no swing spent energy, so a full bar would prove nothing');
 
-    world.clock = 20 * 60 - 0.05;
+    world.clock = DAY_END_MINUTE - 0.05;
     drive(engine, 120);
     assert.equal(world.day, 2, 'the day never rolled over');
     // Waking is the only thing in the demo that restores `Farmer.stamina` (Farmer.cs L532) or clears the day's
-    // `exhausted` latch (L6902-6905), so both are asserted here. The watering can is deliberately *not* topped
-    // up: a partly full tank survives the night in the shipped game unless it rains, and rain is a location
-    // property Harvest Hollow does not have yet.
-    assert.equal(player.stamina, player.maxStamina, 'sleeping did not restore energy');
+    // `exhausted` latch (L6902-6905), so both are asserted here. Milestone 4: this is the pass-out wake, so the
+    // bar lands on the rescue stamina (`FAIL_WAKE_STAMINA`, 50/100) — the shell hands the resolver's
+    // `wakeStamina` to `beginSleep` — NOT a full refill; only the bed and the KeyT debug rollover top the bar up.
+    // The watering can is deliberately *not* topped up: a partly full tank survives the night in the shipped game
+    // unless it rains, and rain is a location property Harvest Hollow does not have yet.
+    assert.equal(player.stamina, FAIL_WAKE_STAMINA, 'the pass-out wake did not land on the rescue stamina');
     assert.equal(player.exhausted, false, 'sleeping left the daily exhausted latch set');
     assert.equal(
       player.wateringCan.waterLeft,
@@ -1904,6 +1938,7 @@ check('the mine entrance warps both ways and renders its full viewport headlessl
     const { world, player, session } = game;
     const mine = session.locations.get('Mine');
     assert.ok(mine, 'the session must register the mine entrance under key "Mine"');
+    const homestead = session.locations.get('Homestead');
 
     const engineErrors = [];
     engine.on('error', ({ where, error }) => engineErrors.push(`${where}: ${error && error.message}`));
@@ -1919,34 +1954,17 @@ check('the mine entrance warps both ways and renders its full viewport headlessl
     drive(engine, 2);
     assert.ok(engine.ticks > 0, 'the farm stayed frozen after the card lifted');
 
-    // ---- the mine entrance ------------------------------------------------------
+    // ---- Homestead -> Mine: the M toggle walks in -------------------------------
     //
-    // Step 5 replaced the warp pad with a single MINE_ENTRANCE tile anchored on the path's row-2
-    // entry (FarmWorld.js L408-410): forced after the random path walk and before the scatter, so
-    // it stays walkable (FarmMap.getTile answers null for the marker) and object-free, and the
-    // column is re-derived each `generate()` rather than a seed-specific constant.
-    const entrance = world.mineEntranceTile;
-    assert.ok(entrance, 'generate() must anchor the Farm -> Mine entrance tile');
-    assert.equal(entrance.y, 2, "the entrance sits on the path's row-2 entry");
-    assert.ok(entrance.x >= 40 && entrance.x <= 52, "the entrance column is the path walk's clamped column");
-    assert.equal(world.tileAt(entrance.x, entrance.y), mainModule.TILE_TYPE.MINE_ENTRANCE, 'the tile is the entrance marker');
-    assert.equal(world.isSolid(entrance.x, entrance.y), false, 'the entrance must be walkable');
-    assert.equal(world.objectAtTile(entrance.x, entrance.y), null, 'the scatter must not plant anything on the entrance');
-
-    // ---- Farm -> Mine: stand beside the entrance and press X --------------------
-    //
-    // tryInteract (game.js L932-938) answers the press when the farmer's tile is within
-    // Chebyshev-1 of the entrance: one WARP_LOCATION moves the farmer between the registered
-    // character maps and switches the active location, so the loop is atomic
-    // (Game1.cs L9694-9721 warpCharacter). The arrival is the Mine entrance's open tile (14, 3)
-    // facing DOWN (FACING.DOWN = 2, the int-facing overload Game1.cs L9748-9751).
-    player.centerOnTile(entrance.x, entrance.y + 1);
-    keys.down('KeyX');
-    drive(engine, 1);
-    keys.up('KeyX');
-    assert.equal(session.activeLocationKey, 'Mine', 'the entrance press never warped onto the mine');
+    // Milestone 1: the game boots on the Homestead and the mine is reached from there. The M toggle
+    // (game.js L806-826) is one atomic WARP_LOCATION from any non-mine location into the Mine
+    // entrance's open tile (14, 3) facing DOWN — `MINE_LOBBY_LANDING` (game.js L60). The toggle is a
+    // raw hotkey listener, so it fires on the keydown with no frame to drive.
+    keys.down('KeyM');
+    keys.up('KeyM');
+    assert.equal(session.activeLocationKey, 'Mine', 'the M toggle never warped onto the mine');
     assert.equal(mine.characters.includes(player), true, 'the warp must move the farmer into the mine');
-    assert.equal(world.characters.includes(player), false, 'the farm must drop the farmer on the warp');
+    assert.equal(homestead.characters.includes(player), false, 'the Homestead must drop the farmer on the warp');
     assert.deepEqual(player.position, { x: 896, y: 192 }, 'arrival centres the box on tile (14, 3)');
     assert.deepEqual(player.tile, { x: 14, y: 3 }, 'the farmer must stand on the arrival tile');
     assert.equal(player.facingDirection, mainModule.FACING.DOWN, 'the arrival faces the farmer down (explicit int facing)');
@@ -1991,22 +2009,21 @@ check('the mine entrance warps both ways and renders its full viewport headlessl
       'the engine draw seam never routed the mine tiles into the world buffer',
     );
 
-    // ---- Mine -> Farm: the M toggle ---------------------------------------------
+    // ---- Mine -> Homestead: the M toggle climbs out -----------------------------
     //
-    // From the entrance hall, KeyM climbs out to the farm and lands on the tile below the entrance
-    // facing up (game.js L522-526) — the same landing the entrance's U arm warps to
-    // (ruleset/commands.js CHECK_ACTION), symmetric with the X arrival below U facing down. The
-    // toggle is a raw hotkey listener, so it fires on the keydown with no frame to drive; the leg
-    // is one atomic WARP_LOCATION (Game1.cs L9694-9721 warpCharacter): character-map move, key
-    // switch, tile, facing.
+    // From the entrance hall, KeyM climbs out to the Homestead's north trail and lands one tile
+    // inside the ring opening (23, 1) facing back down the trail (game.js L817-821). The toggle is
+    // a raw hotkey listener, so it fires on the keydown with no frame to drive; the leg is one
+    // atomic WARP_LOCATION (Game1.cs L9694-9721 warpCharacter): character-map move, key switch,
+    // tile, facing.
     keys.down('KeyM');
     keys.up('KeyM');
-    assert.equal(session.activeLocationKey, 'Farm', 'the M toggle never climbed back out of the mine');
-    assert.equal(world.characters.includes(player), true, 'the return warp must move the farmer back to the farm');
+    assert.equal(session.activeLocationKey, 'Homestead', 'the M toggle never climbed back out of the mine');
+    assert.equal(homestead.characters.includes(player), true, 'the return warp must move the farmer back to the Homestead');
     assert.equal(mine.characters.includes(player), false, 'the mine must drop the farmer on the return');
-    assert.deepEqual(player.position, { x: entrance.x * 64, y: 3 * 64 }, 'the return lands below the entrance tile');
-    assert.deepEqual(player.tile, { x: entrance.x, y: entrance.y + 1 }, 'the farmer stands one tile below the entrance');
-    assert.equal(player.facingDirection, mainModule.FACING.UP, 'the return warp faces the farmer up (explicit int facing)');
+    assert.deepEqual(player.position, { x: 23 * 64, y: 1 * 64 }, 'the return lands inside the north ring opening');
+    assert.deepEqual(player.tile, { x: 23, y: 1 }, 'the farmer stands one tile inside the ring opening');
+    assert.equal(player.facingDirection, mainModule.FACING.DOWN, 'the return warp faces the farmer down the trail');
 
     assert.deepEqual(engineErrors, [], `engine errors: ${engineErrors.join('; ')}`);
 
@@ -2394,6 +2411,383 @@ check('onDrawFps replaces the built-in overlay when showFps is on', () => {
   drive(engine, 2);
   assert.ok(drawn >= 2, `the hook ran every frame (${drawn} draws)`);
   assert.equal(engine.running, true, 'a showFps engine keeps running');
+});
+
+// ---------------------------------------------------------------------------
+// Milestone 2: the lighting modules — clock math, lantern bag, light registry, safety query
+// ---------------------------------------------------------------------------
+
+check('the HollowClock arithmetic pins the day: phases, darkness, midnight and the 2:00 AM wrap', () => {
+  const {
+    DAY_START_MINUTE, DAY_END_MINUTE, AMBER_MINUTE, CURFEW_MINUTE, NIGHTFALL_MINUTE, MIDNIGHT_MINUTE,
+    SECONDS_PER_DAY, DAY_MINUTES, minutesPerSecond, NIGHT_BURN_MINUTES, NIGHT_DARKNESS,
+    phaseAt, isCurfew, isNight, isMidnightSurge, darknessAt, realSecondsAt, formatMinute,
+  } = hollowClockModule;
+
+  // The day's frame: 6:00 AM to 2:00 AM — 1200 in-game minutes over 600 real seconds, two minutes
+  // per second. The thresholds are absolute minutes; each one opens ON the minute, not before it.
+  assert.deepEqual([DAY_START_MINUTE, DAY_END_MINUTE], [360, 1560]);
+  assert.deepEqual([AMBER_MINUTE, CURFEW_MINUTE, NIGHTFALL_MINUTE, MIDNIGHT_MINUTE], [960, 1080, 1170, 1440]);
+  assert.equal(DAY_MINUTES, 1200);
+  assert.equal(SECONDS_PER_DAY, 600);
+  assert.equal(minutesPerSecond, 2);
+  assert.equal(NIGHT_BURN_MINUTES, 390, '19:30 -> 2:00 is the lantern\'s one-night budget');
+
+  // Phase boundaries: day -> amber at 16:00, amber -> dusk (curfew) at 18:00, dusk -> night at 19:30.
+  assert.equal(phaseAt(360), 'day');
+  assert.equal(phaseAt(959), 'day');
+  assert.equal(phaseAt(960), 'amber');
+  assert.equal(phaseAt(1079), 'amber');
+  assert.equal(phaseAt(1080), 'dusk');
+  assert.equal(phaseAt(1169), 'dusk');
+  assert.equal(phaseAt(1170), 'night');
+  assert.equal(phaseAt(1560), 'night');
+
+  // Curfew and night are the same edges the door lock and the lantern read; the surge is derived.
+  assert.deepEqual([isCurfew(1079), isCurfew(1080)], [false, true]);
+  assert.deepEqual([isNight(1169), isNight(1170)], [false, true]);
+  assert.deepEqual([isMidnightSurge(1439), isMidnightSurge(1440)], [false, true]);
+
+  // Darkness: flat zero until the bell, ramping to NIGHT_DARKNESS across curfew -> nightfall.
+  assert.equal(darknessAt(959), 0);
+  assert.equal(darknessAt(1080), 0);
+  assert.ok(Math.abs(darknessAt(1125) - 0.41) < 1e-9, 'halfway between bell and nightfall is half the dark');
+  assert.equal(NIGHT_DARKNESS, 0.82);
+  assert.equal(darknessAt(1170), NIGHT_DARKNESS);
+  assert.equal(darknessAt(1560), NIGHT_DARKNESS);
+
+  // Real-second marks: dawn is 0, nightfall 405s, pass-out the full 600s day.
+  assert.equal(realSecondsAt(360), 0);
+  assert.equal(realSecondsAt(1170), 405);
+  assert.equal(realSecondsAt(1560), 600);
+
+  // The format wraps past midnight: 1560 (26:00) renders as "2:00 AM", midnight as "12:00 AM".
+  assert.equal(formatMinute(360), '6:00 AM');
+  assert.equal(formatMinute(1080), '6:00 PM');
+  assert.equal(formatMinute(1350), '10:30 PM');
+  assert.equal(formatMinute(1440), '12:00 AM');
+  assert.equal(formatMinute(1560), '2:00 AM');
+});
+
+check('the lantern bag: burn, toggle, the nightfall auto-light latch, refill and tiers', () => {
+  const {
+    LANTERN_MAX_FUEL, LANTERN_NIGHT_BURN, FUEL_PER_MINUTE, OIL_REFILL,
+    createLantern, tickLantern, toggleLantern, maybeAutoOn, refillLantern,
+    lanternTier, lanternRadius, lanternRepels,
+  } = lanternModule;
+  const { NIGHTFALL_MINUTE, DAY_END_MINUTE } = hollowClockModule;
+
+  assert.equal(LANTERN_MAX_FUEL, 100);
+  assert.equal(LANTERN_NIGHT_BURN, 390);
+  assert.equal(FUEL_PER_MINUTE, 100 / 390);
+  assert.equal(OIL_REFILL, 50);
+
+  // The fresh bag: full, dark, latch not fired.
+  assert.deepEqual(createLantern(), { fuel: 100, isOn: false, autoOnFiredToday: false });
+
+  // Burn: only while lit and fueled. A dark lantern never burns; a lit one burns every minute.
+  const dark = createLantern();
+  assert.equal(tickLantern(dark, 390), 100, 'a dark lantern burns nothing');
+  const lit = createLantern();
+  lit.isOn = true;
+  assert.equal(tickLantern(lit, 39), 90, '39 minutes burn exactly 10 fuel'); // 39 * 100/390 = 10
+  assert.equal(tickLantern(lit, -5), 90, 'a negative delta burns nothing');
+  assert.equal(tickLantern(lit, 0), 90, 'a zero delta burns nothing');
+
+  // One full night: 390 minutes drains the tank to (essentially) zero, never below. The float
+  // residual is ~1.4e-14, not exact 0 — the clamp keeps it honest from there.
+  const night = createLantern();
+  night.isOn = true;
+  const left = tickLantern(night, DAY_END_MINUTE - NIGHTFALL_MINUTE);
+  assert.ok(left >= 0 && left < 1e-9, `a full night must empty the tank (left ${left})`);
+  assert.equal(tickLantern(night, 60), 0, 'an empty lantern stays at zero');
+
+  // Toggle: flips and reports the new state; an empty lantern may still be toggled on.
+  const toggle = createLantern();
+  assert.equal(toggleLantern(toggle), true);
+  assert.equal(toggleLantern(toggle), false);
+  const empty = createLantern();
+  empty.fuel = 0;
+  assert.equal(toggleLantern(empty), true, 'an empty lantern still toggles (the dim aura)');
+
+  // The auto-light latch: once per day, at nightfall, only with fuel.
+  const auto = createLantern();
+  assert.equal(maybeAutoOn(auto, NIGHTFALL_MINUTE - 1), false, 'no auto-light before nightfall');
+  assert.equal(maybeAutoOn(auto, NIGHTFALL_MINUTE), true, 'nightfall lights it once');
+  assert.deepEqual({ on: auto.isOn, fired: auto.autoOnFiredToday }, { on: true, fired: true });
+  assert.equal(maybeAutoOn(auto, NIGHTFALL_MINUTE + 60), false, 'the latch fires once per day');
+  // ADVANCE_DAY snuffs the flame AND clears the latch (a lantern still lit at 2:00 AM must not
+  // burn through the new day), so the next night re-fires from a dark bag.
+  auto.isOn = false;
+  auto.autoOnFiredToday = false;
+  assert.equal(maybeAutoOn(auto, NIGHTFALL_MINUTE), true, 'the next night re-fires it');
+
+  // A lantern the player lit by hand before nightfall consumes the latch silently: it is spent
+  // (no re-fire tonight), but the call answers false — nothing went from dark to lit on this tick,
+  // so the shell's "lights itself" toast must not name it.
+  const hand = createLantern();
+  hand.isOn = true;
+  assert.equal(maybeAutoOn(hand, NIGHTFALL_MINUTE), false, 'a hand-lit lantern is not lit "itself"');
+  assert.equal(hand.autoOnFiredToday, true, 'the latch is still consumed');
+  assert.equal(maybeAutoOn(hand, NIGHTFALL_MINUTE + 60), false, 'and it does not re-fire');
+
+  const dry = createLantern();
+  dry.fuel = 0;
+  assert.equal(maybeAutoOn(dry, NIGHTFALL_MINUTE), false, 'an empty lantern never auto-lights');
+  assert.equal(dry.isOn, false);
+
+  // Refill: oil adds 50 up to the cap; a full tank refuses with the toast the shell shows.
+  const half = createLantern();
+  half.fuel = 40;
+  assert.deepEqual(refillLantern(half), { ok: true, added: 50 });
+  assert.equal(half.fuel, 90);
+  assert.deepEqual(refillLantern(half), { ok: true, added: 10 }, 'the top-up clamps at the cap');
+  assert.equal(half.fuel, 100);
+  assert.deepEqual(refillLantern(half), { ok: false, added: 0, reason: 'The lantern is already full.' });
+
+  // Tiers: steady >= 25, flicker 1..24, dim 0 — and only the dim aura fails to repel.
+  assert.equal(lanternTier({ fuel: 100 }), 'steady');
+  assert.equal(lanternTier({ fuel: 25 }), 'steady');
+  assert.equal(lanternTier({ fuel: 24 }), 'flicker');
+  assert.equal(lanternTier({ fuel: 1 }), 'flicker');
+  assert.equal(lanternTier({ fuel: 0 }), 'dim');
+  assert.deepEqual([lanternRadius({ fuel: 25 }), lanternRadius({ fuel: 24 }), lanternRadius({ fuel: 0 })], [3.5, 2.0, 1.0]);
+  assert.deepEqual([lanternRepels({ fuel: 25 }), lanternRepels({ fuel: 24 }), lanternRepels({ fuel: 0 })], [true, true, false]);
+});
+
+check('placeLight: a ward post is hard, permanent and repels', () => {
+  const { createLightRegistry, placeLight, tickPlacedLights } = lightRegistryModule;
+  const registry = createLightRegistry();
+
+  const ward = placeLight(registry, { locationKey: 'Homestead', x: 24, y: 11, kind: 'ward' });
+  assert.ok(ward != null, 'the ward must place');
+  assert.equal(ward.tier, 'hard');
+  assert.equal(ward.radius, 5.5);
+  assert.equal(ward.repels, true);
+  assert.equal(ward.placed, true);
+  assert.equal(ward.nightsLeft, undefined, 'a ward has no nights — it is permanent');
+  assert.equal(ward.id, 'Homestead|ward|24|11|placed');
+
+  // Permanent: the ADVANCE_DAY tick never decrements or drops it, however many nights pass.
+  for (let night = 0; night < 5; night++) {
+    assert.equal(tickPlacedLights(registry), 0, `night ${night + 1} must not burn the ward`);
+  }
+  assert.equal(registry.lights.length, 1, 'the ward outlives every night');
+  assert.equal(registry.lights[0].nightsLeft, undefined);
+
+  // An unknown kind is refused outright — nothing lands in the registry.
+  assert.equal(placeLight(registry, { locationKey: 'Homestead', x: 1, y: 1, kind: 'bonfire' }), null);
+  assert.equal(registry.lights.length, 1);
+
+  // A repeat placement on an occupied tile returns the existing light — the KeyH/KeyG hotkeys
+  // read this, so a second press can never stack a duplicate ward or waste a torch on a tile
+  // that is already lit.
+  const twice = placeLight(registry, { locationKey: 'Homestead', x: 24, y: 11, kind: 'ward' });
+  assert.equal(twice, ward, 'the duplicate placement returns the existing ward');
+  assert.equal(registry.lights.length, 1, 'no duplicate ward stacks');
+
+  // Only the two player-placeable kinds land: statics are world furniture (seedStaticLight) and
+  // the lantern rides the bag — neither is a placeable kind, whatever the registry knows.
+  assert.equal(placeLight(registry, { locationKey: 'Homestead', x: 2, y: 2, kind: 'beacon' }), null, 'a static kind is not placeable');
+  assert.equal(placeLight(registry, { locationKey: 'Homestead', x: 2, y: 2, kind: 'lantern' }), null, 'the lantern is not placeable');
+  assert.equal(registry.lights.length, 1);
+});
+
+check('the registry: torches burn two nights, statics re-seed idempotently, shaft lights prune', () => {
+  const {
+    TORCH_NIGHTS, createLightRegistry, placeLight, tickPlacedLights,
+    seedStaticLight, pruneMineShaftLights, serializePlacedLights, importPlacedLights,
+  } = lightRegistryModule;
+
+  assert.equal(TORCH_NIGHTS, 2);
+  const registry = createLightRegistry();
+
+  // A torch: small tier, 3.0 tiles, two nights on placement — then one night per ADVANCE_DAY.
+  const torch = placeLight(registry, { locationKey: 'Crossroads', x: 22, y: 15, kind: 'torch' });
+  assert.equal(torch.tier, 'small');
+  assert.equal(torch.radius, 3.0);
+  assert.equal(torch.repels, true);
+  assert.equal(torch.nightsLeft, 2);
+  assert.equal(tickPlacedLights(registry), 0, 'the first night leaves one');
+  assert.equal(torch.nightsLeft, 1);
+  assert.equal(tickPlacedLights(registry), 1, 'the second night burns it out');
+  assert.equal(registry.lights.length, 0, 'a burned torch leaves the registry');
+
+  // Statics are world furniture: re-seeding the same light twice is one light, never a duplicate.
+  const beacon = seedStaticLight(registry, 'Homestead', 12, 31, 'beacon', 7.5);
+  const again = seedStaticLight(registry, 'Homestead', 12, 31, 'beacon', 7.5);
+  assert.equal(beacon, again, 'the re-seed returns the existing light');
+  assert.equal(registry.lights.length, 1, 'a double seed cannot duplicate');
+  assert.equal(beacon.tier, 'absolute');
+  assert.equal(beacon.radius, 7.5);
+  assert.equal(beacon.placed, false);
+  assert.equal(seedStaticLight(registry, 'Homestead', 0, 0, 'bonfire'), null, 'an unknown kind seeds nothing');
+  assert.equal(tickPlacedLights(registry), 0, 'the nightly tick never touches statics');
+  assert.equal(registry.lights.length, 1);
+
+  // Shaft lights are cache-only: the prune drops every UndergroundMine row and counts them.
+  placeLight(registry, { locationKey: 'UndergroundMine7', x: 5, y: 9, kind: 'torch' });
+  placeLight(registry, { locationKey: 'UndergroundMine12', x: 3, y: 4, kind: 'ward' });
+  placeLight(registry, { locationKey: 'DeepWoods', x: 41, y: 33, kind: 'torch' });
+  assert.equal(pruneMineShaftLights(registry), 2, 'both shaft lights prune');
+  assert.ok(registry.lights.every((l) => !/^UndergroundMine\d+$/.test(l.locationKey)));
+  assert.equal(registry.lights.length, 2, 'the static and the outdoor torch stay');
+
+  // Serialize keeps placed rows only (the statics are re-seeded, never stored); the torch row
+  // carries nightsLeft, the ward row does not. Import rebuilds and skips junk rows.
+  const rows = serializePlacedLights(registry);
+  assert.equal(rows.length, 1, 'only the placed DeepWoods torch serializes');
+  assert.deepEqual(rows[0], { locationKey: 'DeepWoods', x: 41, y: 33, kind: 'torch', nightsLeft: 2 });
+  const fresh = createLightRegistry();
+  assert.equal(importPlacedLights(fresh, rows), 1);
+  assert.equal(fresh.lights[0].nightsLeft, 2, 'the imported torch keeps its nights');
+  assert.equal(
+    importPlacedLights(fresh, [
+      null,
+      { locationKey: 42, x: 1, y: 1, kind: 'torch' },      // non-string key
+      { locationKey: 'Farm', x: NaN, y: 1, kind: 'torch' }, // non-finite coords
+      { locationKey: 'Farm', x: 1, y: 1, kind: 'bonfire' }, // unknown kind
+      { locationKey: 'Farm', x: 2, y: 1, kind: 'torch', nightsLeft: 'two' }, // corrupt nights
+      { locationKey: 'Farm', x: 3, y: 1, kind: 'torch', nightsLeft: 0 },     // spent torch
+      { locationKey: 'Farm', x: 4, y: 1, kind: 'torch', nightsLeft: NaN },   // NaN nights never expire — refused
+    ]),
+    0,
+    'malformed rows are skipped',
+  );
+  assert.equal(fresh.lights.length, 1, 'the junk rows never landed');
+});
+
+check('getSafetyState: one safety answer for the badge and the monsters — day needs none, dark and night need cover', () => {
+  const { createLightRegistry, placeLight, seedStaticLight, getSafetyState } = lightRegistryModule;
+  const registry = createLightRegistry();
+  const DAY = 900;   // 15:00 — the golden hour, still day
+  const NIGHT = 1200; // 20:00 — past nightfall
+
+  // Outdoors in daylight: safe with no light at all.
+  assert.deepEqual(getSafetyState(registry, 'Homestead', 23, 14, { minute: DAY }), { safe: true, tier: 'none' });
+
+  // Nightfall outdoors with nothing: Exposed.
+  assert.deepEqual(getSafetyState(registry, 'Homestead', 23, 14, { minute: NIGHT }), { safe: false, tier: 'none' });
+
+  // The Mine is dark at every hour — noon included — so it needs cover like the night.
+  assert.deepEqual(getSafetyState(registry, 'Mine', 14, 3, { minute: DAY, dark: true }), { safe: false, tier: 'none' });
+
+  // A non-dark interior is shelter at any hour: safe without a light. The shell passes the
+  // location's `isOutdoors === false` answer as `indoor`; the same query without it reads as
+  // outdoors and would be Exposed.
+  assert.deepEqual(getSafetyState(registry, 'Farmhouse', 7, 8, { minute: NIGHT, indoor: true }), { safe: true, tier: 'none' });
+
+  // The lit lantern is cover: soft tier, safe at night and in the Mine alike. The dynamic light
+  // carries its tier like any registry light ('soft' — the lantern's safety tier).
+  const lantern = { x: 23, y: 14, radius: 3.5, repels: true, tier: 'soft' };
+  assert.deepEqual(getSafetyState(registry, 'Homestead', 23, 14, { minute: NIGHT, lantern }), { safe: true, tier: 'soft' });
+  assert.deepEqual(getSafetyState(registry, 'Mine', 23, 14, { minute: DAY, dark: true, lantern }), { safe: true, tier: 'soft' });
+
+  // The dim empty aura is NOT cover — `repels: false` excludes it from the query entirely.
+  const dim = { x: 23, y: 14, radius: 1.0, repels: false, tier: 'soft' };
+  assert.deepEqual(getSafetyState(registry, 'Homestead', 23, 14, { minute: NIGHT, lantern: dim }), { safe: false, tier: 'none' });
+
+  // Coverage is a distance test: a light 3 tiles away with radius 3.5 covers; 4 tiles does not.
+  assert.equal(getSafetyState(registry, 'Homestead', 26, 14, { minute: NIGHT, lantern }).tier, 'soft');
+  assert.equal(getSafetyState(registry, 'Homestead', 27, 14, { minute: NIGHT, lantern }).tier, 'none');
+
+  // Strongest covering light wins: ward (hard) over lantern (soft), beacon (absolute) over ward.
+  placeLight(registry, { locationKey: 'Homestead', x: 23, y: 14, kind: 'ward' });
+  assert.deepEqual(getSafetyState(registry, 'Homestead', 23, 14, { minute: NIGHT, lantern }), { safe: true, tier: 'hard' });
+  seedStaticLight(registry, 'Homestead', 23, 14, 'beacon', 7.5);
+  assert.deepEqual(getSafetyState(registry, 'Homestead', 23, 14, { minute: NIGHT, lantern }), { safe: true, tier: 'absolute' });
+});
+
+check('the night session: the 18:00 curfew locks the town doors, bypassCurfew re-dispatches, ADVANCE_DAY ages the lights', () => {
+  const { placeLight } = lightRegistryModule;
+  const canvas = makeCanvas({ parentWidth: 2560, parentHeight: 1440 });
+  const savedGetElementById = doc.getElementById;
+  const savedDocumentElement = doc.documentElement;
+  doc.getElementById = (id) => (id === 'game' ? canvas : null);
+  doc.documentElement = { setAttribute() {} };
+
+  try {
+    const game = mainModule.startGame({ canvas });
+    const engine = game.engine;
+    const { world, player, session } = game;
+    // startGame() started the loop before this check could claim it, so restart under this token.
+    engine.stop();
+    own(engine);
+    engine.start();
+    keys.down('Enter');
+    keys.up('Enter');
+    drive(engine, 2);
+
+    // The clock lives on the FarmWorld; the curfew gate reads it off the farmer (`farmer.world.clock`).
+    assert.equal(typeof player.world.clock, 'number', 'the farmer must carry the world clock');
+    assert.ok(session.state.night != null, 'the session must carry the night bag');
+
+    const refused = [];
+    // `onEvent` is the subscribe API (it hands back an unsubscribe); this session is the check's
+    // own and is discarded with it, so the listener needs no teardown.
+    session.onEvent((event) => {
+      if (event.type === 'WARP_REFUSED') refused.push(event);
+    });
+
+    // Before the bell (17:59): the Forge door is open.
+    world.clock = 1079;
+    assert.equal(session.dispatch({ type: 'WARP_LOCATION', key: 'Forge', x: 5, y: 5 }), true, '17:59 must not lock the door');
+    assert.equal(refused.length, 0);
+    assert.equal(session.activeLocationKey, 'Forge');
+
+    // The bell rings (18:00): the four town interiors lock — no move, no switch, a WARP_REFUSED each.
+    world.clock = 1080;
+    for (const key of ['Forge', 'Apothecary', 'Diner', 'Watchtower']) {
+      const before = session.activeLocationKey;
+      assert.equal(session.dispatch({ type: 'WARP_LOCATION', key, x: 5, y: 5 }), false, `18:00 must lock the ${key} door`);
+      assert.equal(session.activeLocationKey, before, `the refused ${key} warp must not switch locations`);
+    }
+    assert.equal(refused.length, 4);
+    assert.ok(refused.every((e) => e.reason === 'curfew' && e.minute === 1080));
+    assert.deepEqual(refused.map((e) => e.key), ['Forge', 'Apothecary', 'Diner', 'Watchtower']);
+
+    // The farmhouse is never locked, and neither are the outdoor zones or the Mine.
+    assert.equal(session.dispatch({ type: 'WARP_LOCATION', key: 'Farmhouse', x: 7, y: 8 }), true, 'the farmhouse door stays open past curfew');
+    assert.equal(session.dispatch({ type: 'WARP_LOCATION', key: 'DeepWoods', x: 5, y: 5 }), true, 'the outdoors never lock');
+    assert.equal(session.dispatch({ type: 'WARP_LOCATION', key: 'Mine', x: 14, y: 3 }), true, 'the Mine never locks');
+
+    // bypassCurfew: the serializer's load-time re-dispatch walks through a locked door.
+    assert.equal(session.dispatch({ type: 'WARP_LOCATION', key: 'Forge', x: 5, y: 5, bypassCurfew: true }), true, 'bypassCurfew must skip the gate');
+    assert.equal(session.activeLocationKey, 'Forge');
+    assert.equal(refused.length, 4, 'the bypass warp emits no refusal');
+
+    // Dawn unlocks everything again — the clock's own answer, no stored flag to clear.
+    world.clock = 360;
+    assert.equal(session.dispatch({ type: 'WARP_LOCATION', key: 'Apothecary', x: 5, y: 5 }), true, 'dawn reopens the town');
+
+    // ---- ADVANCE_DAY ages the night state ------------------------------------
+    const night = session.state.night;
+    night.lantern.isOn = true;
+    night.lantern.autoOnFiredToday = true;
+    const fuelAtRollover = night.lantern.fuel;
+    placeLight(night.lightRegistry, { locationKey: 'Homestead', x: 24, y: 11, kind: 'torch' });
+    placeLight(night.lightRegistry, { locationKey: 'Homestead', x: 20, y: 20, kind: 'ward' });
+    placeLight(night.lightRegistry, { locationKey: 'UndergroundMine3', x: 2, y: 2, kind: 'torch' });
+
+    session.dispatch({ type: 'ADVANCE_DAY' });
+
+    // The Homestead torch aged exactly one night; the ward is untouched; the shaft torch went with
+    // the shaft; the auto-light latch cleared for tomorrow. The fuel is NOT consumed by the rollover
+    // — it burns with elapsed minutes, not with the day.
+    const homesteadTorches = night.lightRegistry.lights.filter((l) => l.locationKey === 'Homestead' && l.kind === 'torch');
+    assert.equal(homesteadTorches.length, 1, 'the aged torch stays');
+    assert.equal(homesteadTorches[0].nightsLeft, 1, 'the torch aged exactly one night');
+    assert.ok(night.lightRegistry.lights.some((l) => l.kind === 'ward'), 'the ward survives the night');
+    assert.ok(!night.lightRegistry.lights.some((l) => /^UndergroundMine\d+$/.test(l.locationKey)), 'shaft lights prune on the day roll');
+    assert.equal(night.lantern.autoOnFiredToday, false, 'the auto-light latch cleared for tomorrow');
+    // The flame dies at the rollover: a lantern still lit at 2:00 AM (or slept on after nightfall)
+    // must not burn through the new day — `tickLantern` spends fuel every tick it is lit.
+    assert.equal(night.lantern.isOn, false, 'the rollover snuffs a still-lit lantern');
+    assert.equal(night.lantern.fuel, fuelAtRollover, 'the rollover does not burn fuel');
+  } finally {
+    doc.getElementById = savedGetElementById;
+    doc.documentElement = savedDocumentElement;
+  }
 });
 
 // ---------------------------------------------------------------------------

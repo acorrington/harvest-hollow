@@ -1542,9 +1542,14 @@ export class GameLocation {
    * @param {boolean} triggerMonsterInvincibleTimer the post-hit window arm (L4758-4761)
    * @param {Object|null} who the farmer — nullable in the source (`who?.` everywhere)
    * @param {boolean} [isProjectile=false]
+   * @param {{ isWarded?: boolean, onHit?: Function }|null} [hitContext=null] M4 (Q-152): the
+   *   combat resolver's hit context. Forwarded as `takeDamage`'s seventh argument (The Hollowed's
+   *   immunity gate reads `isWarded`), and `onHit(record)` is called once per landed hit with
+   *   `{ monster, dealt, killed, stunned, knockedBack, resisted, missed }` so the resolver can
+   *   roll drops and shape its result. `null` keeps the source's exact behavior.
    * @returns {boolean} `didAnyDamage` (L4828)
    */
-  damageMonster(areaOfEffect, minDamage, maxDamage, isBomb, knockBackModifier, addedPrecision, critChance, critMultiplier, triggerMonsterInvincibleTimer, who, isProjectile = false) {
+  damageMonster(areaOfEffect, minDamage, maxDamage, isBomb, knockBackModifier, addedPrecision, critChance, critMultiplier, triggerMonsterInvincibleTimer, who, isProjectile = false, hitContext = null) {
     let didAnyDamage = false; // L4640
     for (let j = this.characters.length - 1; j >= 0; j--) { // L4641: backwards — a kill removes mid-list
       const monster = this.characters[j];
@@ -1573,8 +1578,12 @@ export class GameLocation {
         const monsterBox = monster.getBoundingBox(); // L4666: `GetBoundingBox()`
         const trajectory = getAwayFromPlayerTrajectory(monsterBox, who, this.game1Random); // L4667: `Utility.getAwayFromPlayerTrajectory(monsterBox, who)` — the location's seeded RNG stands in for `Game1.random`
         if (knockBackModifier > 0) {
-          trajectory.x *= knockBackModifier; // L4670: `trajectory *= knockBackModifier`
-          trajectory.y *= knockBackModifier;
+          // M4 (Q-147): the impulse is scaled by the monster's `knockbackMultiplier` — the
+          // Deep-Dweller's heavy resistance (0.25). The field defaults to 1 on {@link Monster},
+          // so every pre-M4 monster keeps the source's exact impulse.
+          const knockbackScale = knockBackModifier * (monster.knockbackMultiplier ?? 1);
+          trajectory.x *= knockbackScale; // L4670: `trajectory *= knockBackModifier`
+          trajectory.y *= knockbackScale;
         } else {
           trajectory.x = monster.xVelocity; // L4674: `new Vector2(monster.xVelocity, monster.yVelocity)`
           trajectory.y = monster.yVelocity;
@@ -1614,8 +1623,10 @@ export class GameLocation {
           // L4729: `monster.takeDamage(damageAmount, (int)trajectory.X, (int)trajectory.Y, isBomb,
           // (double)addedPrecision / 10.0, who)` — the C# casts truncate; the precision halving is
           // the double divide written here. The call's return rebinds `damageAmount` (the miss
-          // marker, L4741).
-          damageAmount = monster.takeDamage(damageAmount, Math.trunc(trajectory.x), Math.trunc(trajectory.y), isBomb, addedPrecision / 10, who);
+          // marker, L4741). M4 (Q-152): the seventh argument is the resolver's hit context
+          // (`{ isWarded }`) — {@link Hollowed#takeDamage} gates its immunity arm on it; every
+          // other monster's six-arg `takeDamage` simply ignores it.
+          damageAmount = monster.takeDamage(damageAmount, Math.trunc(trajectory.x), Math.trunc(trajectory.y), isBomb, addedPrecision / 10, who, hitContext);
           // L4730-4740: the stun window — `isDaggerSpecial` is always false (Q-132), so the else
           // arm is the one that runs: stun under 50 ms snaps to 0.
           if (monster.stunTime < 50) {
@@ -1667,6 +1678,22 @@ export class GameLocation {
           // the count is 1 or 2 as the source intends. The crit sprite arms (L4791-4823) are
           // unported paint.
           monster.shedChunks(this.game1Random.NextMin(1, 3));
+        }
+        // M4 (Q-152): the resolver's per-hit report. `damageAmount` here is `takeDamage`'s return:
+        // the damage landed (>= 1), 0 on The Hollowed's non-warded arm (resisted — stun +
+        // knockback, no HP loss), -1 on a miss roll, -2 on the knockback-only arm. The monster
+        // object stays valid after `onMonsterKilled` removed it from `characters`, so the resolver
+        // can still read its health and drop table.
+        if (hitContext && typeof hitContext.onHit === 'function') {
+          hitContext.onHit({
+            monster,
+            dealt: damageAmount,
+            killed: monster.health <= 0,
+            stunned: monster.stunTime > 0,
+            knockedBack: knockBackModifier > 0 && monster.slipperiness !== -1,
+            resisted: damageAmount === 0,
+            missed: damageAmount === -1,
+          });
         }
       }
     }

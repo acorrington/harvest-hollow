@@ -175,9 +175,10 @@ class FarmWorld extends GameLocation {
     this.clock = DAY_START_MINUTE;
     // Phase 14: money lives on the farmer now (`Farmer.money`, Farmer.cs L1989-2013). `coins` is a
     // forwarding accessor below; `_coins` is the standalone fallback for a world with no farmer
-    // attached (the tests build bare `FarmWorld`s). Seeded 120g, the source's fresh-farm wallet.
+    // attached (the tests build bare `FarmWorld`s). Seeded 50g — Milestone 3's fresh-run purse:
+    // the Hollow is a lean start, and the economy (Clara's shop, the errands) is built around it.
     this._farmer = null;
-    this._coins = 120;
+    this._coins = 50;
     this.harvested = 0;
     this.seed = seed;
     /** @type {Chest|null} the chest `generate()` places beside the spawn; rebuilt with the farm */
@@ -261,7 +262,7 @@ class FarmWorld extends GameLocation {
   /**
    * The demo's one farmer, attached by the host (`world.farmer = player`). Attaching adopts the local
    * `_coins` pot into the farmer's wallet through `addUnearnedMoney` (Farmer.cs L2036-2039) — the
-   * bypass that does not count the seed as earned — so the 120g survives the hand-off instead of being
+   * bypass that does not count the seed as earned — so the 50g survives the hand-off instead of being
    * stranded behind the getter. Detaching (null) leaves the wallet where it is.
    * @type {object|null}
    */

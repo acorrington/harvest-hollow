@@ -174,6 +174,44 @@ const CAVERN_C = Object.freeze([
 const STANDARD_CAVERNS = Object.freeze([CAVERN_A, CAVERN_B, CAVERN_C]);
 
 /**
+ * The floor the demo's finale occupies — the top `ELEVATOR_CHECKPOINTS` rung. Exported so the host
+ * shell (`commands.js` fall clamp, `mineMonsterBands.js` finale placement) pins the same number.
+ * @type {number}
+ */
+export const FINALE_MINE_LEVEL = 15;
+
+/**
+ * Milestone 4 — the FIXED Finale Chamber on Floor 15, the top checkpoint. Deliberately NOT the
+ * `% 5` elevator rest floor (15 % 5 === 0 would otherwise select it): a wide sealed chamber with
+ * NO pre-placed ladder-down (`D`) and NO elevator platform (`E`) — the way out is the `U` ladder-up
+ * (and the shaft-fall clamp, host-side in `commands.js`, which caps any fall at this floor). The
+ * Beacon #3 brazier sits at the compiled `elevatorLightSpot` (`L`, the chamber's light anchor — the
+ * demo seeds the beacon static light onto that exact tile in `enterMineLevel`), and a ring of
+ * gold/iron guards the deep end. The perimeter stays closed — the compile's open-edge throw would
+ * fire on any escape mouth.
+ *
+ * 27 wide × 13 tall. The `i`/`g` ore characters are decorative anchors only: the band table in
+ * `mineMonsterBands.js` reassigns every stone's itemId at placement time (the F11-15 band draws
+ * them as gold/iron), so the literal chars here can't leak a fixed ore mix.
+ * @type {ReadonlyArray<string>}
+ */
+const FINALE_CHAMBER_F15 = Object.freeze([
+  '###########################',
+  '###########################',
+  '#.........................#',
+  '#..O...i...g...i...g...O..#',
+  '#.........................#',
+  '#......gg.......gg........#',
+  '#.............L...........#',
+  '#......gg.......gg........#',
+  '#.........................#',
+  '#..O...i...g...i...g...O..#',
+  '#..................U......#',
+  '#.........................#',
+  '###########################',
+]);
+
+/**
  * An elevator floor — every `% 5` level that is not `% 10` (and not past 120). `prepareElevator` runs on
  * each (`MineShaft.cs` L2954-2957), so the floor carries the elevator (`E`), the light spot (`L`, tile 80),
  * the ladder-up exit (`U`) and 12 stones. It legitimately holds both `115` and `112`: `findLadder`'s
@@ -353,6 +391,12 @@ export function selectMineTemplate(level) {
     // rest map. Cycle the standard caverns (which carry no `112`) by `level % 3`.
     const cavern = STANDARD_CAVERNS[level % STANDARD_CAVERNS.length];
     return { name: 'standardCavern', rows: cavern };
+  }
+  if (level === FINALE_MINE_LEVEL) {
+    // Milestone 4: the fixed Finale Chamber. Must come BEFORE the `% 10`/`% 5` arms — 15 % 5 === 0
+    // would otherwise select the elevator rest floor. The demo's mine tops out at this floor: the
+    // fall clamp in `commands.js` caps shaft falls here, so nothing past 15 is reachable in M4.
+    return { name: 'finaleChamberF15', rows: FINALE_CHAMBER_F15 };
   }
   if (level % 10 === 0) {
     // L2728: `(level % 10 == 0) ? 10` — the rest floor.

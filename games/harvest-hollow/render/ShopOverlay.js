@@ -21,6 +21,15 @@
  *   - **Smelt rows** — the furnace's recipe (Event.cs L11009-11012): 5 ore -> 1 bar, from the
  *     frozen {@link SMELTING_RECIPES} table. The source's furnace also burns 1 coal per bar; no
  *     ported code consumes coal, so the demo's seam takes ore only (quirks.md).
+ *   - **Sword row** (Milestone 4, Chunk 5) — the forging ladder's next rung, from the headless
+ *     {@link ../../../js/tools/swordForge.js} table: Rusty Sword -> Steel Sword (400g + 5 Iron
+ *     Bars), Steel Sword -> Warded Sword (500g + 3 Gold Bars + 3 Shadow Dust + 2 Moon-Blooms).
+ *     No C# counterpart (the source's sword ladder is unported `Game1.weaponData`): demo content,
+ *     pinned in `references/quirks.md` (Q-147). Unlike the tool upgrades there is **no two-day
+ *     queue** — the blade swaps in place, immediately.
+ *   - **Supply row** (Milestone 2) — one flask of {@link LANTERN_OIL}, the lantern's purchasable
+ *     fuel. No C# counterpart (the source has no lantern): demo content, pinned in
+ *     `references/quirks.md`. The flask lands in the pack; the shell's `KeyO` drinks it.
  *
  * While open the overlay holds the engine paused under the `'prompt'` reason and swallows every
  * key, exactly like the mine prompt. It is registered as a raw key listener *before* the hotkey
@@ -37,7 +46,34 @@
 
 import { getToolUpgradeData } from '../../../js/shops/ShopBuilder.js';
 import { UPGRADE_TIER } from '../../../js/tools/Tool.js';
+import { TOOL_ORDER } from '../constants.js';
 import { createDebrisItem, DROP_CATALOG, SMELTING_RECIPES } from '../ruleset/itemCatalog.js';
+// Milestone 4 (Chunk 5 Part C): the sword forging ladder — the headless table and both
+// transactions (`js/tools/swordForge.js`), plus the tier names the row labels read.
+import { SWORD_TIERS } from '../../../js/tools/swordTiers.js';
+import { canForgeUpgrade, executeForgeUpgrade } from '../../../js/tools/swordForge.js';
+// Milestone 3: the scan helpers live headless now (`js/items/InventoryOps.js`), so the shops,
+// errands and hotbar share one set instead of each re-deriving the loop. Re-exported under the
+// names `game.js` already imports (`KeyO`'s oil consumption), so the shell's import path does not
+// change — only the implementation moves.
+import { countStacks, consumeStacks } from '../../../js/items/InventoryOps.js';
+export { countStacks, consumeStacks };
+// Milestone 2: the lantern-oil supply row builds its grant the way `tryCraft` does (game.js) —
+// an `Object` handed to `addItemToInventoryBool` (Farmer.cs L4482), stacking like any catalog item.
+import { Object as StObject } from '../../../js/objects/Object.js';
+
+/**
+ * Milestone 2: the `Lantern Oil` consumable — the forge's supply row. The source has no lantern
+ * (the lantern is this project's), so the item has no real Stardew counterpart: the qualified id
+ * `(O)441` and the 75g price are demo content choices, pinned in `references/quirks.md`. One flask
+ * refills {@link OIL_REFILL} (50) of the lantern's 100 fuel — half a night's burn.
+ * @type {{ qualifiedItemId: string, name: string, price: number }}
+ */
+export const LANTERN_OIL = Object.freeze({
+  qualifiedItemId: '(O)441',
+  name: 'Lantern Oil',
+  price: 75,
+});
 
 /**
  * The hotbar slots the source's purchase gate admits (Tool.cs L865: `Axe || Pickaxe || Hoe ||
@@ -80,46 +116,26 @@ export function tierLabel(level) {
  * @returns {string}
  */
 export function itemName(qualifiedItemId) {
+  // Milestone-3 special case: `(O)441` Lantern Oil is deliberately outside `DROP_CATALOG` (Q-143),
+  // but it is real townsfolk vocabulary — Clara sells it, presses it and the Notice Board's
+  // Roadside Lamps row asks for it. Fall back to the pinned table's name before the raw id.
+  if (qualifiedItemId === LANTERN_OIL.qualifiedItemId) return LANTERN_OIL.name;
   return DROP_CATALOG[qualifiedItemId]?.name ?? qualifiedItemId;
 }
 
 /**
- * How many of an item id the inventory carries, summed across stacks — the scan form of the
- * unported `Inventory.CountId` (Inventory.js header L9-13 documents that every id query is
- * answerable by a scan of `items`).
- * @param {object} inventory a ported `Inventory`
- * @param {string} qualifiedItemId
- * @returns {number}
+ * Words up a forge recipe's material list — `"5x Iron Bar"`, `"3x Gold Bar + 3x Shadow Dust + 2x
+ * Moon-Bloom"` — for the sword row's detail. The headless table carries bare ids; the names come
+ * from {@link itemName} (the catalog, with the Lantern Oil fallback), so this is the shell's half of
+ * the naming the headless module deliberately stays out of.
+ *
+ * @param {Record<string, number>} inputs qualified item id -> count
+ * @returns {string} the `"<n>x <name>"` list, `" + "`-joined
  */
-export function countStacks(inventory, qualifiedItemId) {
-  if (!inventory || !Array.isArray(inventory.items)) return 0;
-  let total = 0;
-  for (const item of inventory.items) {
-    if (item != null && item.qualifiedItemId === qualifiedItemId) total += item.stack;
-  }
-  return total;
-}
-
-/**
- * Consume up to `amount` of an item id, stack by stack, in the ported `consumeStack` idiom
- * (CraftingRecipe.js L540: `items[i] = items[i].consumeStack(toRemove)` — `null` at exhaustion,
- * Item.cs L658-670, which is the only exhaustion signal and the slot-clearer).
- * @param {object} inventory a ported `Inventory`
- * @param {string} qualifiedItemId
- * @param {number} amount
- * @returns {number} the amount actually consumed (short when the inventory ran dry)
- */
-export function consumeStacks(inventory, qualifiedItemId, amount) {
-  if (!inventory || !Array.isArray(inventory.items)) return 0;
-  let left = amount;
-  for (let i = 0; i < inventory.items.length && left > 0; i++) {
-    const item = inventory.items[i];
-    if (item == null || item.qualifiedItemId !== qualifiedItemId) continue;
-    const take = Math.min(item.stack, left);
-    inventory.items[i] = item.consumeStack(take); // null clears the slot at exhaustion
-    left -= take;
-  }
-  return amount - left;
+function ingredientList(inputs) {
+  return Object.entries(inputs)
+    .map(([itemId, count]) => `${count}x ${itemName(itemId)}`)
+    .join(' + ');
 }
 
 /**
@@ -219,17 +235,28 @@ export function receiveUpgradedTool(farmer, player) {
   // L10975 `hasReceivedToolUpgradeMessageYet = false` and L10976 `holdUpItemThenMessage(tool)`:
   // both belong to the unported message system and are skipped.
   const slot = tool.hotbarSlot;
+  const slotIndex = slot != null ? TOOL_ORDER.indexOf(slot) : -1;
+  // Milestone 3's unified inventory: the tool slot IS `items.items[slotIndex]`, so the write is
+  // a plain slot swap — the source's own destination (L10983 `addItemToInventoryBool(tool)` into
+  // the items-and-tools inventory), and the frozen compat view's getter shows it through without
+  // a rebuild. The `items != null` branch keeps the legacy frozen-spread path below for the
+  // headless suites' plain `{ hotbar }` fakes (verify-progression pins `Object.isFrozen`).
+  if (slotIndex >= 0 && player?.items != null) {
+    const prev = player.items.items[slotIndex];
+    player.items.items[slotIndex] = tool;
+    // Refresh the hand when the upgraded slot is the one being held: `Player.selectSlot`
+    // caches `currentTool` from the live slot, so a re-select picks the new tier up; a plain
+    // player object (the headless suites') gets the direct cache write instead.
+    if (player.currentTool === prev || player.tool === slot) {
+      if (typeof player.selectSlot === 'function') player.selectSlot(slotIndex);
+      else player.currentTool = tool;
+    }
+    return { ok: true, tool, slot };
+  }
   if (slot != null && player?.hotbar) {
-    // L10983 `addItemToInventoryBool(tool)`, aimed at the demo's tool surface: the hotbar is
-    // frozen (SeedTool.js `Object.freeze`), so the swap rebuilds the object — `Player.js` reads
-    // `player.hotbar` live, so the reassignment is the whole seam.
+    // Legacy receipt (a player without `items`): the hotbar is frozen, so the swap rebuilds the
+    // object — `Player.js` reads `player.hotbar` live, so the reassignment is the whole seam.
     player.hotbar = Object.freeze({ ...player.hotbar, [slot]: tool });
-    // Refresh the hand when the upgraded slot is the one being held: `Player.selectTool`
-    // (Player.js L136-140) caches `currentTool`, and `pressUseTool` (L163) and the HUD
-    // (HudLayer.js L112) read the cache rather than the hotbar — without this, upgrading the
-    // equipped slot leaves the old tier in hand until the player switches away and back.
-    // `selectTool` is the port's own "put a slot in the hand" primitive; a plain player
-    // object (the headless suites') gets the direct cache write instead.
     if (player.tool === slot) {
       if (typeof player.selectTool === 'function') player.selectTool(slot);
       else player.currentTool = tool;
@@ -279,16 +306,46 @@ export function smeltOre(farmer, oreQid) {
 }
 
 /**
+ * Buy one flask of {@link LANTERN_OIL} — the counter's supply row. The source has no lantern, so
+ * this row has no C# counterpart (pinned in `references/quirks.md` as demo content): the shape is
+ * the upgrade row's, minus the trade bars — gold out, one stackable `Object` in. The grant is the
+ * smelt row's: `addItemToInventoryBool` answers whether the item landed (Farmer.cs L4400-4432),
+ * and a refusal refunds the gold so a failed purchase never destroys money. The flask lands in
+ * the pack, not the lantern — the shell's `KeyO` consumes it (see `refillLantern` in
+ * `js/lighting/Lantern.js`), so the counter never needs to know the lantern's fuel state.
+ *
+ * @param {object} farmer the buyer (mutated: money, items)
+ * @returns {{ ok: boolean, reason?: string, price?: number }}
+ */
+export function purchaseOil(farmer) {
+  if (farmer.money < LANTERN_OIL.price) return { ok: false, reason: 'Not enough gold.' };
+  farmer.money -= LANTERN_OIL.price;
+  // The grant item, built the way `tryCraft` builds a craft output (game.js): an `Object` so it
+  // stacks to 999 like any catalog item. `(O)441` is not in `DROP_CATALOG`, so the direct build
+  // carries the name the row sells — `createDebrisItem` would fall back to 'Curio'.
+  const oil = new StObject({ name: LANTERN_OIL.name, qualifiedItemId: LANTERN_OIL.qualifiedItemId, stack: 1 });
+  const granted = farmer.addItemToInventoryBool?.(oil);
+  if (granted === false) {
+    farmer.money += LANTERN_OIL.price; // refund: the pack was full, the gold comes back
+    return { ok: false, reason: 'No room for the oil — your gold is back.' };
+  }
+  return { ok: true, price: LANTERN_OIL.price };
+}
+
+/**
  * The whole shop state in one pure read: what the counter offers right now, with no DOM and no
  * mutation. The overlay renders it; the headless suite pins it.
  *
  * @param {object} farmer `session.state.farmer` — money, items, the forge queue
- * @param {object} player the demo `Player` — the hotbar's tools
+ * @param {object} player the demo `Player` — the hotbar's tools and the weapon slot (in the demo
+ *   `session.state.farmer === player`, so the sword read's wallet and pack are this same object's)
  * @returns {{
  *   receipt: { tool: object, slot: string|null }|null,
  *   forge: { tool: object, daysLeft: number }|null,
  *   upgrades: Array<{ slotId: string, held: object, offer: object, nextTier: number, affordable: boolean }>,
  *   smelting: Array<{ oreQid: string, barQid: string, have: number }>,
+ *   sword: ReturnType<typeof canForgeUpgrade>,
+ *   supplies: { oil: { affordable: boolean } },
  * }}
  */
 export function shopState(farmer, player) {
@@ -321,7 +378,15 @@ export function shopState(farmer, player) {
     const have = countStacks(farmer.items, oreQid);
     if (have >= SMELT_AMOUNT) smelting.push({ oreQid, barQid, have });
   }
-  return { receipt, forge, upgrades, smelting };
+  // Milestone 4 (Chunk 5): the sword forging ladder's read — the headless table answers whether the
+  // held blade has a next rung and what it is short of. `player` owns the weapon slot (and in the
+  // demo IS the farmer, so the wallet and pack it reads are the same object's).
+  const sword = canForgeUpgrade(player);
+  // Milestone 2: the supply row is always offered — the lantern outlives every other economy in
+  // the demo, and the counter is the only place oil comes from (beacons top up free, but only
+  // when the lantern is already in hand).
+  const supplies = { oil: { affordable: farmer.money >= LANTERN_OIL.price } };
+  return { receipt, forge, upgrades, smelting, sword, supplies };
 }
 
 /**
@@ -478,6 +543,30 @@ export function createShopOverlay({ engine, session, player, toast }) {
         run: () => smeltOre(f, sm.oreQid),
       });
     }
+    // Milestone 4 (Chunk 5): the sword forging ladder's row — the next rung above the held blade.
+    // The headless table answers whether there is one and what it is short of; the spend is the same
+    // transaction the headless suite pins, run against `player` (the weapon slot's owner, and in the
+    // demo the farmer itself). No two-day queue: the blade swaps in place.
+    if (s.sword.recipe) {
+      const fromName = SWORD_TIERS[s.sword.recipe.from].name;
+      const toName = SWORD_TIERS[s.sword.recipe.to].name;
+      next.push({
+        label: `Forge ${fromName} → ${toName}`,
+        detail: `${s.sword.recipe.gold}g + ${ingredientList(s.sword.recipe.inputs)}${s.sword.affordable ? '' : ' (short)'}`,
+        enabled: s.sword.ok,
+        doneText: `The ${toName} is in your hand — the old blade is gone.`,
+        run: () => executeForgeUpgrade(player),
+      });
+    }
+    // Milestone 2: the supply row — lantern oil, the lantern's only purchasable fuel. One flask
+    // is {@link OIL_REFILL} (50) fuel when the shell's KeyO drinks it; half a night's burn.
+    next.push({
+      label: 'Buy Lantern Oil',
+      detail: `${LANTERN_OIL.price}g${s.supplies.oil.affordable ? '' : ' (short)'}`,
+      enabled: s.supplies.oil.affordable,
+      doneText: 'A flask of lantern oil for the dark.',
+      run: () => purchaseOil(f),
+    });
     rows = next;
     if (highlight >= rows.length) highlight = Math.max(0, rows.length - 1);
   }

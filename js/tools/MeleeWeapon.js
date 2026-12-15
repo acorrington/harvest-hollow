@@ -119,7 +119,8 @@ export class MeleeWeapon extends Tool {
    *
    * @param {{ name?: string, itemId?: string, type?: number, minDamage?: number, maxDamage?: number,
    *   speed?: number, addedPrecision?: number, addedDefense?: number, addedAreaOfEffect?: number,
-   *   knockback?: number, critChance?: number, critMultiplier?: number,
+   *   knockback?: number, critChance?: number, critMultiplier?: number, isWarded?: boolean,
+   *   tierId?: string | null,
    *   game1Random?: { Choose: Function, NextDouble: Function, Next: Function, NextMin: Function, NextBool: Function } | null }} [options]
    */
   constructor(options = {}) {
@@ -136,6 +137,8 @@ export class MeleeWeapon extends Tool {
       knockback = 1,
       critChance = 0.02,
       critMultiplier = 3,
+      isWarded = false,
+      tierId = null,
       game1Random = null,
     } = options;
 
@@ -165,6 +168,26 @@ export class MeleeWeapon extends Tool {
     this.critChance = critChance;
     /** `MeleeWeapon.critMultiplier` (L78-79). */
     this.critMultiplier = critMultiplier;
+
+    /**
+     * M4 demo extension (Q-147, no source counterpart): the warded-weapon flag. Only the Warded
+     * Sword tier carries it (js/tools/swordTiers.js); {@link ../characters/Hollowed.js}'s
+     * `takeDamage` gate reads it through the hit context the combat resolver builds, and no
+     * `MeleeWeapon.doDamage` branch keys off it — the immunity lives on the monster, per the
+     * Milestone-4 architecture consult.
+     * @type {boolean}
+     */
+    this.isWarded = isWarded;
+
+    /**
+     * M4 demo extension (Q-147, no source counterpart): the forging-ladder tier this weapon is.
+     * Only the three {@link ../tools/swordTiers.js} sword tiers carry it (`rusty` / `steel` /
+     * `warded`); the forge table (`js/tools/swordForge.js`) reads it to answer "what is the next
+     * rung", and the serializer persists it so a saved sword reloads as its own tier. Pre-M4 rigs
+     * that build a bare `MeleeWeapon` leave it `null` — they are not forge targets.
+     * @type {string|null}
+     */
+    this.tierId = tierId;
 
     // L159-162: `if (type.Value == 0) type.Value = 3;` — the legacy rename, kept.
     if (this.type === WEAPON_TYPE.stabbingSword) {
@@ -698,6 +721,11 @@ export class MeleeWeapon extends Tool {
       this.critMultiplier,
       this.type !== WEAPON_TYPE.dagger || !this.isOnSpecial, // triggerMonsterInvincibleTimer
       who,
+      false, // isProjectile
+      // M4 (Q-152): the hit context — the warded flag the Hollowed's immunity gate reads, forwarded
+      // to `takeDamage`'s seventh argument. No `onHit` here: this press path keeps the source's
+      // boolean return; the M4 loot and the per-hit report live in `js/combat/combatResolver.js`.
+      { isWarded: this.isWarded },
     );
     void didDamage; // L1378-1380: `&& type == 2 && PlayUseSounds` → clubhit sound — not ported.
     // L1382-1389: the projectile sweep — projectiles unported.

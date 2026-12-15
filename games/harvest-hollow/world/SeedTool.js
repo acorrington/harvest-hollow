@@ -1,17 +1,19 @@
 /**
- * SeedTool.js — the hotbar's seed slot, and the factory that builds the whole hotbar.
+ * SeedTool.js — the seed slot's old `Tool`-subclass stand-in, kept for `main.js`'s export surface.
  *
- * Sowing stands in for `Game1.tryToPlaceItem` on a seed `Object`: everything about the swing that
- * is not about the item comes from the ported `Tool` base, so this subclass owns only the one line
- * the source does not share — given a tilled tile, put a crop in its dirt.
+ * Milestone 3 moved seeds out of the tool surface entirely: the sowing slot holds a stackable
+ * seed `Item` (`(O)951` turnip seeds at the Autumn boot), and sowing runs through
+ * `Player#sowSeeds` — the instant-use path `Game1.tryToPlaceItem` actually is in the source. The
+ * {@link SeedTool} class below is the history of that move: it stands in for `Game1.tryToPlaceItem`
+ * on a seed `Object` by making the slot a `Tool`, so the sowing shared the swing timer, the facing,
+ * the reach and the charge gate with the other slots. Nothing instantiates it any more (the
+ * `makeHotbar` factory that did is deleted; `Player#restockStartGear` stocks the seed stack), but
+ * the class stays exported because `main.js` lists the shell's classes and the refusals it pins are
+ * the ones `Player#sowSeeds` still answers verbatim.
  *
  * @module world/SeedTool
  */
-import { Tool, Hoe, WateringCan, UPGRADE_TIER } from '../../../js/tools/Tool.js';
-import { Pickaxe } from '../../../js/tools/Pickaxe.js';
-import { Axe } from '../../../js/tools/Axe.js';
-import { MeleeWeapon } from '../../../js/tools/MeleeWeapon.js';
-import { SEED_FOR_TOOL } from '../constants.js';
+import { Tool, UPGRADE_TIER } from '../../../js/tools/Tool.js';
 
 /**
  * Sowing, standing in for `Game1.tryToPlaceItem` on a seed `Object`.
@@ -20,12 +22,14 @@ import { SEED_FOR_TOOL } from '../constants.js';
  * covers, whether the farmer may walk — comes from `Tool`, so this overrides only the one line the source
  * does not share with the other two slots: given a tile, put a crop in its dirt. `HoeDirt.plant` (L522-560)
  * is still the only thing that writes the crop, and it still answers false for an untilled or occupied or
- * out-of-season tile, so nothing here invents a planting rule.
+ * out-of-season tile, so nothing here invents a planting rule — `Player#sowSeeds` answers the same
+ * three refusals verbatim.
  *
  * `instantUse` is what a real seed item would have (Tool.cs L67: "should this tool be used instantly,
  * without a charge or animation window"), and it is the difference the source keeps between sowing and
  * tilling: `Tool.beginUsing` L638-644 ends the hold on the spot, so sowing never pauses the farmer and
- * never charges.
+ * never charges. Milestone 3's item path is that instant use made literal — the slot is a stackable
+ * `Item` now and `pressUseTool` branches it before `beginUsingTool` ever runs.
  */
 class SeedTool extends Tool {
   /** @param {string} seedId the seed item ID, a key of {@link CROP_DATA} @param {string} [name] */
@@ -81,24 +85,4 @@ class SeedTool extends Tool {
   }
 }
 
-/** @returns {Object} a fresh hoe/can/seed/pickaxe/axe/sword set, so `R` and each test get their own tank and charge state. */
-function makeHotbar() {
-  return Object.freeze({
-    hoe: new Hoe(UPGRADE_TIER.stone),
-    can: new WateringCan(UPGRADE_TIER.stone),
-    seeds: new SeedTool(SEED_FOR_TOOL.seeds, 'Parsnip Seeds'),
-    // Stone tier, like the starter tool in the source: tier 0 refuses boulders (Pickaxe.cs L186-190)
-    // and the 672 clump (ResourceClump.cs L198-205), and the refusal toast is the ported behaviour.
-    pickaxe: new Pickaxe(UPGRADE_TIER.stone),
-    // `Axe(toolUpgradeLevel)` (Axe.cs L13) — the axe port's own ctor defaults to stone, matching the
-    // other slots; `additionalPower` stays 0 until a phase ports upgrades (Axe.cs L9).
-    axe: new Axe(UPGRADE_TIER.stone),
-    // Phase 13: slot 6, `Digit6`. `MeleeWeapon()` (MeleeWeapon.cs L128-140) with the task's rusty-sword
-    // stats standing in for the registry (2-5 damage, knockback 1, crit 0.02 ×3 — MeleeWeapon.js L125-140).
-    // The ctor's `game1Random` seam stays null: the swing's scatter rolls ride `GameLocation.damageMonster`'s
-    // `game1Random` (GameLocation.cs L4717+), not the weapon's own.
-    sword: new MeleeWeapon({ name: 'Rusty Sword' }),
-  });
-}
-
-export { SeedTool, makeHotbar };
+export { SeedTool };

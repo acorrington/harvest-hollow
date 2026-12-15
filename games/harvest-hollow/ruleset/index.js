@@ -23,7 +23,8 @@ import { Mine } from '../../../js/locations/Mine.js';
 import { MineShaft } from '../../../js/locations/MineShaft.js';
 import { Object as StObject } from '../../../js/objects/Object.js';
 import { demoThemeRegistry } from './themeRegistry.js';
-import { compileMineTemplate, selectMineTemplate, MINE_ENTRANCE } from './mineLayouts.js';
+import { compileMineTemplate, selectMineTemplate, MINE_ENTRANCE, FINALE_MINE_LEVEL } from './mineLayouts.js';
+import { assignBandOreIds, rollBandMonsterPlan, placeBandMonsters } from '../../../js/monsters/mineMonsterBands.js';
 import { createStardewState, stardewCommands } from './commands.js';
 import { createDebrisItem } from './itemCatalog.js';
 import { stardewSerializer } from './serializer.js';
@@ -119,6 +120,16 @@ export const stardewDemoRuleset = {
      * mirroring MineShaft.cs L2722-2734), compiles it, places the stones, sets `stonesLeftOnThisLevel` to
      * the exact count, records the elevator light spot, runs `findLadder`, and spawns the level's
      * monsters (`populateLevel`, reduced to the GreenSlime seam).
+     *
+     * Milestone 4 Chunk 4: the template path now runs the **floor bands**
+     * (`js/monsters/mineMonsterBands.js`) instead of the GreenSlime spawn. The order is pinned by
+     * the draw-stream contract - every band draw runs BEFORE `populateLevel` consumes the same
+     * seeded `mineRandom` (Q-112): (1) `assignBandOreIds` rewrites the template stones' item ids
+     * before placement; (2) `rollBandMonsterPlan` draws count + tiles + kinds (the finale floor
+     * answers the fixed plan with zero draws); (3) `getMonsterForThisLevel = () => null` silences
+     * the GreenSlime seam while `populateLevel` still runs; (4) `placeBandMonsters` constructs and
+     * places, with no draws. Floor 15 additionally overrides `shouldCreateLadderOnThisLevel` to
+     * `false` - the Finale Chamber is the run's end. The explicit-map path is unchanged.
      * @param {number} level `MineShaft.mineLevel` (MineShaft.cs L363)
      * @param {object|null} [map] a stub map to attach via `setMap`; omitted to compile a template
      * @returns {MineShaft}
@@ -134,6 +145,9 @@ export const stardewDemoRuleset = {
       }
       const compiled = compileMineTemplate(selectMineTemplate(level).rows);
       shaft.setMap(compiled.map);
+      // M4 Chunk 4 step 1: the band reassigns every template stone's item id (one weighted draw per
+      // stone, compiled order) — before `placeTemplateStones` reads the ids (js/monsters/mineMonsterBands.js).
+      assignBandOreIds(shaft, compiled);
       placeTemplateStones(shaft, compiled);
       // `stonesLeftOnThisLevel` (MineShaft.cs L219-229): the count `checkStoneForItems` decrements toward
       // the ladder-down spawn (L3662-3664). The compiled template knows the exact breakable count.
@@ -142,10 +156,25 @@ export const stardewDemoRuleset = {
       // elevator (L3005-3020). The template's `L` marker is the `Utility.findTile(..., 80, ...)` substitute.
       if (compiled.elevatorLightSpot) shaft.ElevatorLightSpot = { ...compiled.elevatorLightSpot };
       shaft.findLadder(); // L832-911: records tileBeneathLadder / tileBeneathElevator from the 115 / 112 tiles
+      // M4 Chunk 4 step 2: the band monster plan — after `findLadder` so `getDistanceFromStart`
+      // reads the real ladder tile, before `populateLevel` so the band draws precede its consumes.
+      const monsterPlan = rollBandMonsterPlan(shaft);
+      // M4 Chunk 4 step 3: silence the GreenSlime seam. The override answers null on every tile, so
+      // `populateLevel`'s monster arm adds nothing (and the special-item roll inside `if (monsterToAdd)`
+      // never fires — Q-133's stream shape is preserved per floor).
+      shaft.getMonsterForThisLevel = () => null;
+      if (level === FINALE_MINE_LEVEL) {
+        // The Finale Chamber is the run's end: no ladder-down (MineShaft.cs L1982-1989's gate, extended).
+        shaft.shouldCreateLadderOnThisLevel = () => false;
+      }
       // Monster spawn pass (Phase 13): `populateLevel` (MineShaft.cs L1321-1666), reduced to the
-      // monster arms — the GreenSlime seam. It runs after `findLadder` so `getDistanceFromStart`
-      // (L4064-4072) reads the real ladder tile, and on a seeded `mineRandom` the pass is deterministic.
+      // monster arms — the GreenSlime seam, silenced above for the band floors. It runs after
+      // `findLadder` so `getDistanceFromStart` (L4064-4072) reads the real ladder tile, and on a
+      // seeded `mineRandom` the pass is deterministic.
       shaft.populateLevel();
+      // M4 Chunk 4 step 4: construct + place the band monsters. No draws — the constructors and
+      // `tryToAddMonster` consume nothing (js/monsters/mineMonsterBands.js docblock).
+      placeBandMonsters(shaft, monsterPlan);
       return shaft;
     },
   },

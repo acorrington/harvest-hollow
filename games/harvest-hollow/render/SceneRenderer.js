@@ -553,9 +553,13 @@ export class SceneRenderer {
       this.queuePaint(sortDepthFor(character), (c) => {
         if (character === options.farmer && typeof options.paintPlayerArt === 'function') {
           options.paintPlayerArt(c, character);
+        } else if (character.isNpc === true && typeof options.paintNpcArt === 'function') {
+          // Milestone 3: the townsfolk — a nominal tag branch BEFORE the monster painter, which gates
+          // on `isMonster` and would answer nothing for them. Self-anchoring, same contract.
+          options.paintNpcArt(c, character);
         } else if (typeof options.paintMonsterArt === 'function') {
           // The monster painter gates on the nominal tag itself (Rule 4 — no cross-port `instanceof`);
-          // a character with no monster art (a future NPC pass) simply paints nothing here.
+          // a character with no monster art simply paints nothing here.
           options.paintMonsterArt(c, character);
         }
         if (debugBoxes) this._paintDebugBox(c, character);

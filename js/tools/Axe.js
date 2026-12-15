@@ -53,7 +53,7 @@
  * @module tools/Axe
  */
 
-import { Tool, UPGRADE_TIER, STANDARD_STAMINA_REDUCTION } from './Tool.js';
+import { Tool, UPGRADE_TIER, M4_TOOL_STAMINA_COST } from './Tool.js';
 
 /**
  * Pixel → tile, the way `x / 64` does it in C#: integer division truncates toward zero, so `-1 / 64`
@@ -137,10 +137,9 @@ export class Axe extends Tool {
     const exhaustion = { exhaustedNow: false, lowWarning: false }; // Farmer.cs L6887-6906
     let staminaUsed = 0;
     if (!this.isEfficient) {
-      // L66-69. `2` is `standardStaminaReduction` (Tool.cs L34), and the foraging level shaves a
-      // tenth per level — `who.foragingLevel` is the ported field (Farmer.js L517), zero until a
-      // phase grants experience. Note there is no `+ 1` here, unlike the pickaxe's formula — Q-122.
-      staminaUsed = STANDARD_STAMINA_REDUCTION * power - (who.foragingLevel ?? 0) * 0.1;
+      // M4 Q-150: flat 2 per swing — the source's `2 * power - foragingLevel/10` formula (Axe.cs L66-69,
+      // no `+ 1`, Q-122) is replaced by the demo's flat cost. The `isEfficient` free swing stays.
+      staminaUsed = M4_TOOL_STAMINA_COST;
       who.stamina -= staminaUsed;
       Object.assign(exhaustion, who.checkForExhaustion?.(who.stamina + staminaUsed) ?? exhaustion); // L6887
     }

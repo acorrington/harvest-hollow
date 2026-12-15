@@ -21,16 +21,18 @@ import { Particles } from '../../engine/Particles.js';
 import { clamp, smoothing } from '../../engine/math.js';
 import { FarmWorld } from './world/FarmWorld.js';
 import { Player } from './world/Player.js';
-import { makeHotbar } from './world/SeedTool.js';
+import { Tool } from '../../js/tools/Tool.js';
+import { buildHollowWorld, HOLLOW_START, PORCH_LANDING, HOLLOW_STATIC_LIGHTS } from './world/hollowWorld.js';
 import {
   SIM_TILE, ART_TILE, PIXEL_ZOOM, VIEW_SCALE, MAP_TILES_X, MAP_TILES_Y,
   ZOOM_STEP, ZOOM_MIN, ZOOM_MAX,
-  DAY_START_MINUTE, DAY_END_MINUTE, SECONDS_PER_DAY, SPAWN,
-  TOOL_ORDER, HOTKEY_CODES, TOOLS, COLORS, cap,
+  DAY_START_MINUTE, DAY_END_MINUTE,
+  AMBER_MINUTE, CURFEW_MINUTE, NIGHTFALL_MINUTE, MIDNIGHT_MINUTE, minutesPerSecond,
+  HOTKEY_CODES, TOOLS, COLORS, cap, SEASON_DISPLAY, TOOL_ORDER,
 } from './constants.js';
 import {
-  paintPlayerArt, paintMonsterArt, paintProp, paintResourceClump, paintStoneObject,
-  paintChest, paintShippingBin, paintTree, paintGrass, nightAmount,
+  paintPlayerArt, paintMonsterArt, paintNpcArt, paintProp, paintResourceClump, paintStoneObject,
+  paintChest, paintShippingBin, paintTree, paintGrass,
 } from './render/painters.js';
 import { createHudLayer } from './render/HudLayer.js';
 import { createOverlayLayer, createTitleLayer } from './render/OverlayLayers.js';
@@ -39,8 +41,14 @@ import { drawEntity } from './render/renderer.js';
 import { paintDebris } from './render/debrisPainters.js';
 import { createDebugPanel } from './render/DebugPanel.js';
 import { createMinePromptOverlay } from './render/MinePromptOverlay.js';
-import { createShopOverlay } from './render/ShopOverlay.js';
+import { createShopOverlay, LANTERN_OIL, countStacks, consumeStacks } from './render/ShopOverlay.js';
 import { createSaveOverlay } from './render/SaveOverlay.js';
+// Milestone 3: the three townsfolk modals — the dialogue card, the NPC counters and the Diner's
+// notice board. Each is a deps-injected factory with the same DOM-safe guard as the rest of the
+// shell's overlays (answers `null` without a `document.body`, headless-safe).
+import { createDialogueOverlay } from './render/DialogueOverlay.js';
+import { createNpcShopOverlay } from './render/NpcShopOverlay.js';
+import { createNoticeBoardOverlay } from './render/NoticeBoardOverlay.js';
 import { createPrecipitationLayer } from './render/PrecipitationLayer.js';
 import { GameSession } from '../../engine/GameSession.js';
 import { SaveManager, createBrowserStorage } from '../../engine/SaveManager.js';
@@ -52,15 +60,61 @@ import { Object as StObject } from '../../js/objects/Object.js';
 import { FACING } from '../../js/characters/Character.js';
 import { Crop } from '../../js/crops/Crop.js';
 import { BOULDER_INDEX } from '../../js/terrain/ResourceClump.js';
+// Milestone 2: the headless lighting math. `HollowClock` owns the day's phase thresholds and the
+// darkness curve, `Lantern` the fuel budget and the on/off latch, `LightRegistry` the per-location
+// lights and the Safe/Exposed query — all three are pure state arithmetic the shell feeds, and the
+// persisted bag rides `session.state.night` (see `ruleset/commands.js` + `ruleset/serializer.js`).
+import { darknessAt, phaseAt, isNight, NIGHT_DARKNESS } from '../../js/lighting/HollowClock.js';
+import {
+  tickLantern, toggleLantern, maybeAutoOn, refillLantern, lanternTier, lanternRadius, lanternRepels,
+  LANTERN_MAX_FUEL, OIL_REFILL,
+} from '../../js/lighting/Lantern.js';
+import { seedStaticLight, placeLight, getSafetyState, lightsFor } from '../../js/lighting/LightRegistry.js';
+// Milestone 4: the headless monster layer — the AI tick loop (`tickMonsters`), the melee swing
+// resolver (`resolveMonsterSwing`, the single combat driver per Q-152), the two outdoor raid
+// archetypes the nightfall seam spawns, and the weapon-type table the sword wrapper replicates.
+import { tickMonsters } from '../../js/monsters/monsterAI.js';
+import { resolveMonsterSwing } from '../../js/combat/combatResolver.js';
+// Milestone 4 (Chunk 5): the Cozy Fail State resolver — one headless `resolveCozyFail` both fail
+// triggers route through (0 HP and the 2:00 AM pass-out). It applies the penalty and the rescue
+// heal; the wake (porch warp, 50/100 stamina) is the shell's `beginSleep`, fed `wakeStamina`.
+import { resolveCozyFail } from '../../js/monsters/cozyFail.js';
+import { BlightCrawler } from '../../js/characters/BlightCrawler.js';
+import { WispLure } from '../../js/characters/WispLure.js';
+import { WEAPON_TYPE } from '../../js/tools/MeleeWeapon.js';
+// Milestone 3: the Autumn boot date — `new WorldDate(1, 2, 1)` is Fall 1, Year 1 (season index 2).
+import { WorldDate } from '../../js/calendar/WorldDate.js';
+// Milestone 3: the townsfolk, their three-state routines and the errand bag — all headless. The
+// shell reads the frozen tables (`TOWNSFOLK`/`TOWNSFOLK_IDS`), the routine machine (`routineAt` —
+// "where is this NPC at this minute") and the errand manager (`createErrandState` for the KeyR
+// reset, `hasPerk`/`perkLights` for the notice board's perks). `doorLockMinute` is the curfew
+// gate's own arithmetic, shared verbatim with commands.js's `WARP_LOCATION` so a locked door and
+// its knock dialogue never disagree.
+import { TOWNSFOLK, TOWNSFOLK_IDS, doorLockMinute } from '../../js/npcs/townsfolkData.js';
+import { routineAt } from '../../js/npcs/NpcRoutine.js';
+import { createErrandState, hasPerk, perkLights } from '../../js/errands/ErrandManager.js';
 
 // The Mine lobby's landing tile: the open tile under the entrance's U ladder, facing DOWN toward
 // the hall. Both warp legs use it — `KeyM` walking in and `tryInteract`'s entrance branch — so a
 // template change moves one constant instead of two dispatch sites.
 const MINE_LOBBY_LANDING = { key: 'Mine', x: 14, y: 3, facing: FACING.DOWN };
 
+// The crafted torch's qualified id — the same `(O)93` the recipe's output field carries (game.js's
+// crafting content block cites Torch.cs L31). `KeyG` spends one carried torch to plant a registry
+// light, so the count and the spend read the id from one place.
+const TORCH_ITEM_ID = '(O)93';
+
 export function registerGame(engine) {
+  // Milestone 3: the run boots in Autumn — the Hollow's short farming season. `GameLocation.season`
+  // defaults to Spring, and `generate()`'s starter plot sows `SEED_FOR_TOOL.seeds` (the fall turnip,
+  // '951') through `HoeDirt.plant`, which refuses an out-of-season seed — so the boot season lands on
+  // the farm BEFORE the plot is sown. The mine and the hollow zones get the same seed right after the
+  // session exists (the loop below); `ADVANCE_DAY` mirrors `state.date` onto every location from then
+  // on, and the serializer re-syncs them from the saved date on load.
   /** @type {FarmWorld} */
-  const world = new FarmWorld().generate();
+  const world = new FarmWorld();
+  world.season = 'fall';
+  world.generate();
   const camera = new Camera({
     pixelZoom: PIXEL_ZOOM,
     // Fallback bounds = the farm's own pixel extent; `registerGame` re-points `camera.bounds`
@@ -69,11 +123,11 @@ export function registerGame(engine) {
   });
   const player = new Player(world, camera);
   // Phase 14: the farmer is the canonical wallet (`Farmer.money`, Farmer.cs L1989-2013). Attaching
-  // him to the world adopts its 120g seed through `addUnearnedMoney` (L2036-2039 — the unearned
-  // bypass, so the seed never counts toward `totalMoneyEarned`), and `world.coins` becomes a
-  // forwarding accessor onto his wallet from here on (FarmWorld.js). The session's `farmer` below is
-  // the same instance, so `ADVANCE_DAY`'s `farmer.dayupdate()` upgrade countdown and the HUD's
-  // money read are one farmer.
+  // him to the world adopts its 50g seed (Milestone 3's fresh-run purse) through `addUnearnedMoney`
+  // (L2036-2039 — the unearned bypass, so the seed never counts toward `totalMoneyEarned`), and
+  // `world.coins` becomes a forwarding accessor onto his wallet from here on (FarmWorld.js). The
+  // session's `farmer` below is the same instance, so `ADVANCE_DAY`'s `farmer.dayupdate()` upgrade
+  // countdown and the HUD's money read are one farmer.
   world.farmer = player;
   const particles = new Particles();
   const game = { engine, world, player, camera, particles };
@@ -102,6 +156,13 @@ export function registerGame(engine) {
   // -------------------------------------------------------------------------
   const mine = stardewDemoRuleset.factories.createMine();
 
+  // Milestone 1: the hollow world — four outdoor zones, five enterable interiors and the highway
+  // loop warp, built as procedural tile/building stubs beside the farm and the mine. The terrain
+  // bake is browser-only (`bakeTerrain` is guarded on `document` inside, the `stubMap.js` contract),
+  // so the headless suites build the graph without painting a single tile.
+  const hollow = buildHollowWorld();
+  for (const loc of hollow.locations.values()) loc.bakeTerrain();
+
   // Phase 15: the persistence layer. One versioned SaveManager for this namespace, backed by
   // `localStorage` when it is usable (write-probed; private mode falls back to the in-memory
   // map silently) and by a fresh MemoryStorage when it is not. The manager is infrastructure,
@@ -112,17 +173,40 @@ export function registerGame(engine) {
     version: SAVE_GAME_VERSION,
   });
 
+  // Milestone 1: the hollow zones register beside the farm and the mine, and the run starts on the
+  // Homestead. `'Farm'` stays registered — the serializer reads `farmer.world` (the FarmWorld
+  // instance), not `locations.get('Farm')`, and the existing suites pin the farm's keys — but the
+  // boot warp below is what actually lands the farmer, because `activeLocationKey` alone does not
+  // re-member him: the Player was built on the farm and added to `world.characters` (L185), and
+  // only a `WARP_LOCATION` moves that membership into the active location's character map.
   const session = new GameSession({
     ruleset: stardewDemoRuleset,
     locations: new Map([
       ['Farm', world],
       ['Mine', mine],
+      ...hollow.locations,
     ]),
-    activeLocationKey: 'Farm',
+    activeLocationKey: 'Homestead',
     farmer: player,
     rng: null,
+    // Milestone 3: Autumn, Year 1 — the Hollow's boot date. `createStardewState` honors a `date`
+    // option (`date ?? new WorldDate()`, commands.js L125) and GameSession hands its options to the
+    // factory verbatim, so the calendar starts on Fall 1 without touching the factory's Spring
+    // default (the suites pin that). `state.day` seeds off the date's own day (L149), and the
+    // serializer round-trips `state.date` — a saved Autumn run loads back into Autumn.
+    date: new WorldDate(1, 2, 1),
     saveManager: saves,
   });
+
+  // Milestone 3: seed the boot season onto every registered location. `state.date` is Autumn 1 Y1
+  // (the `date` option above), but `GameLocation.season` defaults to Spring (GameLocation.js L373)
+  // and the HUD reads `world.season` directly (HudLayer.js). The farm was seeded before `generate()`
+  // sowed its starter plot; the mine and the hollow zones are seeded here. `ADVANCE_DAY` mirrors
+  // `date.seasonKey` onto the same locations from the first rollover on (commands.js), so this loop
+  // only covers the boot frames.
+  for (const loc of session.locations.values()) {
+    loc.season = 'fall';
+  }
 
   // Step 4 seam (collision): `Farmer.collides` is a rebindable instance field, called as
   // `this.collides(box, this)` (Farmer.js L1147), so the session's active location is wired in here —
@@ -130,6 +214,111 @@ export function registerGame(engine) {
   // with the location he stands on. The farm stands in while nothing is active (a day rolled over
   // inside a cleared shaft before the warp-home lands), so the probe never reads null.
   player.collides = (box, farmer) => (session.activeLocation ?? world).isCollidingPosition(box, farmer);
+
+  // Milestone 2+3: seed/rebuild the world's NON-PLACED lights — the four statics (the two lit
+  // Beacons, the Crossroads streetlamp, the farmhouse porch) plus any perk streetlamps the errand
+  // bag has earned (Roadside Lamps). They are world furniture, not save data: the serializer
+  // stores only placed lights, and every reset path (boot, KeyR, SNAPSHOT_IMPORTED) runs through
+  // this one helper — filter out the non-placed lights, then re-seed the statics + the current
+  // errand bag's lamps — so a stale run's lamps can never leak into a fresh one, and a loaded
+  // save's perks re-light exactly the lamps their bag earned. `seedStaticLight` is idempotent per
+  // `locationKey|kind|x|y`, so a double seed cannot duplicate a light.
+  function rebuildWorldLights() {
+    const registry = session.state.night.lightRegistry;
+    if (registry == null) return;
+    registry.lights = registry.lights.filter((light) => light.placed === true);
+    for (const light of HOLLOW_STATIC_LIGHTS) {
+      seedStaticLight(registry, light.key, light.x, light.y, light.kind, light.radius);
+    }
+    for (const lamp of perkLights(session.state.errands)) {
+      seedStaticLight(registry, lamp.key, lamp.x, lamp.y, lamp.kind, lamp.radius);
+    }
+  }
+  rebuildWorldLights();
+
+  // -------------------------------------------------------------------------
+  // Milestone 3: the townsfolk — four lean actor shells, parked by the clock.
+  //
+  // The actors are plain objects, not a class: the renderer's actor pass reads the nominal tags
+  // (`isNpc === true`, `portrait`, `position`, `tileSize`, `name`, `nearby` — paintNpcArt), the
+  // depth sort falls through to `position.y` (SceneRenderer.sortDepthFor), and `updateCharacters`
+  // finds no `update` method and skips them (GameLocation.js L2776's `character.update?.()`). The
+  // only behaviour is {@link parkTownsfolk}: every clock tick moves each actor between locations
+  // through `addCharacter`/`removeCharacter` (the character-map seams that keep `currentLocation`
+  // honest) and rewrites its tile position from `routineAt` — "where is this NPC at this minute".
+  // The dialogue state behind them lives in `session.state.npcs` (persisted); these shells are
+  // ephemeral, so a load never restores them — the next tick re-parks them.
+  // -------------------------------------------------------------------------
+  /** @type {{ [id: string]: object }} one actor per townsfolk id */
+  const npcActors = {};
+  for (const id of TOWNSFOLK_IDS) {
+    const npc = TOWNSFOLK[id];
+    npcActors[id] = {
+      isNpc: true,
+      npcId: id,
+      portrait: npc.portrait,
+      name: npc.name,
+      // Sim pixels (the painter's space); the tile anchors are the routine table's own.
+      position: { x: npc.routine.work.tile.x * SIM_TILE, y: npc.routine.work.tile.y * SIM_TILE },
+      tileSize: SIM_TILE,
+      nearby: false, // the name tag: set by `parkTownsfolk` within three tiles of the farmer
+      currentLocation: null, // the seam `addCharacter`/`removeCharacter` maintain ('currentLocation' in character)
+      _parkedAt: null, // the location key this actor currently lives in
+    };
+  }
+
+  /**
+   * Parks every townsfolk actor at the tile its routine says it belongs at this minute: `work`
+   * (morning), `errand` (midday, the Crossroads) or `indoor` (evening, behind the locked door).
+   * An actor whose anchor moved locations leaves the old character map (`removeCharacter` nulls
+   * `currentLocation`) and joins the new one (`addCharacter` re-sets it); the position and the
+   * `nearby` tag follow. Out-of-range minutes answer `'indoor'` ({@link routineAt}), so a 2 AM
+   * clock parks everyone at home.
+   */
+  function parkTownsfolk() {
+    const minute = world.clock;
+    const ptx = player.tilePoint.x;
+    const pty = player.tilePoint.y;
+    for (const id of TOWNSFOLK_IDS) {
+      const actor = npcActors[id];
+      const spot = routineAt(TOWNSFOLK[id], minute);
+      const loc = session.locations.get(spot.location);
+      if (loc == null) continue; // an unregistered anchor would orphan the actor — skip it
+      if (actor._parkedAt !== spot.location) {
+        if (actor._parkedAt != null) session.locations.get(actor._parkedAt)?.removeCharacter(actor);
+        loc.addCharacter(actor);
+        actor._parkedAt = spot.location;
+      }
+      actor.position.x = spot.tile.x * SIM_TILE;
+      actor.position.y = spot.tile.y * SIM_TILE;
+      // The proximity tag is visual-only (painters.js highlights nearby actors), so it must also
+      // check the LOCATION, not just the tile: two anchors in different locations can share tile
+      // coordinates, and a farmer standing at (6,4) on the Farm should never see the Diner's Marge
+      // light up from her (6,4) anchor across town.
+      actor.nearby = spot.location === session.activeLocationKey
+        && Math.max(Math.abs(ptx - spot.tile.x), Math.abs(pty - spot.tile.y)) <= 3;
+    }
+  }
+
+  parkTownsfolk(); // seed the morning anchors once; the `time` system re-parks every tick
+
+  // Milestone 3: the beacon tracker — the seeded beacons (the statics of kind `'beacon'`) and the
+  // proximity answer both the HUD tracker and the dialogue selector's `nearBeacon` context read.
+  // Radius units are tiles — the same `Math.hypot(light.x - x, light.y - y)` vs `light.radius`
+  // comparison `getSafetyState` runs (LightRegistry.js L241-242).
+  const BEACON_LIGHTS = HOLLOW_STATIC_LIGHTS.filter((light) => light.kind === 'beacon');
+
+  /** @returns {boolean} true when the farmer stands within a beacon's radius on its own location */
+  function beaconNear() {
+    const key = session.activeLocationKey;
+    const tx = player.tilePoint.x;
+    const ty = player.tilePoint.y;
+    for (const b of BEACON_LIGHTS) {
+      if (b.key !== key) continue;
+      if (Math.hypot(b.x - tx, b.y - ty) <= b.radius) return true;
+    }
+    return false;
+  }
 
   const debugPanel = createDebugPanel({ engine, session });
 
@@ -226,6 +415,13 @@ export function registerGame(engine) {
       minePrompt?.close();
       shopOverlay?.close();
       saveOverlay?.close();
+      // Milestone 3: the three townsfolk modals close first too — each resumes its own pause
+      // reason ('dialogue' / 'prompt'), so a load can never land under an open card or counter.
+      // The parked actors need no restore: they are ephemeral shell shells, and the next `time`
+      // tick re-parks them off the restored clock.
+      dialogueOverlay?.close();
+      npcShopOverlay?.close();
+      noticeBoardOverlay?.close();
       if (state.screen === 'title') {
         state.screen = 'playing';
         state.swallowUsePress = true;
@@ -239,11 +435,43 @@ export function registerGame(engine) {
       state.readyToHarvest = 0;
       state.exhaustionTold = false;
       state.lowEnergyTold = false;
+      // Milestone 3: a load is a fresh slate for the shell-owned transients — the Dusk Tonic's
+      // timer and its stat go together (neither is persisted), and the lights rebuild off the
+      // RESTORED errand bag: deserialize leaves the live session's non-placed lights (statics +
+      // the CURRENT run's perk lamps) in place, so a cross-run load would otherwise keep lamps
+      // the save's bag never earned — or drop lamps the save's bag did.
+      state.speedBoostMinutesLeft = 0;
+      player.addedSpeed = 0;
+      rebuildWorldLights();
       if (typeof session.state.date?.dayOfMonth === 'number') world.day = session.state.date.dayOfMonth;
       // The serializer restores the saved minute-of-day; this only guards a payload that
       // carried no clock (a world that never ticked) so the HUD never reads a non-number.
       if (typeof world.clock !== 'number') world.clock = DAY_START_MINUTE;
+      // Milestone 2: re-sync the phase edge-detector off the restored clock so the load never rings a
+      // bell the farmer was already under, and drop the curfew toast latch (a fresh location).
+      state.phase = phaseAt(world.clock);
+      state.refusedToastKey = null;
+      // Milestone 4: the fail-state transients never serialize — a stale `pendingFail` latch
+      // would block the next real fail through its never-double guard, and the resist-toast
+      // cooldown must not outlive the session that set it.
+      state.pendingFail = null;
+      state.resistToastCd = 0;
+      // Milestone 4: monsters are never serialized, but the live locations keep whatever the
+      // pre-load session held — a load into a night that still had a raid party would keep the
+      // stale monsters. The raid tag clears them; the mine's band monsters carry no tag.
+      despawnNightThreats();
       toast('Save loaded.');
+      return;
+    }
+    if (event.type === 'WARP_REFUSED') {
+      // Milestone 2: the curfew bell's answer. The step-on warp re-fires every frame a farmer stands
+      // on a locked door tile, so the toast latches on the refused key — one line per door per visit —
+      // and the WARPED arm below clears the latch on the next successful warp. The farmer simply stays
+      // on the doorstep; the door opens at dawn (ADVANCE_DAY unlocks nothing — `isCurfew` is the clock's
+      // own answer, and the morning minute clears it).
+      if (state.refusedToastKey === event.key) return;
+      state.refusedToastKey = event.key;
+      toast('Locked — the curfew bell has rung. The town doors open at dawn.');
       return;
     }
     if (
@@ -252,6 +480,7 @@ export function registerGame(engine) {
       event.type === 'LOCATION_SWITCHED' ||
       event.type === 'MINE_LEVEL_GENERATED'
     ) {
+      state.refusedToastKey = null; // Milestone 2: a successful warp re-arms the curfew toast
       camera.snapTo(player, engine.view);
       particles.clear();
       // Phase 11.5: a shaft entered for the first time is built lazily by the ruleset factory
@@ -288,12 +517,43 @@ export function registerGame(engine) {
     hover: { tx: -1, ty: -1, valid: false },
     toast: '',
     toastLife: 0,
+    // Milestone 4: the Hollowed-resist toast's cooldown, in real seconds. A non-warded sword
+    // bounces off a Hollowed on EVERY swing; the toast fires once per cooldown window so a
+    // sustained swing never spams the line. The `monsters` system decays it.
+    resistToastCd: 0,
+    // Milestone 4 (Chunk 5): the Cozy Fail State's once-per-event guard. Set to the trigger reason
+    // ('downed' | 'passOut') the moment a fail resolves, so a second trigger in the same frame (or
+    // before the wake lands) can never apply the penalty twice; cleared on the fail wake. Runtime-only
+    // (like `drift`/`phase`) — never serialized, so a save/load always starts un-pended.
+    pendingFail: null,
+    // Milestone 2: the night's time accumulator — real seconds of unpaused play, advanced by the
+    // time system. The fog bands and the flickering lantern glow read it for their drift; freezing
+    // with the engine (the time system skips a sleeping night) is the honest behaviour for both.
+    drift: 0,
+    // Milestone 2: the curfew refusal latch — the location key the last `WARP_REFUSED` toasted for,
+    // cleared on the next successful warp (see the `WARP_REFUSED`/`WARPED` listener arms above).
+    refusedToastKey: null,
+    // Milestone 2: the day's phase the time system last toasted for (`'day'` at boot — the clock starts
+    // at dawn). A phase *change* fires the bell toast once; this is the edge-detector, not a source of
+    // truth — `phaseAt(world.clock)` is. A loaded save re-syncs it (SNAPSHOT_IMPORTED) so the load never
+    // toasts a phase the farmer was already in.
+    phase: 'day',
+    // Milestone 3: the Dusk Tonic's speed-boost countdown, in in-game minutes. The time system
+    // decays it against the clock tick and zeroes `player.addedSpeed` when it runs out — the
+    // stat is the Character speed-formula term the walk pass never clears, so the timer is what
+    // takes the boost back away. Not persisted: a save/load drops the boost (runtime-only state,
+    // like `drift` and `phase`), and `Player.reset` zeroes the stat itself.
+    speedBoostMinutesLeft: 0,
     readyToHarvest: 0,
     // The two messages `Farmer.checkForExhaustion` raises are once-per-day in the source (its `exhausted`
     // latch, L6902-6905, and a warning whose 15-point window you only cross once). The farmer owns the
     // latching; these two flags only stop the toast queue from repeating the same line every swing.
     exhaustionTold: false,
     lowEnergyTold: false,
+    // Milestone 3: the `[E]` prompt the work system's per-tick scan writes — a townsfolk within a
+    // tile of the farmer, or the Diner's notice board under the faced tile. The HUD prints nothing
+    // while it is empty, and every frame clears it first, so a stale line never lingers.
+    promptText: '',
   };
 
   camera.snapTo(player, engine.view);
@@ -353,6 +613,18 @@ export function registerGame(engine) {
   world.createDebrisItem = createDebrisItem;
   world.onDebrisCollected = onDebrisCollected;
   mine.onDebrisCollected = onDebrisCollected; // `createDebrisItem` already came from the factory
+
+  // Milestone 1 boot: the session starts on `activeLocationKey: 'Homestead'`, but the farmer was
+  // built on the farm and added to `world.characters` above — the key alone does not re-member him,
+  // and without membership the Homestead tick never drives him. One atomic `WARP_LOCATION` to
+  // `HOLLOW_START` moves the character map (the `WARPED` listener above snaps the camera and
+  // re-syncs the viewport), then the stale farm membership is spliced out *directly* — not via
+  // `removeCharacter`, which would null `currentLocation` — so he belongs to exactly one location's
+  // character list. Without the splice, a later Homestead -> Farm warp would hit `addCharacter`'s
+  // already-present skip (GameLocation.js L1984) and leave `currentLocation` null.
+  session.dispatch({ type: 'WARP_LOCATION', ...HOLLOW_START });
+  const bootFarmAt = world.characters.indexOf(player);
+  if (bootFarmAt >= 0) world.characters.splice(bootFarmAt, 1);
 
   // Where a chest's items go — the world's `onItemTaken` hook, which `generate()` wires every chest
   // through. The source's hand-off is `addItemByMenuIfNecessaryElseHoldUp` (Chest.cs L698, L816):
@@ -457,12 +729,16 @@ export function registerGame(engine) {
     state.swallowUsePress = false;
     state.toast = '';
     state.toastLife = 0;
-    // The mine prompt, the blacksmith and the save menu are modals over the scene: returning to
-    // the title with any open would leave the card visible and its key listener swallowing the
-    // title's keys until Esc. Close all three first.
+    // The mine prompt, the blacksmith, the save menu and the three townsfolk modals are over the
+    // scene: returning to the title with any open would leave the card visible and its key listener
+    // swallowing the title's keys until Esc. Close all of them first (each resumes its own pause
+    // reason).
     minePrompt?.close();
     shopOverlay?.close();
     saveOverlay?.close();
+    dialogueOverlay?.close();
+    npcShopOverlay?.close();
+    noticeBoardOverlay?.close();
     engine.pause('title');
     return true;
   };
@@ -482,7 +758,7 @@ export function registerGame(engine) {
     engine.gameMode = GameEngine.GameMode.Playing;
     // A key consumed above never reaches the polling Sets, but the engine's own pointer listener has
     // already recorded a click before any of this runs, so the click path needs the pardon below.
-    toast(`${cap(world.season)} ${world.day}. The farm is yours.`);
+    toast(`${SEASON_DISPLAY[world.season] ?? cap(world.season)} ${world.day}. The farm is yours.`);
     return true;
   };
 
@@ -557,6 +833,34 @@ export function registerGame(engine) {
   // site optional-chains.
   const saveOverlay = createSaveOverlay({ engine, session, toast });
 
+  // Milestone 3: the three townsfolk modals — created after the save menu and BEFORE the hotkey
+  // listener, so the fold order is: mine prompt -> title -> shop -> save -> dialogue -> npc shop ->
+  // notice board -> hotkeys. Each swallows every key while open (the hotkeys never see them) and
+  // holds the engine paused — the dialogue card under `'dialogue'`, the two counters under
+  // `'prompt'` — so the world freezes behind the card. DOM-safe like the rest: answers `null`
+  // without a `document.body`, and every call site optional-chains.
+  //
+  // The notice board's perk hook seeds a completed errand's lights into the registry through the
+  // same idempotent seam `rebuildWorldLights` uses — `perkLights` reads the persisted bag (the row
+  // already completed the errand when `onPerk` fires), so the Roadside Lamps streetlamps land
+  // exactly once. The toast counts only NEWLY seeded lamps: a save loaded with the perk already
+  // earned re-seeds nothing (the helper above already seeded them), so the streetlamp line stays
+  // quiet while the `lateNightKitchen` toast — pure flavour, no lamp — always fires.
+  function onPerk(perkId) {
+    const registry = session.state.night.lightRegistry;
+    const before = registry.lights.length;
+    for (const lamp of perkLights(session.state.errands)) {
+      seedStaticLight(registry, lamp.key, lamp.x, lamp.y, lamp.kind, lamp.radius);
+    }
+    const added = registry.lights.length - before;
+    if (perkId === 'lateNightKitchen') toast("Marge keeps the Diner's door open an hour past the bell.");
+    else if (added > 0) toast('Streetlamps sputter alight — the road to the crossroads holds the dark back.');
+  }
+
+  const dialogueOverlay = createDialogueOverlay({ engine, session });
+  const npcShopOverlay = createNpcShopOverlay({ engine, session, toast });
+  const noticeBoardOverlay = createNoticeBoardOverlay({ engine, session, toast, onPerk });
+
   if (engine.canvas && typeof engine.canvas.addEventListener === 'function') {
     // `pointerdown`, not `click`: the click event arrives after the pointerup, which the engine has
     // already turned into a tool release, so waiting for it would start the game one frame late and
@@ -565,6 +869,212 @@ export function registerGame(engine) {
     engine.canvas.addEventListener('pointerdown', (event) => {
       if (state.screen === 'title' && (event.button ?? 0) === 0) startPlaying();
     });
+  }
+
+  /**
+   * Milestone 2: the shared warp dispatch. The step-on warp table, `tryInteract`'s door branch and
+   * the highway loop's fade schedule all run the same atomic `WARP_LOCATION`, so the curfew gate
+   * (commands.js) answers all three identically: a town interior locked after 18:00 refuses — no
+   * move, no switch, no `WARPED` — emits `WARP_REFUSED` (the listener toasts, once per door per
+   * visit) and answers `false`. The serializer's load-time re-dispatch is the one caller that
+   * bypasses the gate (`bypassCurfew: true` — a save taken at midnight must still load); this
+   * helper never does, so a loaded farmer re-lands exactly where the save put him.
+   *
+   * @param {{ key: string, x: number, y: number, facing?: number }} spec the warp's landing
+   * @returns {boolean} true when the warp ran; false when the curfew refused it
+   */
+  function dispatchWarp(spec) {
+    return session.dispatch({ type: 'WARP_LOCATION', key: spec.key, x: spec.x, y: spec.y, facing: spec.facing });
+  }
+
+  /**
+   * Milestone 2: whether a location is a cave — dark at every hour, the reason a lantern matters
+   * underground at noon. The Mine lobby and every generated shaft (`UndergroundMine\d+`) are dark;
+   * the farm, the town interiors and the outdoor zones are not (the zones go dark on the clock, not
+   * on the key). The light layer reads this to floor the darkness, and the HUD badge passes it to
+   * `getSafetyState` as `dark`.
+   * @param {string} key the location key
+   * @returns {boolean}
+   */
+  function isDarkLocation(key) {
+    return key === 'Mine' || /^UndergroundMine\d+$/.test(key);
+  }
+
+  // -------------------------------------------------------------------------
+  // Milestone 4: the monster seams — the AI tick feed, the sword combat driver and the
+  // outdoor night raid.
+  //
+  // The sim owns every monster decision (the archetypes in `js/characters/`, the tick loop in
+  // `js/monsters/monsterAI.js`, the swing sweep in `js/combat/combatResolver.js`); the shell owns
+  // only the three seams below: feed the tick the world context it needs, wrap the held sword's
+  // press path so the resolver is the SINGLE combat driver (Q-152), and spawn the night raid on
+  // the phase edge. Nothing here decides a hit, a snuff or a blight — the headless layers do,
+  // and the shell only paints the answer.
+  // -------------------------------------------------------------------------
+
+  /** The kill-burst palette per archetype, read by the sword wrapper's feedback arm. */
+  const KILL_BURST_COLORS = Object.freeze({
+    blightCrawler: COLORS.crawlerBody,
+    wispLure: COLORS.wispGlow,
+    hollowed: COLORS.hollowedEye,
+    deepDweller: COLORS.dwellerBody,
+  });
+
+  /**
+   * M4 (Q-152): make the resolver the single combat driver for one sword instance. The ported
+   * `MeleeWeapon.doDamage` ends in its own `location.damageMonster` call; the demo replaces that
+   * arm wholesale — the wrapper replicates the bookkeeping `doDamage` does BEFORE the sweep
+   * (L673-687: `isOnSpecial`, the non-club `doFunction` beat, `lastUser`, `mostRecentArea` — the
+   * area `GameLocation.hitWithWeapon` reads for animals, L1942) and then delegates the sweep to
+   * {@link resolveMonsterSwing}, which drives the same `damageMonster` through the hit context
+   * (`isWarded` for the Hollowed's gate, `onHit` for the per-hit report) and rolls the M4 loot.
+   * The original `damageMonster` call must NOT also run: the wrapper REPLACES the arm, so a swing
+   * lands once, from the resolver, and never double-lands.
+   *
+   * Idempotent per instance (`_m4Wired`): every press re-checks, a sword is wrapped once, and the
+   * Chunk-5 forge swap mints a NEW instance — which simply gets wrapped on its next press.
+   *
+   * @param {object} weapon the held sword (`toolType === 'MeleeWeapon'`)
+   */
+  function wireSwordDriver(weapon) {
+    if (weapon._m4Wired === true) return;
+    weapon._m4Wired = true;
+    weapon.doDamage = (location, x, y, facingDirection, power, who) => {
+      // The bookkeeping the ported `doDamage` does before its sweep (L673-687), verbatim.
+      weapon.isOnSpecial = false; // L673
+      if (weapon.type !== WEAPON_TYPE.club) {
+        weapon.doFunction(location, x, y, power, who); // L674-676: `base.DoFunction`
+      }
+      weapon.lastUser = who; // L677
+      const wielderBox = who.getBoundingBox();
+      const { area: areaOfEffect } = weapon.getAreaOfEffect(
+        x,
+        y,
+        facingDirection,
+        wielderBox,
+        who.currentAnimationIndex, // inert at -1, so the base path only
+        who.currentLocation?.tileSize ?? 64, // the resolver's SOURCE_TILE_SIZE fallback
+      );
+      weapon.mostRecentArea = areaOfEffect; // L687 — `hitWithWeapon` reads it
+      // The sweep: the resolver's, with the warded flag and the hit collector. The drops shed
+      // through the location's `spawnObjectDebris` (every registered location carries it).
+      const report = resolveMonsterSwing(location, weapon, who, { x, y, facingDirection });
+      // Shell feedback — particles, shake, and the two lines the player needs. Nothing here
+      // changes a monster's state; the report is the read-only answer the sweep already gave.
+      if (report.killed.length > 0) {
+        for (const monster of report.killed) {
+          const color = KILL_BURST_COLORS[monster.archetype] ?? COLORS.rockHi;
+          particles.burst(monster.position.x + 32, monster.position.y + 32, color, 10, 42);
+        }
+        camera.shake = Math.max(camera.shake, 0.9);
+        if (report.killed.some((m) => m.archetype === 'hollowed')) {
+          toast('The Hollowed falls — the warded blade was the only key.');
+        }
+      }
+      if (report.dealt === 0 && report.resisted.length > 0 && state.resistToastCd <= 0) {
+        toast('Your blade glances off — only a Warded sword can end the Hollowed.');
+        state.resistToastCd = 4;
+      }
+    };
+  }
+
+  /**
+   * M4 (Q-154): the outdoor night raid. On the phase edge INTO nightfall the shell spawns a raid
+   * party — 2 Blight-Crawlers + 1 Wisp-Lure — into the ACTIVE location when it is a surface one
+   * (`isOutdoors === true`: the farm and the hollow zones; the interiors and the mine answer
+   * false/undefined and keep their own monster plans). The farm is the raid's point — unlit crops
+   * and lone torches — but the zones carry placeable torches too, so the seam is location-agnostic
+   * above the surface line.
+   *
+   * Every spawn tile is drawn from the location's seeded rng (never `Math.random` — the raid is
+   * sim-adjacent state) and gated: in-bounds, at least 8 tiles from the farmer, on a tile under NO
+   * light cover (the safe zones the raid must never spawn inside), and clear of solid ground. Up
+   * to 40 draws per monster; a monster that finds no tile simply does not spawn. The raid is
+   * capped at three alive per location, and {@link despawnNightThreats} clears every raid monster
+   * at dawn, on a fresh run (KeyR) and on a load — the `outdoorRaid` tag is shell-owned and marks
+   * exactly these spawns, so the mine's band monsters are never touched.
+   */
+  function spawnNightThreats() {
+    const loc = session.activeLocation ?? world;
+    if (loc.isOutdoors !== true) return; // surface only — the mine has its own band plan
+    const night = session.state.night;
+    if (!night?.lightRegistry) return;
+    const key = session.activeLocationKey;
+    const alive = loc.characters.filter((c) => c.isMonster === true && c.outdoorRaid === true).length;
+    if (alive >= 3) return; // the raid's cap: one party per night, no accumulation
+    const rng = world.game1Random; // the location's seeded bag — the raid is deterministic per save
+    const picked = new Set();
+    for (const monster of [new BlightCrawler(), new BlightCrawler(), new WispLure()]) {
+      for (let attempt = 0; attempt < 40; attempt++) {
+        const tx = rng.Next(loc.width);
+        const ty = rng.Next(loc.height);
+        const mark = `${tx},${ty}`;
+        if (picked.has(mark)) continue;
+        if (!loc.isTileOnMap(tx, ty)) continue;
+        // Keep the distance: a raid spawns out in the dark, never on the farmer's doorstep.
+        const dx = tx - player.tilePoint.x;
+        const dy = ty - player.tilePoint.y;
+        if (dx * dx + dy * dy < 64) continue; // 8 tiles, squared
+        // No lit ground: a tile under ANY cover (porch, streetlamp, a planted torch) is safe
+        // ground, and the raid never spawns inside the light it would have to fight.
+        if (getSafetyState(night.lightRegistry, key, tx, ty, {}).tier !== 'none') continue;
+        // Clear ground: the monster's single-tile box (the ported geometry, x+8/y+16/48x32).
+        const box = { x: tx * loc.tileSize + 8, y: ty * loc.tileSize + 16, width: 48, height: 32 };
+        if (loc.isCollidingPosition(box, player)) continue;
+        monster.setTilePosition(tx, ty);
+        monster.outdoorRaid = true; // the shell's despawn tag — dawn/KeyR/load remove exactly these
+        loc.addCharacter(monster);
+        // Q-158: `setTilePosition` writes the sprite origin without refreshing the lazily cached
+        // `tilePoint`/`standingPixel`, so the placement refreshes the cache like the band seam.
+        monster._refreshCache();
+        picked.add(mark);
+        break;
+      }
+    }
+  }
+
+  /**
+   * M4 (Q-154): clear every outdoor raid monster from every registered location. Called on the
+   * morning callback (the raid ends at dawn), on KeyR (a fresh run has no raid) and on
+   * SNAPSHOT_IMPORTED (monsters are never serialized — a load into a session that still holds a
+   * raid would otherwise keep the stale party). The `outdoorRaid` tag is the whole filter: the
+   * mine's band monsters carry no tag and survive.
+   */
+  function despawnNightThreats() {
+    for (const loc of session.locations.values()) {
+      for (let i = loc.characters.length - 1; i >= 0; i--) {
+        const character = loc.characters[i];
+        if (character.isMonster === true && character.outdoorRaid === true) {
+          loc.removeCharacter(character);
+        }
+      }
+    }
+  }
+
+  /**
+   * The shell's answer to one {@link tickMonsters} event — feedback only, never state. The AI
+   * layer already applied the snuff/blight/lunge; the particles and toasts name what happened.
+   * The `standoff` event stays silent: the Hollowed's halt-and-stare reads on its own.
+   *
+   * @param {object} event one of the tick's structured events (`{ type, monster, tile, ... }`)
+   * @param {object} loc the location the tick ran on (tile → pixel conversion)
+   */
+  function handleMonsterEvent(event, loc) {
+    const cx = event.tile.x * loc.tileSize + loc.tileSize / 2;
+    const cy = event.tile.y * loc.tileSize + loc.tileSize / 2;
+    if (event.type === 'torchSnuffed') {
+      particles.burst(cx, cy, COLORS.torchAsh, 8, 32);
+      toast('A torch was snuffed out — the dark took it.');
+    } else if (event.type === 'cropBlighted') {
+      particles.burst(cx, cy, COLORS.crawlerBody, 6, 30);
+      toast('A blight crawler sickened your crop — its growth slips a day.');
+    } else if (event.type === 'cropDestroyed') {
+      particles.burst(cx, cy, COLORS.crawlerBody, 12, 45);
+      camera.shake = Math.max(camera.shake, 1);
+      toast('The blight crawler destroyed your crop.');
+    } else if (event.type === 'wispLunged') {
+      particles.burst(cx, cy, COLORS.wispGlow, 10, 40);
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -607,17 +1117,28 @@ export function registerGame(engine) {
       case 'Digit3':
       case 'Digit4':
       case 'Digit5':
-      case 'Digit6': {
+      case 'Digit6':
+      case 'Digit7':
+      case 'Digit8': {
         // `Game1.Update` gates its own tool switch on `!player.UsingTool` (Game1.cs L13007), and that is not
         // decoration. `currentTool` is the object the swing in flight will run when its animation reaches the
         // use frame, so changing the hand mid-swing would land a tool different from the one that started.
         // `usingTool` covers both halves of a swing — the charge hold and the animation, which is where
         // `useTool` is still holding it set for the recovery frames.
         if (player.usingTool) return true;
-        // `selectTool` is the only place that writes both halves of the hotbar: `player.tool` is the slot name
-        // the HUD chip and the tests read, `Farmer.currentTool` is what a swing actually runs.
-        player.selectTool(TOOL_ORDER[Number(code.slice(-1)) - 1]);
-        toast(`Holding the ${TOOLS[player.tool].name}.`);
+        // Milestone 3: the hotbar is the unified inventory's slots 0-7, so `selectSlot` writes both
+        // halves — `player.tool` stays the slot name for the six tool slots (the HUD chip and the
+        // tests read it), `Farmer.currentTool` is what a swing actually runs (null for an item slot,
+        // which the press branch uses instantly instead).
+        const index = Number(code.slice(-1)) - 1;
+        const held = player.selectSlot(index);
+        // The toast names what the slot holds: a tool slot reads {@link TOOLS} through `player.tool`
+        // (guarded — a corrupt chip name falls back to the held tool's own name), an item slot reads
+        // the item's own name (the `seeds` slot's `TOOLS` chip name is the slot's default, not what
+        // a swapped stack would say).
+        if (held == null) toast('That slot is empty.');
+        else if (held instanceof Tool) toast(`Holding the ${TOOLS[player.tool]?.name ?? held.name}.`); // audit-ignore-instanceof: host-side slot dispatch on the ported Tool class — tool vs item naming, not cross-port coupling
+        else toast(`Holding ${held.name}.`);
         return true;
       }
       case 'Minus':
@@ -657,7 +1178,7 @@ export function registerGame(engine) {
         // folds first and eats this key (closing itself), so this case only ever runs with the
         // counter closed: `open()` is the whole action. The sleep guard matches KeyR/KeyM — the
         // counter must not fade in over the night.
-        if (state.sleeping) return true;
+        if (state.sleeping || state.fadeTarget !== 0) return true;
         if (!shopOverlay) return false;
         shopOverlay.open();
         return true;
@@ -674,7 +1195,7 @@ export function registerGame(engine) {
         // Guarded like every other raw hotkey: mid-sleep the scheduled rollover owns the day, and a
         // reset here would be swallowed by it (the fade callback still fires and rolls the fresh
         // farm straight into Day 2).
-        if (state.sleeping) return true;
+        if (state.sleeping || state.fadeTarget !== 0) return true;
         // The farmer's own reset comes FIRST: neither `WARP_LOCATION` nor `ADVANCE_DAY` touches the
         // player state — `warpFarmer` only moves the character map, tile and facing, and the
         // stamina/exhaustion recovery lives in `beginSleep`. KeyR is a raw hotkey that can fire
@@ -688,7 +1209,7 @@ export function registerGame(engine) {
         // `farmer.dayupdate` (Game1.cs L7915), so a queued tool would count down on the reset day
         // and finish on Day 1 of a run that never bought it; the XP/levels and the upgraded
         // hotbar would carry into the new run as well. Clear them here, before the rollover —
-        // the stone-tier hotbar rebuild is the shape `Player` boots with (SeedTool.js L85-103),
+        // the stone-tier gear restock is the shape `Player` boots with (`Player#restockStartGear`),
         // and the `player.reset()` below re-selects the hoe off it.
         player.toolBeingUpgraded = null;
         player.daysLeftForToolUpgrade = 0;
@@ -700,7 +1221,10 @@ export function registerGame(engine) {
         player.combatLevel = 0;
         player.luckLevel = 0;
         player.newLevels = []; // Farmer.cs L203
-        player.hotbar = makeHotbar(); // stone tier again
+        // Milestone 3: the unified inventory's starter gear — stone tier again, the seed stack
+        // refilled, slots 6-25 emptied (the old `makeHotbar` rebuilt a whole frozen hotbar object;
+        // the restock writes the live slots, and the compat view reads them through getters).
+        player.restockStartGear();
         player.reset();
         // The session reset goes through the commands, not around them: `world.day = 1` alone used to
         // leave `session.state.day` at the rolled value (the next ADVANCE_DAY jumped the farm's day
@@ -710,11 +1234,12 @@ export function registerGame(engine) {
         // every `UndergroundMine*` location go, the farmer detaches from the deleted shaft, and the
         // active key clears — then the warp home below re-members him on the fresh farm.
         session.dispatch({ type: 'ADVANCE_DAY' });
-        // Phase 14: the rollover above moved the calendar and the weather with it, so a fresh run
-        // goes back to the boot state — Spring 1, Year 1, one day played, the day-one sun forecast,
-        // no flags raised (`totalDays = 0` is Spring 1 Y1, WorldDate.js L177-186).
+        // Phase 14 + Milestone 3: the rollover above moved the calendar and the weather with it, so a
+        // fresh run goes back to the boot state — Autumn (Fall) 1, Year 1, one day played, the day-one
+        // sun forecast, no flags raised. `totalDays = 56` is Fall 1 Y1 — two 28-day seasons past Spring
+        // 1 Y1 (WorldDate.js L177-186) — the same date the session was constructed with.
         const w = session.state;
-        w.date.totalDays = 0;
+        w.date.totalDays = 56;
         w.daysPlayed = 1;
         w.day = 1;
         w.weatherForTomorrow = 'Sun';
@@ -727,10 +1252,11 @@ export function registerGame(engine) {
         w.defaultWeather.weatherForTomorrow = 'Sun';
         w.defaultWeather.monthlyNonRainyDayCount = 0;
         // Mirror the boot weather and season onto every registered location — the ADVANCE_DAY mirror
-        // (commands.js), run backwards to day one.
+        // (commands.js), run backwards to day one. The boot season is Autumn (Milestone 3), so the
+        // mirror lands on 'fall'; `world.generate()` below sows the turnip plot against it.
         for (const loc of session.locations.values()) {
           loc.isRaining = false;
-          loc.season = 'spring';
+          loc.season = 'fall';
         }
         // The source never resets `deepestMineLevel` within a run — it only ever grows (MineShaft.cs
         // L3431) — so a `KeyR` fresh run would otherwise keep the elevator floors already unlocked. A
@@ -738,15 +1264,49 @@ export function registerGame(engine) {
         w.deepestMineLevel = 0;
         world.day = 1;
         world.clock = DAY_START_MINUTE;
-        // Wallet: a fresh run seeds 120g through the unearned bypass (Farmer.cs L2036-2039) so the
-        // seed never counts toward `totalMoneyEarned` — the `money` setter raises it on any increase
-        // (L2003-2006). `world.coins` forwards to the attached farmer, so the assignment below only
-        // keeps the standalone `_coins` fallback in step; the farmer is already at 120 by then, so
-        // the setter's raise guard (`value > previous`) stays quiet.
+        // Milestone 2: a fresh run forgets the night too. The ADVANCE_DAY rollover above snuffed the
+        // lantern and aged the torches, but a new run starts with a full bag and no placed lights —
+        // the statics (porch/streetlamp/beacon) are world furniture and stay. `state.phase` re-syncs
+        // to the fresh dawn so the HUD badge and the time system's bell edge never read a stale night.
+        const night = w.night;
+        if (night) {
+          if (night.lantern) {
+            night.lantern.fuel = LANTERN_MAX_FUEL;
+            night.lantern.isOn = false;
+            night.lantern.autoOnFiredToday = false;
+          }
+          if (night.lightRegistry) {
+            night.lightRegistry.lights = night.lightRegistry.lights.filter((l) => !l.placed);
+          }
+        }
+        // Milestone 3: a fresh run forgets the townsfolk and the board too — the dialogue flags
+        // (`met`/`rotation`, Vance's `taught`) and the errand bag reset to the same empty slate
+        // `createStardewState` seeds (commands.js L208-210). The parked actors re-park off the
+        // fresh clock after the warp home below.
+        w.npcs = Object.fromEntries(TOWNSFOLK_IDS.map((id) => [id, { met: false, rotation: 0 }]));
+        w.errands = createErrandState();
+        // The light rebuild runs AFTER the errand reset above, not at the placed-light filter higher
+        // up: the fresh bag earns no perk lamps, so the helper strips the old run's streetlamps and
+        // re-seeds the four statics the filter above kept. Running it before the reset would re-seed
+        // the OLD run's lamps off the stale bag.
+        rebuildWorldLights();
+        state.phase = phaseAt(world.clock);
+        // Milestone 4: a fresh run has no raid — the night's party (if the reset lands mid-night)
+        // leaves with the old run. The mine's band monsters carry no `outdoorRaid` tag and stay.
+        despawnNightThreats();
+        // Milestone 3: the Dusk Tonic's boost does not survive a fresh run — the timer and the
+        // stat it feeds go back together (`player.reset` above already zeroed `addedSpeed`).
+        state.speedBoostMinutesLeft = 0;
+        // Wallet: a fresh run seeds 50g (Milestone 3's purse) through the unearned bypass
+        // (Farmer.cs L2036-2039) so the seed never counts toward `totalMoneyEarned` — the `money`
+        // setter raises it on any increase (L2003-2006). `world.coins` forwards to the attached
+        // farmer, so the assignment below only keeps the standalone `_coins` fallback in step; the
+        // farmer is already at 50 by then, so the setter's raise guard (`value > previous`) stays
+        // quiet.
         player.money = 0; // setter: a decrease never raises lifetime earnings
         player.totalMoneyEarned = 0; // a fresh run is a new run: lifetime earnings start at zero
-        player.addUnearnedMoney(120); // L2036-2039: the unearned bypass
-        world.coins = 120; // forwards to the farmer (no raise) and syncs the fallback pot
+        player.addUnearnedMoney(50); // L2036-2039: the unearned bypass
+        world.coins = 50; // forwards to the farmer (no raise) and syncs the fallback pot
         world.harvested = 0;
         // A fresh farm starts with an empty bin too: `generate()` rebuilds `buildings`/`shippingBin`
         // but not the farm's shipped-item state, so the shared bin (Farm.cs L100-101) and the
@@ -754,22 +1314,27 @@ export function registerGame(engine) {
         world.sharedShippingBin.clear();
         world.lastItemShipped = null;
         world.generate();
-        // Warp home unconditionally: on the farm this re-centres the spawn and re-members the farmer
-        // (the character map move, Game1.cs L9694-9721); from a mine or shaft it detaches him from
-        // the location the rollover just deleted. `player.reset` above re-centres the tile but touches
-        // no camera, so the `WARPED` listener is what snaps the camera and re-syncs the viewport.
-        session.dispatch({ type: 'WARP_LOCATION', key: 'Farm', x: SPAWN.tx, y: SPAWN.ty });
+        // Warp home unconditionally: Milestone 1 moved the run's home to the Homestead, so this is
+        // the `HOLLOW_START` landing (the character map move, Game1.cs L9694-9721); from a mine,
+        // shaft or zone it detaches him from the location the rollover just deleted. `player.reset`
+        // above re-centres the tile but touches no camera, so the `WARPED` listener snaps it.
+        session.dispatch({ type: 'WARP_LOCATION', ...HOLLOW_START });
+        parkTownsfolk(); // the fresh dawn re-parks every townsfolk at their morning anchor
         particles.clear();
         state.readyToHarvest = 0;
         state.exhaustionTold = false;
         state.lowEnergyTold = false;
+        // Milestone 4: the fail-state transients die with the old run — a stale `pendingFail`
+        // latch would block the next real fail, and the resist-toast cooldown must not outlive it.
+        state.pendingFail = null;
+        state.resistToastCd = 0;
         engine.resume('menu');
         toast('Fresh farm, same seed.');
         return true;
       }
       case 'KeyT': {
         // Debug day rollover. It runs `beginSleep` rather than calling `advanceDay` directly, so the
-        // hotkey goes through the same fade + `freezeControls` + refill path as collapsing at 20:00
+        // hotkey goes through the same fade + `freezeControls` + refill path as the 2:00 AM pass-out
         // (Game1.cs L3925) and there is only one night to keep correct. `resume` first: a scheduled
         // callback does not run while the engine is paused (GameEngine.js L960).
         engine.resume('menu');
@@ -777,24 +1342,20 @@ export function registerGame(engine) {
         return true;
       }
       case 'KeyM': {
-        // Step 5: the Farm <-> Mine toggle. From the entrance hall, M climbs out to the farm and
-        // lands on the tile below the entrance facing up — the same landing the entrance's U arm
-        // warps to (ruleset/commands.js CHECK_ACTION), symmetric with the X arrival below U facing
-        // down. Everywhere else (the farm, or a shaft floor) it walks in: the Mine entrance's open
-        // tile (14, 3) facing DOWN. The entrance column is re-derived each `generate()`
-        // (FarmWorld.js L408-410), so the registered farm is read rather than a seed-specific
-        // column hardcoded. Both legs are one atomic `WARP_LOCATION` (Game1.cs L9694-9721
+        // Step 5: the Mine <-> Hollow toggle. From the entrance hall, M climbs out to the Homestead's
+        // north trail and lands one tile inside the ring opening the X branch warps through. Everywhere
+        // else (a zone, an interior, the farm, or a shaft floor) it walks in: the Mine entrance's open
+        // tile (14, 3) facing DOWN. Both legs are one atomic `WARP_LOCATION` (Game1.cs L9694-9721
         // `warpCharacter`): character-map move, key switch, tile, facing — the camera listener
         // snaps on the `WARPED` it emits.
-        // Mid-sleep the toggle is refused: `beginSleep`'s scheduled callback warps home when the
-        // key is not `'Farm'`, and a warp here would make it see `'Farm'` and skip the spawn
-        // landing — the farmer would wake on the entrance tile instead.
-        if (state.sleeping) return true;
+        // Mid-sleep the toggle is refused: `beginSleep`'s scheduled callback always lands the farmer on
+        // the farmhouse porch when the day rolls, and a warp here would fight that landing mid-fade.
+        if (state.sleeping || state.fadeTarget !== 0) return true;
         if (session.activeLocationKey === 'Mine') {
-          const entrance = world.mineEntranceTile;
-          if (!entrance) return false;
-          session.dispatch({ type: 'WARP_LOCATION', key: 'Farm', x: entrance.x, y: entrance.y + 1, facing: FACING.UP });
-          toast('Back on the farm.');
+          // Milestone 1: the mine's exit lands on the Homestead trail, the walkable grass just inside
+          // the north ring opening (23, 0), facing back down the trail toward the farm.
+          session.dispatch({ type: 'WARP_LOCATION', key: 'Homestead', x: 23, y: 1, facing: FACING.DOWN });
+          toast('Back at the Homestead.');
         } else {
           session.dispatch({ type: 'WARP_LOCATION', ...MINE_LOBBY_LANDING });
           toast('Into the mine.');
@@ -808,7 +1369,7 @@ export function registerGame(engine) {
         // `open()` is the whole action. F5 is the browser's reload key — swallow the default for
         // an unmodified press or the farm dies to a page refresh mid-session.
         if (!event.altKey && !event.ctrlKey && !event.shiftKey && !event.metaKey) event.preventDefault?.();
-        if (state.sleeping) return true;
+        if (state.sleeping || state.fadeTarget !== 0) return true;
         if (!saveOverlay) return false;
         saveOverlay.open();
         return true;
@@ -820,7 +1381,7 @@ export function registerGame(engine) {
         // `SNAPSHOT_IMPORTED` listener does the shell's side effects (overlays, camera, pause).
         // A rejected load (no save, corrupt, wrong version) toasts and leaves the farm untouched.
         if (!event.altKey && !event.ctrlKey && !event.shiftKey && !event.metaKey) event.preventDefault?.();
-        if (state.sleeping) return true;
+        if (state.sleeping || state.fadeTarget !== 0) return true;
         const manager = session.saveManager;
         if (manager == null || typeof manager.load !== 'function') return false;
         try {
@@ -829,6 +1390,100 @@ export function registerGame(engine) {
         } catch (err) {
           toast(err?.message ?? 'No save to load.');
         }
+        return true;
+      }
+      case 'KeyF': {
+        // Milestone 2: the lantern latch. `F` flips the lantern any time of day — night, the dark
+        // Mine, or high noon — and the persisted bag on `session.state.night.lantern` owns the
+        // result; the light layer and the Safe/Exposed badge read it on the next frame. Toggling on
+        // with empty fuel is allowed: the dim 1.0-tile aura is the empty state — it does not repel
+        // (`lanternRepels` decides that headless), so the badge reads Exposed without another light.
+        if (state.sleeping || state.fadeTarget !== 0) return true;
+        const lantern = session.state.night?.lantern;
+        if (!lantern) return false;
+        const on = toggleLantern(lantern);
+        toast(
+          on
+            ? lantern.fuel <= 0
+              ? 'The lantern sputters — an empty stub of a light.'
+              : 'Lantern lit.'
+            : 'Lantern snuffed.',
+        );
+        return true;
+      }
+      case 'KeyG': {
+        // Milestone 2: plant a torch at the facing tile — the demo's one crafted placeable light
+        // (Q-144's counterpart: an item you hold and spend, unlike the ward's chalk). The farmer
+        // pays one carried torch (`(O)93`, the crafted stack — the id the recipe's output field
+        // carries), and the registry's torch burns two nights (`tickPlacedLights` on ADVANCE_DAY).
+        // No torch in the pack, the press answers with the hint instead of placing nothing.
+        if (state.sleeping || state.fadeTarget !== 0) return true;
+        const night = session.state.night;
+        if (!night) return false;
+        if (countStacks(player.items, TORCH_ITEM_ID) <= 0) {
+          toast('You carry no torch — craft one with C (5 stone).');
+          return true;
+        }
+        const tile = player.getToolLocation(null, true); // the facing tile — the same grab a swing reads
+        const tx = Math.trunc(tile.x / player.tileSize);
+        const ty = Math.trunc(tile.y / player.tileSize);
+        // A torch already burning on the facing tile: the pack must not pay for a light that is
+        // already there. `placeLight` dedupes by id, but this check runs BEFORE `consumeStacks` so a
+        // repeat press on a lit tile never wastes a torch (blocker 3's shell half).
+        const lit = night.lightRegistry.lights.some(
+          (l) => l.kind === 'torch' && l.locationKey === session.activeLocationKey && l.x === tx && l.y === ty,
+        );
+        if (lit) {
+          toast('A torch is already burning here.');
+          return true;
+        }
+        consumeStacks(player.items, TORCH_ITEM_ID, 1);
+        placeLight(night.lightRegistry, {
+          locationKey: session.activeLocationKey,
+          kind: 'torch',
+          x: tx,
+          y: ty,
+        });
+        toast('A torch is planted — it will burn two nights.');
+        return true;
+      }
+      case 'KeyH': {
+        // Milestone 2: the chalk ward (Q-144) — the source has no Ward item, so the hotkey is the
+        // whole supply chain: free and instant, the farmer draws the ward in chalk at the facing
+        // tile. The registry's ward is permanent and hard-tier (5.5 tiles, repels); `tickPlacedLights`
+        // never decrements it, and the serializer carries it like any other placed light.
+        if (state.sleeping || state.fadeTarget !== 0) return true;
+        const night = session.state.night;
+        if (!night) return false;
+        const tile = player.getToolLocation(null, true);
+        placeLight(night.lightRegistry, {
+          locationKey: session.activeLocationKey,
+          kind: 'ward',
+          x: Math.trunc(tile.x / player.tileSize),
+          y: Math.trunc(tile.y / player.tileSize),
+        });
+        toast('A chalk ward is drawn at the tile — the dark keeps its distance.');
+        return true;
+      }
+      case 'KeyO': {
+        // Milestone 2: pour the flask — spend a carried Lantern Oil (`(O)441`, the forge's supply
+        // row) for `OIL_REFILL` fuel, capped at the lantern's full tank. The full-tank refusal comes
+        // first so a poured flask is never wasted on a full lantern; the shop's `purchaseOil` is the
+        // only supply, and the lit Beacons are the free one.
+        if (state.sleeping || state.fadeTarget !== 0) return true;
+        const lantern = session.state.night?.lantern;
+        if (!lantern) return false;
+        if (lantern.fuel >= LANTERN_MAX_FUEL) {
+          toast('The lantern is already full.');
+          return true;
+        }
+        if (countStacks(player.items, LANTERN_OIL.qualifiedItemId) <= 0) {
+          toast('No lantern oil in the pack — the forge sells flasks (B).');
+          return true;
+        }
+        consumeStacks(player.items, LANTERN_OIL.qualifiedItemId, 1);
+        const result = refillLantern(lantern, OIL_REFILL);
+        toast(`Lantern oil poured — +${Math.round(result.added)}% fuel.`);
         return true;
       }
       default:
@@ -843,15 +1498,62 @@ export function registerGame(engine) {
   engine.addSystem(
     {
       id: 'time',
-      /** One in-game day per SECONDS_PER_DAY real seconds, pausing with the engine. */
+      /**
+       * Milestone 2: the day clock, the lantern's burn, and the phase bells — one in-game day per
+       * `SECONDS_PER_DAY` real seconds, pausing with the engine. The clock is the single stored minute
+       * (`world.clock`, on the FarmWorld instance); `phaseAt` derives the phase and `darknessAt` the
+       * darkness from it, so nothing about the night is stored except the lantern bag. The lantern burns
+       * every in-game minute it is lit (the Mine is dark at noon to a lit lantern), the 19:30 auto-light
+       * latch fires once per day, and each phase change rings its bell once — the curfew bell (dusk) is
+       * the one the town doors read (commands.js `WARP_LOCATION`), the rest are atmosphere.
+       */
       update(dt) {
         if (state.sleeping) return;
-        const minutesPerSecond = (DAY_END_MINUTE - DAY_START_MINUTE) / SECONDS_PER_DAY;
         world.clock += dt * minutesPerSecond;
+        // Milestone 3: the townsfolk re-park off the fresh clock — four actors, four `routineAt`
+        // lookups, no per-frame work worth skipping. The sleep path returns above and re-parks in
+        // `beginSleep`'s morning callback instead.
+        parkTownsfolk();
+        // Milestone 3: the Dusk Tonic's countdown decays with the same in-game minutes the clock
+        // advances, and the stat the boost lives in (`player.addedSpeed`) goes back to 0 when it
+        // runs out. `paintSwing`'s food branch is the only writer of both.
+        if (state.speedBoostMinutesLeft > 0) {
+          state.speedBoostMinutesLeft -= dt * minutesPerSecond;
+          if (state.speedBoostMinutesLeft <= 0) {
+            state.speedBoostMinutesLeft = 0;
+            player.addedSpeed = 0;
+          }
+        }
+        // Milestone 2: the lantern burns the in-game minutes elapsed while lit.
+        const night = session.state.night;
+        if (night) tickLantern(night.lantern, dt * minutesPerSecond);
+        // Milestone 2: the phase bells — edge-detected so each rings once. `state.phase` re-syncs on a
+        // loaded save (SNAPSHOT_IMPORTED), so a load never rings a bell the farmer was already under.
+        const phase = phaseAt(world.clock);
+        if (phase !== state.phase) {
+          state.phase = phase;
+          if (phase === 'amber') toast('Golden hour — the light turns amber.');
+          else if (phase === 'dusk') toast('The curfew bell rings — the town doors are locked.');
+          else if (phase === 'night') {
+            toast('Nightfall — the dark rolls in, and the fog with it.');
+            // Milestone 4 (Q-154): the outdoor raid spawns on the night edge — surface locations
+            // only, capped, and cleared again at dawn (the sleep callback) / KeyR / a load.
+            spawnNightThreats();
+          }
+        }
+        // Milestone 2: the 19:30 auto-light latch (ADVANCE_DAY resets `autoOnFiredToday`). Checked
+        // AFTER the phase bells so the lantern's toast — the actionable "you have light now" message —
+        // is the one that survives when nightfall fires both; `maybeAutoOn` answers false for a lantern
+        // already lit by hand, so a hand-lit bag never re-toasts.
+        if (night && maybeAutoOn(night.lantern, world.clock)) toast('Nightfall — the lantern lights itself.');
         if (world.clock >= DAY_END_MINUTE) {
           world.clock = DAY_END_MINUTE;
-          beginSleep();
+          // Milestone 4 (Chunk 5): the 2:00 AM pass-out is a Cozy Fail State trigger — it routes
+          // through the same fail entry point as the 0-HP collapse, so the penalty and the rescue
+          // heal land once and the wake is the porch-at-6:00-AM blackout, not a peaceful sleep.
+          triggerCozyFail('passOut');
         }
+        state.drift += dt; // Milestone 2: the fog/flicker drift accumulator (freezes with the engine)
         if (state.toastLife > 0) state.toastLife = Math.max(0, state.toastLife - dt);
       },
     },
@@ -877,6 +1579,39 @@ export function registerGame(engine) {
         // location — the farm until the first warp, then wherever the farmer stands. The farm stands
         // in while nothing is active, so a probe can never read null.
         const loc = session.activeLocation ?? world;
+
+        // Milestone 1: step-on warps. The hollow zones carry their transitions in a warp table keyed
+        // by tile (doors, zone edges, the highway mist); standing on one runs the same atomic
+        // `WARP_LOCATION` the hotkeys dispatch — character-map move, key switch, tile, facing — and
+        // the `WARPED` listener snaps the camera. The highway loop's `fade: true` entries wrap the
+        // warp in a fade-out schedule: the From-style no-exit beat, and the same shape `beginSleep`
+        // uses (fadeTarget -> `schedule` with `freeze` -> warp -> fadeTarget back); the `fx` system
+        // keeps the fade alive through the freeze. Gated on sleep/fade so a warp never re-fires while
+        // the night or a loop transition already owns the screen — and every landing tile sits clear
+        // of the warp tables, so no chain can start.
+        if (!state.sleeping && state.fadeTarget === 0 && typeof loc.warpAt === 'function') {
+          const warp = loc.warpAt(player.tilePoint.x, player.tilePoint.y);
+          if (warp) {
+            // Milestone 2: the shared dispatch — the curfew gate (commands.js `WARP_LOCATION`) answers
+            // this and the `tryInteract` door branch identically. A town door locked after 18:00 refuses
+            // (`WARP_REFUSED`, the listener toasts once per door); the loop's `fade` entries target the
+            // unlocked Homestead, so their fade is never refused.
+            const land = () => dispatchWarp(warp);
+            if (warp.fade) {
+              state.fadeTarget = 1;
+              eng.schedule(
+                450,
+                () => {
+                  land();
+                  state.fadeTarget = 0;
+                },
+                { name: 'hollow-loop', freeze: true },
+              );
+            } else {
+              land();
+            }
+          }
+        }
 
         // Kicks of dust while running, anchored to the bounding box's bottom edge. `player.running`
         // is the source's field (`Farmer.cs` L693), written by `setRunning` off the Run key.
@@ -904,10 +1639,10 @@ export function registerGame(engine) {
         // between those two lines. `UseTool` resolves to Space *or* Left Mouse, so the button is tested by its
         // two members rather than by the action name, which would fire one click twice. The same reason the
         // movement poll reads the four direction keys individually.
-        let pressed = input.wasKeyPressed('Space') || input.wasKeyPressed('KeyE') || input.mouseLeftPressed;
+        let pressed = input.wasKeyPressed('Space') || input.mouseLeftPressed;
         let released =
-          input.wasKeyReleased('Space') || input.wasKeyReleased('KeyE') || input.mouseLeftReleased;
-        let held = input.isKeyDown('Space') || input.isKeyDown('KeyE') || input.mouseLeftDown;
+          input.wasKeyReleased('Space') || input.mouseLeftReleased;
+        let held = input.isKeyDown('Space') || input.mouseLeftDown;
 
         // The frame the title card lifts, drop the use button once. A key that dismissed the card was consumed
         // by the raw listener and never reached the polling Sets, so it cannot reappear as a press; a *click*
@@ -952,6 +1687,13 @@ export function registerGame(engine) {
           // is the source's: harvest is tested first, then the bin, and a press either took never reaches
           // the tool (L11633-11634).
           const farmTookPress = loc === world && (tryHarvest(aim) || tryShip(aim));
+          // Milestone 4 (Q-152): the held sword's press path is wrapped ONCE per instance so the
+          // resolver is the single combat driver — the wrapper replaces `doDamage`'s own
+          // `damageMonster` arm, so a swing lands from the resolver and never double-lands. The
+          // wrap runs BEFORE `pressUseTool` (the press dispatch reaches `doDamage` synchronously
+          // inside it) and is idempotent, so every later press re-checks and moves on.
+          const heldTool = player.items.items[player.currentToolIndex] ?? null;
+          if (heldTool?.toolType === 'MeleeWeapon') wireSwordDriver(heldTool);
           if (!farmTookPress) player.pressUseTool(aim);
         } else if (released && player.usingTool && player.canReleaseTool) {
           // L13003's four conditions, `canReleaseTool` included: `Tool.beginUsing` clears it for a refill
@@ -962,12 +1704,42 @@ export function registerGame(engine) {
         // ------------------------------------------------------------- the interact button
         //
         // `Keys.X`, the source's action button — the default binding of `Options.actionButton`
-        // (Options.cs L728-732). `Game1.pressActionButton` gates the press on `!player.UsingTool`
+        // (Options.cs L728-732), with `KeyE` as the demo's alternate binding (Milestone 1: E is the
+        // primary interact/door/inspect key alongside WASD; the title card consumes it pre-start, so
+        // the two never collide). `Game1.pressActionButton` gates the press on `!player.UsingTool`
         // (Game1.cs L11280); the demo's `usingTool` covers both halves of a swing, so it is the same
         // gate. The grab tile and the object clause are {@link tryInteract}, the port of
         // L11297-11314 → `tryToCheckAt` → `checkAction` (L11485-11492, GameLocation.cs L7767-7772).
-        if (input.wasKeyPressed('KeyX') && !player.usingTool) {
+        if ((input.wasKeyPressed('KeyX') || input.wasKeyPressed('KeyE')) && !player.usingTool) {
           tryInteract(aim);
+        }
+
+        // Milestone 3: the mouse wheel cycles the hotbar (slots 0-7) — the polling form of the
+        // Digit1-8 arm above. Wheel events never reach the raw key listener, so the press edge is
+        // polled (`InputManager._mouseEdge`: `wasKeyPressed('MouseWheel')` is true on any frame
+        // that accumulated a wheel delta), and the direction is that frame's accumulated sign.
+        // Same `usingTool` gate as the digits: a swing in flight keeps its hand.
+        if (input.wasKeyPressed('MouseWheel') && !player.usingTool) {
+          const dir = input.mouse.wheelDelta > 0 ? 1 : -1;
+          const held = player.selectSlot((player.currentToolIndex + dir + 8) % 8);
+          if (held == null) toast('That slot is empty.');
+          else if (held instanceof Tool) toast(`Holding the ${TOOLS[player.tool]?.name ?? held.name}.`); // audit-ignore-instanceof: host-side slot dispatch on the ported Tool class — tool vs item naming, not cross-port coupling
+          else toast(`Holding ${held.name}.`);
+        }
+
+        // Milestone 3: KeyV — browse the counter of a townsfolk standing within a tile. The raw
+        // listener ignores the key (it is not in {@link HOTKEY_CODES}), so this poll owns it; the
+        // counter's own listener folds first while it is open, and the engine pause keeps this
+        // system from running behind it. The dialogue card has no hand-off hook of its own — it
+        // closes on Space/Esc first, then V opens the counter: the two presses are the handshake.
+        if (input.wasKeyPressed('KeyV') && !player.usingTool) {
+          // The same tile lookup the press reads ({@link interactPixel}): the cursor tile when the
+          // pointer is inside and in reach, else the facing/grab tile — so the counter opens for
+          // whoever stands at the tile the button actually means.
+          const browse = interactPixel(aim, loc);
+          const npc = npcNearTile(loc, Math.trunc(browse.x / loc.tileSize), Math.trunc(browse.y / loc.tileSize));
+          if (npc != null && npcShopOverlay != null) npcShopOverlay.open(npc.npcId);
+          else toast('No one here will trade with you.');
         }
 
         // ------------------------------------------------------------- the craft button
@@ -982,7 +1754,7 @@ export function registerGame(engine) {
         //
         // The key itself is a host choice, catalogued in quirks: the source's default
         // options bind C to `useToolButton` (Options.cs L311-315), and this demo polls
-        // Space/E as the use button instead (above), which leaves C free.
+        // Space as the use button instead (above), which leaves C free.
         if (input.wasKeyPressed('KeyC') && player.canMove) {
           tryCraft();
         }
@@ -1015,9 +1787,93 @@ export function registerGame(engine) {
           hovered.ty >= 0 &&
           loc.isTileOnMap(hovered.tx, hovered.ty) &&
           reachable(hovered.tx, hovered.ty);
+
+        // Milestone 3: the `[E]` prompt — the HUD prints `state.promptText` and nothing while it
+        // is empty, so the scan clears it first every frame. Both scans read the ONE tile lookup
+        // the press does ({@link interactPixel} — the cursor tile when the pointer is inside and
+        // in reach, else the facing/grab tile): a townsfolk at that tile answers first (talk, and
+        // the V counter browse); otherwise the tile carries the Diner's notice board. The prompt
+        // and the press can no longer disagree about which tile the button means.
+        state.promptText = '';
+        const promptTile = interactPixel(aim, loc);
+        const promptTx = Math.trunc(promptTile.x / loc.tileSize);
+        const promptTy = Math.trunc(promptTile.y / loc.tileSize);
+        const nearNpc = npcNearTile(loc, promptTx, promptTy);
+        if (nearNpc != null) {
+          state.promptText = `[E] Talk to ${nearNpc.name} · [V] Browse the counter`;
+        } else if (typeof loc.interactableAt === 'function' && loc.interactableAt(promptTx, promptTy)?.kind === 'board') {
+          state.promptText = '[E] Read the notice board';
+        }
       },
     },
     15,
+  );
+
+  engine.addSystem(
+    {
+      id: 'monsters',
+      /**
+       * Milestone 4: the AI feed. Runs AFTER the location's own tick (order 10 — the farmer moves
+       * there, and the archetypes' tagged gate in `Monster.update` keeps them still) and BEFORE
+       * the work system (order 15 — a sword swing reads the monsters where this frame left them).
+       *
+       * The feed is the active location's `characters` filtered to the archetype-tagged monsters:
+       * the mine's band plan and the night raid. The untagged GreenSlimes keep the ported chase
+       * (`Monster.update`'s full path — Q-153 skips tagged monsters there, so `tickMonsters` is
+       * their SOLE timer/movement driver; no double-decay).
+       *
+       * The worldCtx mirrors the HUD's safety context exactly — the same lantern-light builder
+       * (HudLayer.js L262-271), the same `isDarkLocation` and `isOutdoors` reads — plus the
+       * GameLocation the AI needs for crops and terrain features. The returned events are
+       * feedback only ({@link handleMonsterEvent}); the AI layer already applied every state
+       * change (the snuffed torch left the registry, the blighted crop fell).
+       */
+      update(dt) {
+        if (state.sleeping) return; // the day rollover owns the world; the raid freezes with it
+        // Milestone 4 (Chunk 5): the 0-HP Cozy Fail trigger. `player.isDowned` is set the moment
+        // health floors at 0 (Farmer.takeDamage), and it is checked HERE — before the raid's own
+        // `monsters.length === 0` gate below — because a collapse must resolve even on the frame
+        // the last monster despawns. `triggerCozyFail` is the single entry point both fail
+        // triggers share (the 2:00 AM pass-out lands in the `time` system).
+        if (player.isDowned) {
+          triggerCozyFail('downed');
+          return;
+        }
+        if (state.resistToastCd > 0) {
+          state.resistToastCd = Math.max(0, state.resistToastCd - dt);
+        }
+        const loc = session.activeLocation ?? world;
+        const monsters = [];
+        for (const character of loc.characters) {
+          if (character.isMonster === true && character.archetype != null) monsters.push(character);
+        }
+        if (monsters.length === 0) return;
+        const night = session.state.night;
+        const lantern = night?.lantern ?? null;
+        const lanternLight = lantern?.isOn
+          ? {
+              x: player.tilePoint.x,
+              y: player.tilePoint.y,
+              radius: lanternRadius(lantern),
+              repels: lanternRepels(lantern),
+              tier: 'soft', // the lantern's safety tier — the dim aura is excluded via `repels: false`
+            }
+          : null;
+        const worldCtx = {
+          registry: night.lightRegistry,
+          locationKey: session.activeLocationKey,
+          minute: world.clock,
+          lantern: lanternLight,
+          dark: isDarkLocation(session.activeLocationKey),
+          indoor: loc.isOutdoors === false,
+          location: loc,
+        };
+        for (const event of tickMonsters(monsters, worldCtx, dt)) {
+          handleMonsterEvent(event, loc);
+        }
+      },
+    },
+    12,
   );
 
   engine.addSystem(
@@ -1087,6 +1943,74 @@ export function registerGame(engine) {
    */
   function reachable(tx, ty) {
     return player.aimIsReachable({ x: tx * SIM_TILE + SIM_TILE / 2, y: ty * SIM_TILE + SIM_TILE / 2 }, 1);
+  }
+
+  /**
+   * Milestone 3: the townsfolk actor standing within `radius` tiles (Chebyshev — the door-tile
+   * distance) of tile (tx, ty) in `loc`: the talk/browse scan. Only `isNpc` characters answer —
+   * the farmer and the mine's slimes never match — and the tile maths divides the actor's sim-pixel
+   * position by {@link SIM_TILE}, the same conversion `parkTownsfolk` writes it in.
+   * @param {object} loc the active location
+   * @param {number} tx @param {number} ty
+   * @param {number} [radius=1]
+   * @returns {object|null} the actor, or null
+   */
+  function npcNearTile(loc, tx, ty, radius = 1) {
+    for (const character of loc.characters ?? []) {
+      if (!character || character.isNpc !== true) continue;
+      const cx = Math.floor(character.position.x / SIM_TILE);
+      const cy = Math.floor(character.position.y / SIM_TILE);
+      if (Math.abs(cx - tx) <= radius && Math.abs(cy - ty) <= radius) return character;
+    }
+    return null;
+  }
+
+  /**
+   * Milestone 3 (round-2 fix): the ONE pixel lookup the interact button means — the cursor tile
+   * when the pointer is visible and within reach, else the facing/grab tile (the L11297-11303
+   * form `Game1.pressActionButton` resolves through `GetGrabTile()`). `tryInteract`, the `[E]`
+   * prompt and the KeyV counter browse all read this, so the prompt can never advertise a talk or
+   * a board that the press would answer from a different tile.
+   * @param {object|null} aim the pointer's world point (null when the pointer is outside the canvas)
+   * @param {object} loc the active location
+   * @returns {object} a world pixel — `aim` itself, or the grab tile's pixel
+   */
+  function interactPixel(aim, loc) {
+    if (aim) {
+      const tx = Math.trunc(aim.x / loc.tileSize);
+      const ty = Math.trunc(aim.y / loc.tileSize);
+      if (reachable(tx, ty)) return aim;
+    }
+    return player.getToolLocation(null, true); // L11302 → `GetGrabTile()` (Character.cs L1167-1178)
+  }
+
+  /**
+   * Milestone 3: is a location's door locked at this minute? The curfew gate's own arithmetic —
+   * `doorLockMinute` with the persisted Late-Night Kitchen perk — mirrored here so a knock on a
+   * locked door and the refused warp behind it never disagree. A location that is not
+   * `curfewLocked` (the farmhouse) is never locked.
+   * @param {string} locationKey an interior key
+   * @returns {boolean}
+   */
+  function doorIsLocked(locationKey) {
+    if (session.locations.get(locationKey)?.curfewLocked !== true) return false;
+    const lateKitchen = hasPerk(session.state.errands ?? { completed: [] }, 'lateNightKitchen');
+    return world.clock >= doorLockMinute(locationKey, lateKitchen);
+  }
+
+  /**
+   * Milestone 3: the townsfolk who is indoors behind `locationKey` at this minute — the knocker
+   * the locked-door pool speaks for. Each routine parks exactly one indoors per evening; the
+   * zones and the farmhouse answer null.
+   * @param {string} locationKey an interior key the door's warp targets
+   * @returns {string|null} a townsfolk id
+   */
+  function lockedDoorNpc(locationKey) {
+    for (const id of TOWNSFOLK_IDS) {
+      const spot = routineAt(TOWNSFOLK[id], world.clock);
+      if (spot.state === 'indoor' && spot.location === locationKey) return id;
+    }
+    return null;
   }
 
   /**
@@ -1241,14 +2165,10 @@ export function registerGame(engine) {
         return true;
       }
     }
-    // L11297-11303: the cursor tile when the pointer is visible and within radius, else the facing tile.
-    let pixel = null;
-    if (aim) {
-      const tx = Math.trunc(aim.x / loc.tileSize);
-      const ty = Math.trunc(aim.y / loc.tileSize);
-      if (reachable(tx, ty)) pixel = aim;
-    }
-    if (!pixel) pixel = player.getToolLocation(null, true); // L11302 → `GetGrabTile()` (Character.cs L1167-1178)
+    // L11297-11303: the cursor tile when the pointer is visible and within radius, else the facing
+    // tile — the shared {@link interactPixel} lookup the `[E]` prompt and the KeyV browse read too,
+    // so the prompt and the press never disagree about which tile the button means.
+    const pixel = interactPixel(aim, loc);
 
     const tx = Math.trunc(pixel.x / loc.tileSize);
     const ty = Math.trunc(pixel.y / loc.tileSize);
@@ -1256,6 +2176,80 @@ export function registerGame(engine) {
     // L11492: `Utility.tileWithinRadiusOfPlayer((int)grabTile.X, (int)grabTile.Y, 1, player)`. The
     // facing tile is the tile next door, so it always passes; the cursor tile was already tested above.
     if (!reachable(tx, ty)) return false;
+
+    // Milestone 3: talk — a townsfolk standing at or beside the grab tile answers the press with one
+    // line from the dialogue selector (the five-pool priority lives in `selectDialoguePool`; the
+    // overlay persists `met`/`rotation` itself). The context answers the two situational pools:
+    // `nearBeacon` (the farmer stands near a beacon light), `lockedDoor` false — a knocked door is
+    // the door arm's business below. Consumed: the press never falls through to a tile or tool arm.
+    const npc = npcNearTile(loc, tx, ty);
+    if (npc != null && dialogueOverlay != null) {
+      dialogueOverlay.open(npc.npcId, { lockedDoor: false, nearBeacon: beaconNear() });
+      return true;
+    }
+
+    // Milestone 1: the hollow zones and their interiors answer the press from their own tables,
+    // duck-typed so the farm (no `interactableAt`) never enters this branch. A `door` runs the tile's
+    // warp — the shared `dispatchWarp` the step-on check uses, so pressing E on a door from the tile
+    // beside it enters the building (and a curfew-locked town door refuses after 18:00); the Farmhouse
+    // `bed` invokes the existing sleep path (`beginSleep`, which owns the ADVANCE_DAY roll and the
+    // porch landing); a `beacon` tops the lantern up for free (Milestone 2); every other entry — the
+    // fallen highway tree, the lamp, the chest, the bin, the props — is the inspect stub: one line of
+    // toast, exactly the Milestone 1 feedback contract. Consumed either way, so a zone press never
+    // falls through to the `CHECK_ACTION` arm below (the base `checkAction` would answer null and the
+    // press would end anyway — the branch makes the answer explicit).
+    if (typeof loc.interactableAt === 'function') {
+      const info = loc.interactableAt(tx, ty);
+      if (!info) return false; // no interactable at the grab tile — the press ends as unused
+      if (info.kind === 'door') {
+        const warp = typeof loc.warpAt === 'function' ? loc.warpAt(tx, ty) : null;
+        if (warp) {
+          // Milestone 3: a knock first — when the door is locked right now (the curfew gate's own
+          // arithmetic, {@link doorIsLocked}) and a townsfolk is indoors behind it, the press is a
+          // knock on the locked door (the selector's top pool) instead of the refusal toast the
+          // warp would earn. The knocker is whichever routine parks indoors there at this minute.
+          const knocker = lockedDoorNpc(warp.key);
+          if (knocker != null && dialogueOverlay != null && doorIsLocked(warp.key)) {
+            dialogueOverlay.open(knocker, { lockedDoor: true, nearBeacon: beaconNear() });
+            return true;
+          }
+          // Milestone 2: the shared dispatch — a town door locked after 18:00 refuses (`WARP_REFUSED`,
+          // the listener toasts once); the farmhouse door is never locked, so it always opens.
+          dispatchWarp(warp);
+        }
+        return true;
+      }
+      if (info.kind === 'bed') {
+        beginSleep();
+        return true;
+      }
+      if (info.kind === 'beacon') {
+        // Milestone 2: the lit Beacons are the free top-up — their flame refills the lantern's tank
+        // (the same `OIL_REFILL` a flask carries) with no gold spent. The full-tank refusal is the
+        // beacon's own answer; the time system's 19:30 auto-light latch retries while the night lasts,
+        // so a beacon top-up in the dark lights the lantern on the next frame.
+        const lantern = session.state.night?.lantern;
+        if (!lantern) {
+          toast(info.message);
+          return true;
+        }
+        const result = refillLantern(lantern);
+        toast(
+          result.ok
+            ? `The beacon's warmth refills your lantern — +${Math.round(result.added)}% fuel.`
+            : result.reason ?? info.message,
+        );
+        return true;
+      }
+      if (info.kind === 'board') {
+        // Milestone 3: the Diner's notice board — the errand queue. The overlay's rows run the
+        // headless errand manager and report a perk back through `onPerk` (the lamp seed above).
+        if (noticeBoardOverlay != null) noticeBoardOverlay.open();
+        return true;
+      }
+      toast(info.message);
+      return true;
+    }
 
     // GameLocation.cs L7767: `obj.Type == "Crafting" || obj.Type == "interactive"`. A placed chest is
     // `'Crafting'` (Chest.cs L236-243), a menu chest `'interactive'` (L236); `FarmProp` carries no
@@ -1493,6 +2487,60 @@ export function registerGame(engine) {
       return;
     }
 
+    // Milestone 3: the held-item answers. `Player#useHeldItem` publishes `kind` on every item
+    // result — `'item'` is a refusal, `'food'` a meal that landed, `'fuel'` a pour the shell still
+    // has to apply to the session's lantern bag. They ride the same `toolActionResult` channel as
+    // the tool summaries, so a refused press reads exactly like the tool refusals above.
+    if (result.kind === 'item') {
+      player.message = result.refused ?? 'That has no use right now.';
+      return;
+    }
+
+    if (result.kind === 'food') {
+      // `eatHeld` already restored the bars (Consumables.js `applyFood` clamps at the maxima) and
+      // consumed the stack; this branch only reports what landed. The Dusk Tonic's boost rides
+      // `speedBoostMinutes`: the shell owns the timer (`state.speedBoostMinutesLeft`, decayed by
+      // the time system against the clock) and the stat it feeds (`player.addedSpeed`, the
+      // Character speed-formula term that the walk pass never zeroes) — Player.js stays clock-free.
+      // The +2 is pinned here as the demo's boost value: half the run speed's headroom above the
+      // walk speed, so a tonic is a noticeable stride without making the walk unreadable.
+      if (result.speedBoostMinutes > 0) {
+        player.addedSpeed = 2;
+        state.speedBoostMinutesLeft = result.speedBoostMinutes;
+      }
+      const gained = [];
+      if (result.staminaGained > 0) gained.push(`+${result.staminaGained} stamina`);
+      if (result.healthGained > 0) gained.push(`+${result.healthGained} health`);
+      if (result.speedBoostMinutes > 0) gained.push(`a ${result.speedBoostMinutes}-minute burst of speed`);
+      player.message = gained.length > 0
+        ? `Ate the ${result.name} — ${gained.join(', ')}.`
+        : `Ate the ${result.name}.`;
+      return;
+    }
+
+    if (result.kind === 'fuel') {
+      // The pour half of KeyO's flow, on the held-slot path. The full-tank answer comes from the
+      // headless `refillLantern` itself (Lantern.js L96 — it caps at the tank and refuses a full
+      // bag, the same seam KeyO rides), so a poured flask is never wasted on a full lantern; the
+      // flask then leaves the HELD slot through `consumeHeld` — the stack the press actually used,
+      // not the lowest-index match `consumeStacks` would deduct from a duplicate stack sitting
+      // elsewhere in the pack. The lantern bag lives on the session, not the farmer, so the bag
+      // access stays the shell's.
+      const lantern = session.state.night?.lantern;
+      if (!lantern) {
+        player.message = 'There is no lantern to fill here.';
+        return;
+      }
+      const poured = refillLantern(lantern, result.fuelGain);
+      if (!poured.ok) {
+        player.message = poured.reason ?? 'The lantern is already full.';
+        return;
+      }
+      player.consumeHeld(1);
+      player.message = `Poured the ${result.name} — +${Math.round(poured.added)}% fuel.`;
+      return;
+    }
+
     // The pickaxe. Its summary is the only one carrying `hitStone`/`hitBoulder`/`hitObject`, so
     // `hitStone` is the duck-typed gate — the same pattern `refilled` (the can) and `sowed` (the
     // seeds) use above. Every branch here reports state the port already changed; none of it
@@ -1632,14 +2680,52 @@ export function registerGame(engine) {
   }
 
   /**
+   * Milestone 4 (Chunk 5): the Cozy Fail State's single entry point. BOTH fail triggers route
+   * through here — the 0-HP collapse (`player.isDowned`, checked in the `monsters` system) and the
+   * 2:00 AM pass-out (the `time` system) — so the penalty and the rescue heal land exactly once.
+   * The `pendingFail` guard is the "never double the penalty" latch: it is set the moment a fail
+   * resolves and cleared on the fail wake (in `beginSleep`'s morning callback), so a second trigger
+   * in the same frame, or before the wake lands, can never re-apply the loss. It is runtime-only
+   * state — never serialized — so a loaded save always starts un-pended.
+   *
+   * The penalty math itself lives headless in `resolveCozyFail` (js/monsters/cozyFail.js); this
+   * function is the shell's half — it feeds the farmer and the errand bag in, hands the wake
+   * numbers to `beginSleep`, and reports the loss. The save is never wiped (the resolver only
+   * touches the live farmer): the farmer wakes on the porch at 6:00 AM, rescued by Vance, at the
+   * resolver's wake stamina and full health.
+   *
+   * @param {'downed'|'passOut'} reason which trigger fired — echoed into the wake's rescue note.
+   */
+  function triggerCozyFail(reason) {
+    if (state.pendingFail) return; // already pended — a second trigger never doubles the penalty
+    if (state.sleeping || state.fadeTarget !== 0) return; // a wake is already in flight; skip
+    state.pendingFail = reason;
+    // The headless resolver: applies the gold/item loss and the rescue heal (health -> max), and
+    // returns the wake numbers. `player.game1Random` rides the item picks; `TOOL_ORDER.length` (6)
+    // marks the six starter-gear slots that are never losable.
+    const summary = resolveCozyFail(
+      { farmer: player, errands: session.state.errands ?? { completed: [] } },
+      { reason, rng: player.game1Random, toolSlotCount: TOOL_ORDER.length },
+    );
+    const itemCount = summary.itemsLost.length;
+    const note =
+      `Vance found you passed out — you lost ${summary.goldLost}g` +
+      (itemCount > 0 ? ` and ${itemCount} item${itemCount === 1 ? '' : 's'}` : '') +
+      '.';
+    beginSleep({ wakeStamina: summary.wakeStamina, fromFail: true, failNote: note });
+  }
+
+  /**
    * End of day: fade out, roll the day over behind `freezeControls`, fade back in. This is the
    * direct port of `pauseThenDoFunctionTimer` + `freezeControls` + `afterPause` (Game1.cs L3925-3934).
    */
-  function beginSleep() {
-    if (state.sleeping) return;
+  function beginSleep(options = {}) {
+    if (state.sleeping || state.fadeTarget !== 0) return;
     state.sleeping = true;
     state.fadeTarget = 1;
-    toast('Day over. Sleeping…');
+    // Milestone 4 (Chunk 5): a fail wake announces the blackout, not a peaceful "sleeping…". The
+    // bed and the KeyT debug rollover keep the original line; only `fromFail` changes it.
+    toast(options.fromFail ? 'The dark takes you — everything goes black.' : 'Day over. Sleeping…');
 
     engine.schedule(
       650,
@@ -1652,24 +2738,50 @@ export function registerGame(engine) {
         const { day, farmSummary } = session.dispatch({ type: 'ADVANCE_DAY' });
         state.readyToHarvest = farmSummary?.ready ?? 0;
 
-        // Sleeping inside the mine ends the day at the farm: the warp-home moves the farmer's
-        // membership back (`_moveFarmerCharacter`, Game1.cs L9694-9721) and centres him on the
-        // spawn tile. On the farm the key is already 'Farm' and nothing runs — the day rolls
-        // exactly as it always did.
-        if (session.activeLocationKey !== 'Farm') {
-          session.dispatch({ type: 'WARP_LOCATION', key: 'Farm', x: SPAWN.tx, y: SPAWN.ty });
-        }
+        // Milestone 2: the new day starts at 6:00 AM. The clock is shell-owned (the `time` system ticks
+        // `world.clock`), so the morning reset lives here — before the warp and the auto-save, for two
+        // reasons: the save must capture the fresh morning (the same contract as the wallet and the
+        // stamina refill below), and the `WARP_LOCATION` curfew gate must not read the 2:00 AM pass-out
+        // minute it wakes from. The phase re-syncs in the same breath so the next `time` tick does not
+        // read the night -> morning jump as a phase change.
+        world.clock = DAY_START_MINUTE;
+        state.phase = phaseAt(world.clock);
+        // Milestone 4 (Q-154): the raid ends at dawn — every outdoor party leaves with the night.
+        // The phase re-sync above means the time system's edge never sees night -> day, so this
+        // callback is where the despawn lives (KeyR and SNAPSHOT_IMPORTED carry the same call).
+        despawnNightThreats();
+
+        // Milestone 2: every end-of-day — the 2:00 AM pass-out and the bed alike — wakes the farmer at
+        // home's door. The warp lands him on the farmhouse porch (`PORCH_LANDING`, the tile under the
+        // porch light that the Farmhouse interior's exit also uses), moving his membership back
+        // (`_moveFarmerCharacter`, Game1.cs L9694-9721) wherever the day ended — a zone, an interior,
+        // the mine, or the farmhouse itself. The porch light is a seeded registry light, so the waking
+        // tile is also a Safe spot. (M4 Chunk 5 adds the pass-out penalty below — the fail wake's
+        // `wakeStamina` and Vance's rescue toast — so this warp stays the plain landing for all paths.)
+        session.dispatch({ type: 'WARP_LOCATION', ...PORCH_LANDING });
+        // Milestone 3: the fresh morning re-parks every townsfolk — the clock reset above is the
+        // routine's own dawn minute, so all four answer their work anchor again.
+        parkTownsfolk();
 
         // Waking is the only thing that clears a day's exhaustion. `Farmer.exhausted` is written once and read
         // for the rest of the day (Farmer.cs L6902-6905 — that latch is why "too exhausted" is only ever shown
         // once), so this pair of lines is what decides the demo's whole energy economy: nothing else restores
-        // stamina, and the only way to the other sleep path is collapsing at 20:00, which runs this same code.
-        player.stamina = player.maxStamina; // L532's `MaxStamina`, 270
+        // stamina, and the only way to the other sleep path is the 2:00 AM pass-out, which runs this same code.
+        // Milestone 4 (Chunk 5): a fail wake lands at 50/100 (`options.wakeStamina`), NOT full — this
+        // exact line was the consult's flagged risk (it runs on every sleep path and would overwrite
+        // the rescue stamina). The bed and the KeyT debug rollover pass no `wakeStamina`, so they keep
+        // the full refill. The demo farmer's bar is 100 (Player.js passes `maxStamina`); source 270.
+        player.stamina = options.wakeStamina ?? player.maxStamina;
         player.exhausted = false;
         player.toolPower = 0;
         player.stopJittering(); // L8180-8184
         state.exhaustionTold = false;
         state.lowEnergyTold = false;
+        // Milestone 3: the Dusk Tonic's boost does not survive the night — the timer and the stat
+        // it feeds go back together, the same pair KeyR and SNAPSHOT_IMPORTED clear (the boost is
+        // a same-day effect; waking is a new day).
+        state.speedBoostMinutesLeft = 0;
+        player.addedSpeed = 0;
 
         // The watering can is deliberately *not* refilled. A partially full tank survives the night in the
         // shipped game, and the only thing that tops it up overnight is rain — a location property this demo
@@ -1679,6 +2791,13 @@ export function registerGame(engine) {
         // through the bin, so a night that shipped nothing sells nothing and says so by omission.
         const soldNote = farmSummary?.sold > 0 ? ` · shipped goods sold for ${farmSummary.sold}g` : '';
         toast(`Day ${day} — ${farmSummary?.ready ?? 0} ready to harvest${soldNote}.`);
+        // Milestone 4 (Chunk 5): the Cozy Fail State's rescue beat. Vance carried the farmer home;
+        // the resolver's penalty is reported here, and the pendingFail guard's window closes with
+        // the wake. A plain bed / debug rollover (no `fromFail`) keeps the day toast as the last word.
+        if (options.fromFail) {
+          state.pendingFail = null;
+          toast(options.failNote ?? 'Vance found you passed out and carried you home.');
+        }
         // Phase 15: the night is the save point — the demo writes the `'auto'` slot through the
         // same command the save menu drives, after the rollover, the warp-home and the refill
         // above, so the snapshot is the fresh morning. A failed write (quota, hostile storage)
@@ -1739,6 +2858,7 @@ export function registerGame(engine) {
           farmer: player,
           paintPlayerArt,
           paintMonsterArt,
+          paintNpcArt,
           paintProp,
           paintStoneObject,
           paintChest,
@@ -1782,39 +2902,162 @@ export function registerGame(engine) {
       target: 'light',
       order: 20,
       /**
-       * Ambient darkening for dusk. The buffer composites with 'multiply' (GameEngine auto-assigns
-       * that to any buffer named 'light'), so a transparent pixel leaves the world untouched and a
-       * dark one tints it. Punching light out of the tint with 'destination-out' is the whole trick
-       * behind Stardew's `drawLayers` light pass, in about ten lines.
+       * Milestone 2: the night. The buffer composites with 'multiply' (GameEngine auto-assigns that to
+       * any buffer named 'light'), so a transparent pixel leaves the world untouched and the `#0b1026`
+       * fill tints it — its alpha is {@link darknessAt}'s curve (0 through the golden hour, ramping to
+       * 0.82 across curfew → nightfall, held through the night). A cave floors the darkness at
+       * {@link NIGHT_DARKNESS} whatever the clock says, so the Mine is dark at noon and a lit lantern
+       * is the only thing that reads down there.
+       *
+       * Every light the registry knows for the active location — seeded statics, placed torches/wards
+       * and the player's lantern (a dynamic light merged in via {@link lightsFor}) — punches a soft hole
+       * out of the tint with 'destination-out' and lays a warm `#ffb85c` glow over it. The lantern's
+       * radius is {@link lanternRadius}'s fuel tier and its flicker tier wobbles on `state.drift`, so
+       * the glow breathes as the oil runs low. The lit windows are the zone facades' amber panes,
+       * punched bright and tinted so they read as lights in the dark.
        */
       draw(ctx) {
         const view = engine.view;
-        const darkness = nightAmount(world.clock);
+        const key = session.activeLocationKey;
+        const loc = session.activeLocation ?? world;
+        // Milestone 2: the shelter rule. The darkness tint is the outdoors' night — a non-dark interior
+        // keeps its own lamps and never darkens on the clock (safe at any hour, the HUD badge's rule).
+        // A dark location (the Mine lobby and every shaft) floors the darkness at NIGHT_DARKNESS
+        // whatever the clock says, so the Mine is dark at noon and a lit lantern is the only light down
+        // there. The outdoor zones take the clock's curve untouched.
+        let darkness = darknessAt(world.clock);
+        if (isDarkLocation(key)) darkness = Math.max(darkness, NIGHT_DARKNESS);
+        else if (loc.isOutdoors === false) darkness = 0;
         if (darkness <= 0.01) return;
 
         ctx.save();
+
+        // 1. The darkness tint — alpha carries the strength, `#0b1026` is the night's cold blue.
         ctx.globalCompositeOperation = 'source-over';
-        ctx.fillStyle = COLORS.water; // dark blue night tint, alpha carries the strength
         ctx.globalAlpha = darkness;
+        ctx.fillStyle = COLORS.night;
         ctx.fillRect(0, 0, view.logicalWidth, view.logicalHeight);
 
-        // The farmer carries the light: lantern radius grows as it gets later.
-        const standing = camera.worldToLogical(player.standingPixel.x, player.standingPixel.y);
-        const radius = 84 + darkness * 46;
-        const glow = ctx.createRadialGradient(standing.x, standing.y, 6, standing.x, standing.y, radius);
-        glow.addColorStop(0, 'rgba(0,0,0,1)');
-        glow.addColorStop(0.55, 'rgba(0,0,0,0.72)');
-        glow.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.globalCompositeOperation = 'destination-out';
-        ctx.globalAlpha = 1;
-        ctx.fillStyle = glow;
-        ctx.beginPath();
-        ctx.arc(standing.x, standing.y, radius, 0, Math.PI * 2);
-        ctx.fill();
+        // 2. The lights: the registry's statics + placed lights for this location, plus the player's
+        //    lantern as a dynamic light when it is lit. A dim (empty) lantern still rides — its 1.0-tile
+        //    aura is a visible candle stub even though it repels nothing.
+        const night = session.state.night;
+        const lantern = night?.lantern ?? null;
+        const lanternLight =
+          lantern?.isOn
+            ? {
+                x: player.tilePoint.x,
+                y: player.tilePoint.y,
+                radius: lanternRadius(lantern),
+                kind: 'lantern',
+                tier: 'soft',
+                repels: lanternRepels(lantern),
+              }
+            : null;
+        const lights = night ? lightsFor(night.lightRegistry, key, lanternLight ? [lanternLight] : []) : [];
+
+        // 3. Punch each light out of the tint and lay its warm glow over the revealed ground.
+        const flickerTier = lantern ? lanternTier(lantern) : 'steady';
+        for (const light of lights) {
+          // The lantern rides with the farmer: its glow follows the exact standing pixel (the camera
+          // anchor) so it glides smoothly instead of snapping tile-by-tile. The tile coords stay on
+          // the light object for coverage math; only the draw position is the pixel.
+          const c =
+            light.kind === 'lantern'
+              ? camera.worldToLogical(player.standingPixel.x, player.standingPixel.y)
+              : camera.worldToLogical((light.x + 0.5) * SIM_TILE, (light.y + 0.5) * SIM_TILE);
+          let radiusPx = light.radius * ART_TILE;
+          // The flicker tier (1..24 fuel) breathes on the drift accumulator; steady and dim do not.
+          if (light.kind === 'lantern' && flickerTier === 'flicker') {
+            radiusPx *= 0.85 + 0.15 * Math.sin(state.drift * 9);
+          }
+          // Punch: solid at the core, soft at the rim — the light fully clears the tint near its centre.
+          const punch = ctx.createRadialGradient(c.x, c.y, radiusPx * 0.15, c.x, c.y, radiusPx);
+          punch.addColorStop(0, 'rgba(0,0,0,1)');
+          punch.addColorStop(0.55, 'rgba(0,0,0,0.9)');
+          punch.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.globalCompositeOperation = 'destination-out';
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = punch;
+          ctx.beginPath();
+          ctx.arc(c.x, c.y, radiusPx, 0, Math.PI * 2);
+          ctx.fill();
+          // Warm glow: `#ffb85c` over the punched ground, so every lit tile reads lamplit, not just clear.
+          const glow = ctx.createRadialGradient(c.x, c.y, 0, c.x, c.y, radiusPx);
+          glow.addColorStop(0, 'rgba(255,184,92,0.30)');
+          glow.addColorStop(1, 'rgba(255,184,92,0)');
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.fillStyle = glow;
+          ctx.beginPath();
+          ctx.arc(c.x, c.y, radiusPx, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // 4. The lit windows — the zone facades' amber panes. Punch the pane bright, then tint it, so a
+        //    window reads as a light in the dark rather than a dark rectangle.
+        if (Array.isArray(loc.litWindows)) {
+          for (const w of loc.litWindows) {
+            const tl = camera.worldToLogical(w.x * SIM_TILE, w.y * SIM_TILE);
+            const ww = w.w * ART_TILE;
+            const wh = w.h * ART_TILE;
+            ctx.globalCompositeOperation = 'destination-out';
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = 'rgba(0,0,0,1)';
+            ctx.fillRect(tl.x, tl.y, ww, wh);
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.globalAlpha = 0.65;
+            ctx.fillStyle = COLORS.lamp;
+            ctx.fillRect(tl.x, tl.y, ww, wh);
+          }
+        }
+
         ctx.restore();
       },
     },
     20,
+  );
+
+  engine.addDrawLayer(
+    {
+      id: 'fog',
+      target: 'fog',
+      order: 25,
+      /**
+       * Milestone 2: the night fog. A new source-over buffer between the light and the ui — the bands
+       * sit over the lit world and under the HUD, so they veil the scene without multiplying it. Only
+       * the night draws them (`isNight`), and they drift on `state.drift` so the freeze during sleep or
+       * a pause holds the fog still. Each band is a horizontal strip whose alpha eases in and out, offset
+       * by a slow sine so the veil breathes rather than scrolls.
+       */
+      draw(ctx) {
+        if (!isNight(world.clock)) return;
+        // Milestone 2: fog is an outdoor night phenomenon — it never renders inside a non-dark
+        // interior (the shelter rule) and never in the dark Mine/shafts (a cave's dark is the
+        // lantern's job, not a fog veil).
+        const key = session.activeLocationKey;
+        const loc = session.activeLocation ?? world;
+        if (isDarkLocation(key) || loc.isOutdoors === false) return;
+        const view = engine.view;
+        ctx.save();
+        ctx.globalCompositeOperation = 'source-over';
+        const bands = 4;
+        const bandH = view.logicalHeight / bands;
+        // The fog's own strength follows the dark — it thickens as the night deepens.
+        const strength = Math.min(1, darknessAt(world.clock) / NIGHT_DARKNESS);
+        for (let i = 0; i < bands; i++) {
+          const drift = Math.sin(state.drift * 0.35 + i * 1.9) * bandH * 0.35;
+          const y = i * bandH + drift;
+          const grad = ctx.createLinearGradient(0, y, 0, y + bandH);
+          grad.addColorStop(0, 'rgba(20,26,48,0)');
+          grad.addColorStop(0.5, `rgba(20,26,48,${(0.14 * strength).toFixed(3)})`);
+          grad.addColorStop(1, 'rgba(20,26,48,0)');
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, y, view.logicalWidth, bandH);
+        }
+        ctx.restore();
+      },
+    },
+    25,
   );
 
 
@@ -1823,7 +3066,15 @@ export function registerGame(engine) {
   // Phase 14: the outdoor rain/snow visual, screen-space over the scene and under the HUD.
   engine.addDrawLayer(createPrecipitationLayer({ session, world, state }), 20);
 
-  engine.addDrawLayer(createHudLayer({ world, player, session, state }), 30);
+  // Milestone 3: the HUD's beacon tracker — the two seeded beacons and whether the farmer stands
+  // near one right now (`beaconNear`, the same proximity the dialogue selector's beacon pool reads).
+  engine.addDrawLayer(
+    createHudLayer({
+      world, player, session, state, isDarkLocation,
+      beaconTracker: () => ({ total: BEACON_LIGHTS.length, near: beaconNear() }),
+    }),
+    30,
+  );
 
   engine.addDrawLayer(createOverlayLayer({ state }), 40);
 
@@ -1835,6 +3086,9 @@ export function registerGame(engine) {
   game.minePrompt = minePrompt;
   game.shopOverlay = shopOverlay;
   game.saveOverlay = saveOverlay;
+  game.dialogueOverlay = dialogueOverlay;
+  game.npcShopOverlay = npcShopOverlay;
+  game.noticeBoardOverlay = noticeBoardOverlay;
   game.saves = saves;
   game.showTitle = showTitle;
   game.startPlaying = startPlaying;

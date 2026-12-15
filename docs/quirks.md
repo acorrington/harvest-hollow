@@ -194,6 +194,26 @@ Copy this block for every new quirk. Choose a category from: `Integer Division`,
 | `Q-140` | Progression (weather) | `StardewValley.TerrainFeatures/HoeDirt.cs` L908-940 (`dayUpdate`, no rain arm) · `StardewValley/Game1.cs` L8467-8489 (rain sweep) | `tests/verify-progression.mjs` |
 | `Q-141` | Progression (economy data) | `StardewValley/Object.cs` L141-147 (bar QIDs; prices are XNB data, wiki-verified) | `tests/verify-progression.mjs` |
 | `Q-142` | Progression (blacksmith) | `StardewValley/Tool.cs` L879-887 (`Items.GetById` predecessor removal) | `tests/verify-progression.mjs` |
+| `Q-143` | Milestone 2 (lantern supplies) | none — demo content; the source has no lantern | `tests/verify-progression.mjs` |
+| `Q-144` | Milestone 2 (lights) | none — demo content; no Ward item exists in the source | `tests/verify-engine.mjs` |
+| `Q-145` | Milestone 3 (smelting divergence) | `StardewValley/Event.cs` L11009-11012 (furnace unlock; the 5-ore-plus-1-coal recipe is wiki-verified — Q-136) · `StardewValley/Internal/ShopBuilder.cs` L134-177 | `tests/verify-progression.mjs` · `tests/verify-npcs.mjs` |
+| `Q-146` | Milestone 3 (content band) | none — demo content; every id in the `(O)950+` band is unused by the decompiled constants | `tests/verify-npcs.mjs` · `tests/verify-inventory.mjs` |
+| `Q-147` | Milestone 4 (combat content) | none — demo content; the sword ladder, the four Hollow monsters and Moon-Bloom `(O)959` trace to nothing in `Source Code/` | `tests/verify-monsters.mjs` |
+| `Q-148` | Milestone 4 (crop blight) | `StardewValley.TerrainFeatures/Crop.cs` L163 (`dayOfCurrentPhase`; the ported crop has no blight concept) · demo extension on top | `tests/verify-monsters.mjs` |
+| `Q-149` | Milestone 4 (torch snuff) | none — demo content; demo torches exist only as registry entries, so the snuff needs no placed-object removal | `tests/verify-monsters.mjs` |
+| `Q-150` | Milestone 4 (tool stamina) | `Hoe.cs` L56-59 · `WateringCan.cs` L167-170 · `Axe.cs` L66-69 · `Pickaxe.cs` L86-89 (the power-scaled formulas the demo replaces with a flat 2) | `tests/verify-tools.mjs` · `tests/verify-forestry.mjs` · `tests/verify-mining.mjs` |
+| `Q-151` | Milestone 4 (i-frames) | `Farmer.cs` L651, L7432 (the 1200 ms window the port keeps against the consult's 0.8-1.0s advice) | `tests/verify-combat.mjs` · `tests/verify-monsters.mjs` |
+| `Q-152` | Milestone 4 (combat seams) | none — demo content; the source's `damageMonster` has no hit-context argument and no monster has an immunity gate | `tests/verify-monsters.mjs` |
+| `Q-153` | Milestone 4 (monster drive) | `Monster.cs` L677-741 (`update` — the invincibility decay, the `farmers.Any()` gate, `behaviorAtGameTick`, the stun decay, the out-of-bounds removal — every arm still runs for untagged monsters) | `tests/verify-monsters.mjs` |
+| `Q-154` | Milestone 4 (night raid) | none — the source has no outdoor night raid; the seam traces to the M4 spec and the consult's spawn-risk item | `tests/verify-monsters.mjs` |
+| `Q-155` | Milestone 4 (floor bands) | `MineShaft.cs` L1735/L1763/L1772 (`getOreIdForLevel` — copper-only below 40), L1321-1666 (`populateLevel`) | `tests/verify-mine-templates.mjs` |
+| `Q-156` | Milestone 4 (shaft fall) | `MineShaft.cs` L3022-3050 (`enterMineShaft` — the fall roll and the `100 - levelsDown * 3` damage) | `tests/verify-game-session.mjs` |
+| `Q-157` | Milestone 4 (coal hook) | `GameLocation.cs` L15018 (`breakStone`'s coal-node ids shed `(O)382`) | `tests/verify-mine-templates.mjs` |
+| `Q-158` | Milestone 4 (tile cache) | `Character.cs` L344-371 (`StandingPixel`/`Tile`/`TilePoint` recompute-on-read) | `tests/verify-monsters.mjs` · `tests/verify-mine-templates.mjs` |
+| `Q-159` | Milestone 4 (Cozy Fail loss) | none — demo content; the source's pass-out sheds no carried items and has no tool-slot exemption | `tests/verify-monsters.mjs` |
+| `Q-160` | Milestone 4 (pass-out penalty) | none — demo content; the fraction, the cap, the item count and the Reinforced Watch halving trace to nothing in `Source Code/` | `tests/verify-monsters.mjs` |
+| `Q-161` | Milestone 4 (sword forge) | none — demo content; the source has no sword ladder (`WeaponData` unported — Q-147) and the sword row drops the two-day tool queue | `tests/verify-progression.mjs` |
+| `Q-162` | Milestone 4 (save v4) | none — demo content; the v4 stamina rescale targets the source's 270 default (Q-147) and `tierId` has no source counterpart | `tests/verify-persistence.mjs` |
 
 ---
 
@@ -979,19 +999,399 @@ Do NOT cite a C# line for a bar price — the citations cover the QIDs and the r
 
 ---
 
-### Q-142: The old tool stays in hand until receipt — the source's predecessor removal scans `player.items`, where the demo's tools never live
+### Q-142: The old tool stays in hand until receipt — the source's predecessor removal is an id lookup, and the demo's receipt overwrites the slot in place
 
 - **Phase:** Progression (blacksmith)
 - **Category:** Demo Simplification
 - **C# Source:** `StardewValley/Tool.cs` L879-887 (`actionWhenPurchased("ClintUpgrade")`: `ShopBuilder.GetToolUpgradeData(...)?.RequireToolId` → `Items.GetById(previousToolId).FirstOrDefault()` → `removeItemFromInventory` → `UpgradeFrom(oldTool)`) · `StardewValley/Locations/GameLocation.cs` L10969-10984 (the receipt branch)
-- **JS Port:** `src/games/farm-demo/render/ShopOverlay.js` L157-200 (`purchaseUpgrade` — the removal deliberately not reproduced) · L202-231 (`receiveUpgradedTool` — the hotbar swap that stands in for it)
+- **JS Port:** `games/harvest-hollow/render/ShopOverlay.js` L160-197 (`purchaseUpgrade` — the removal deliberately not reproduced) · L199-240 (`receiveUpgradedTool` — the items-write branch that stands in for it; the legacy frozen-spread stays as the headless fakes' fallback)
 - **Locked by Test:** `tests/verify-progression.mjs` — `"purchaseUpgrade: the tool is queued at the forge"` · `"receiveUpgradedTool: the hotbar slot carries the copper tool"` (pinned as Q-142)
 
 **Observed C# Behavior**
-At purchase, the source looks the predecessor tool up through `player.Items.GetById(previousToolId)` and removes it from the inventory, copying enchantments via `UpgradeFrom(oldTool)` (L882-887). The demo's tools live in the frozen hotbar, not in `player.items`, so the literal scan finds nothing — the port skips the removal entirely, and the old tool stays in hand until the receipt (`GameLocation.blacksmith`, L10969-10984) swaps the queued tool into its hotbar slot two days later. The receipt's free-inventory-slot gate (L10971) does not apply: the hotbar slot always exists.
+At purchase, the source looks the predecessor tool up through `player.Items.GetById(previousToolId)` and removes it from the inventory, copying enchantments via `UpgradeFrom(oldTool)` (L882-887). The demo's tools never carried a registry id — and Milestone 3's unified inventory (tools in `player.items` slots 0-5) did not change that — so `Items.GetById`'s id lookup still finds nothing, the port skips the removal entirely, and the old tool stays in hand until the receipt (`GameLocation.blacksmith`, L10969-10984) swaps the queued tool into its slot two days later. The receipt's free-inventory-slot gate (L10971) does not apply: the destination slot always exists.
 
 **Why It Looks Like a Bug**
 For two days the player holds the OLD tool after paying for the new one — the upgrade appears not to have taken effect until the receipt.
 
 **JS Preservation Note**
-Do NOT "fix" the gap by scanning the hotbar for the predecessor at purchase time — the source's own scan is inventory-shaped, and the demo's equivalence argument is that the net observable state (old tool out, new tool in hand, two days later, gold and bars spent) is identical at receipt. The swap rebuilds the frozen hotbar (`Object.freeze({ ...player.hotbar, [slot]: tool })`, ShopOverlay.js L225) because `SeedTool.js` freezes the object; mutating it in place would throw in strict mode and break the pin. The queued tool's `hotbarSlot` stamp is demo-only content — the source's destination is the unified inventory.
+Do NOT "fix" the gap by scanning the inventory for the predecessor at purchase time — the source's own scan is id-shaped (`Items.GetById`), and the demo's equivalence argument is that the net observable state (old tool out, new tool in hand, two days later, gold and bars spent) is identical at receipt. Since Milestone 3 the receipt's write IS the source's own destination shape: `player.items.items[slotIndex] = tool` (ShopOverlay.js L215-225) overwrites the predecessor's slot in place, and the hand cache refreshes through `player.selectSlot` when the overwritten slot is the one held. The frozen-spread rebuild (`Object.freeze({ ...player.hotbar, [slot]: tool })`, L227-235) survives only as the legacy fallback for the headless suites' plain `{ hotbar }` fakes (verify-progression pins `Object.isFrozen`); a real `Player` never reaches it. The queued tool's `hotbarSlot` stamp is demo-only content — the source's destination is the unified inventory — and it rides the save as `{ hotbarSlot, upgradeLevel }` (serializer v3), so an in-flight upgrade survives the v2→v3 migration: the load rebuilds the queued tool from the unified inventory's slot (`farmer.items.items[TOOL_ORDER.indexOf(slot)]`).
+
+---
+
+### Q-143: Lantern Oil is demo content — the id, price and refill have no `Source Code/` anchor and no wiki check
+
+- **Phase:** Milestone 2 (lantern supplies)
+- **Category:** Demo Simplification
+- **C# Source:** none — the source has no lantern, no lamp oil and no supply-counter row; nothing in `Source Code/` corresponds to this item
+- **JS Port:** `games/harvest-hollow/render/ShopOverlay.js` (`LANTERN_OIL`, `purchaseOil`, the supply row in `buildRows`) · `js/lighting/Lantern.js` (`OIL_REFILL`, `refillLantern`)
+- **Locked by Test:** `tests/verify-progression.mjs` — `"purchaseOil: 75g buys one Lantern Oil"` · `"purchaseOil: no gold refuses, wallet untouched"` (pinned as Q-143)
+
+**Observed C# Behavior**
+Nothing in `Source Code/` maps to this row. The qualified id `(O)441` (absent from `DROP_CATALOG` and from every decompiled constant), the 75g price and the +50-fuel refill (`OIL_REFILL`) are all Milestone 2 demo content choices. Only the grant *shape* follows the source — `addItemToInventoryBool` (Farmer.cs L4482) — and the refund-on-full-pack mirrors `smeltOre`'s (Q-136).
+
+**Why It Looks Like a Bug**
+Every other economy number in the port traces to a cited C# line or a wiki re-check (Q-141); this id and price trace to nothing at all. A future reader auditing citations will find no anchor, not even a website.
+
+**JS Preservation Note**
+Do NOT cite a C# line or the Stardew Wiki for the oil's id or price — they are demo content, and this entry is the record of that. If the price or id changes, update this entry and the `LANTERN_OIL` const together. Do NOT add `(O)441` to `DROP_CATALOG`: the oil is *purchased*, never dropped, and a catalog entry would imply a debris path that does not exist. The flask is built directly with `new StObject` rather than `createDebrisItem`, which would fall back to the name 'Curio' for an unknown id.
+
+---
+
+### Q-144: KeyH places a free chalk ward — the source has no Ward item, so the hotkey is the whole supply chain
+
+- **Phase:** Milestone 2 (lights)
+- **Category:** Demo Simplification
+- **C# Source:** none — no Ward item, post or placeable light exists in `Source Code/`; the source's only placeable light is the crafted torch (Torch.cs, CraftingPage recipe)
+- **JS Port:** `js/lighting/LightRegistry.js` (`placeLight`, `KIND_DEFAULTS.ward` — hard tier, 5.5 tiles, repels) · `games/harvest-hollow/game.js` (the `KeyH` hotkey arm)
+- **Locked by Test:** `tests/verify-engine.mjs` — `"placeLight: a ward post is hard, permanent and repels"` (pinned as Q-144)
+
+**Observed C# Behavior**
+Nothing in `Source Code/` corresponds to a ward. The demo's ward is a hotkey-only light: press `KeyH` and a ward post lands at the farmer's facing tile, free and instant — no item in the pack, no gold, no craft. The "chalk ward" flavor (the farmer draws the ward in chalk) is the demo's explanation for why no item is consumed.
+
+**Why It Looks Like a Bug**
+Every other placeable light in the demo is an item you must hold and spend (the torch is crafted from 5 stone — Q-096 records the demo's own cost, standing in for the shipped recipe's wood). The ward asks for nothing, so it reads as a cheat or a missing-cost bug rather than a deliberate free light.
+
+**JS Preservation Note**
+Do NOT "fix" the ward by routing it through an inventory item — there is no Ward item to route, and the hotkey is the intended supply chain (pinned in `references/quirks.md` as demo content). The ward is `permanent` in the registry (no `nightsLeft`, unlike the torch's 2-night burn) — `tickPlacedLights` must never decrement it. If a future milestone adds a ward *item*, this entry becomes the record of why the hotkey form existed first.
+
+---
+
+### Q-145: Two smelting tables coexist — the coal-free demo furnace (Q-136) beside Gideon's fuel-based NPC recipes
+
+- **Phase:** Milestone 3 (smelting divergence)
+- **Category:** Demo Simplification
+- **C# Source:** `StardewValley/Event.cs` L11009-11012 (the furnace unlock; the recipe itself — 5 ore **plus 1 coal** → 1 bar — is wiki-verified, the smelting math lives in unported XNB crafting data; Q-136) · `StardewValley/Internal/ShopBuilder.cs` L134-177 (the upgrade trade items the bars feed)
+- **JS Port:** `games/harvest-hollow/ruleset/itemCatalog.js` (`SMELTING_RECIPES` — the coal-free seam that `ShopOverlay.js`'s `smeltOre` reads) · `js/npcs/townsfolkData.js` (Gideon's `shop.special.recipes` — the fuel-based arms that `js/shops/ShopLogic.js`'s `craftSpecial` runs)
+- **Locked by Test:** `tests/verify-progression.mjs` — the Q-136 `smeltOre` pins (the coal-free seam stays pinned) · `tests/verify-npcs.mjs` — the fuel-based recipe pins (Milestone 3 suite)
+
+**Observed C# Behavior**
+The source's furnace burns 1 coal per bar (wiki-verified; Q-136). The demo has always carried two answers to that cost: the Phase-14 furnace seam drops the coal entirely because no ported code consumed coal (Q-136), and Milestone 3's Gideon table restores the source's fuel shape — `5 ore + 1 coal` or `5 ore + 3 wood` → 1 bar. The coal arm rides the demo's existing coal supply (the stone-debris side-roll, `breakStone`'s 8% arm); Gideon buys coal at 60g but does not sell it, so the shop is a sink for coal, not its source.
+
+**Why It Looks Like a Bug**
+Two tables call themselves "the smelting recipes" and disagree: the overlay's furnace row smelts with ore alone, while Gideon's shop demands fuel. A player or auditor diffing the two sees the source's coal cost present in one seam and absent in the other.
+
+**JS Preservation Note**
+Do NOT unify the two tables. `SMELTING_RECIPES` is the Q-136 seam and stays coal-free — its pins (`smeltOre: succeeds with exactly 5 ore`) are about the demo furnace, and adding a fuel gate there would re-trigger Q-136's "every bar permanently unobtainable" warning for any host that wires `smeltOre` without Gideon's shop. Gideon's recipes run through `craftSpecial`'s all-or-nothing `consumeAll`, the shape that can carry a fuel cost. The `5 ore + 3 wood` arm is a demo choice — the source has no wood-fuel smelting arm (the wiki-verified recipe is coal-only); pin it here, do not cite `Event.cs` for it. If a future port adds the real furnace menu, this entry is the record of which seam it replaces.
+
+---
+
+### Q-146: The Milestone-3 content band `(O)950`–`(O)958` is demo content — ids, prices and effects trace to nothing in `Source Code/`
+
+- **Phase:** Milestone 3 (content band)
+- **Category:** Demo Simplification
+- **C# Source:** none — no turnip, golden squash, diner stew, hearty pie, dusk tonic, amber oil or shadow dust exists in `Source Code/`; the `(O)950+` band is unused by every decompiled id constant the catalog cites
+- **JS Port:** `games/harvest-hollow/ruleset/itemCatalog.js` (`DROP_CATALOG` `(O)950`–`(O)958`) · `games/harvest-hollow/constants.js` (`CROP_DATA` keys 951/953, the two autumn crop rows) · `js/npcs/townsfolkData.js` (the id consts, shop prices, recipe inputs/outputs) · `js/items/Consumables.js` (the stamina/health/speed effects)
+- **Locked by Test:** `tests/verify-npcs.mjs` — the price and recipe pins · `tests/verify-inventory.mjs` — the consumable-effect pins (Milestone 3 suites)
+
+**Observed C# Behavior**
+Nothing in `Source Code/` maps to any id in the band. The turnip/golden-squash crop pair, the two cooked dishes, the dusk tonic, the amber oil and the shadow dust are all Milestone-3 demo content, in the same spirit as Q-143's lantern oil and Q-144's ward: the demo invents supply chains the source never had. The band was chosen because it is unused — every decompiled constant the catalog cites sits below `(O)950`, so nothing collides.
+
+**Why It Looks Like a Bug**
+Every other economy number in the port traces to a cited C# line or a wiki re-check (Q-141); these ids, the prices (seeds 20/30/60g, oils 75/120g, tonic 100g, dishes 60/120g, the buy-back table) and the effects (+15/+40/+90 stamina, +30/+75 health, the tonic's 30-minute speed boost, amber oil's full-tank refill) trace to nothing at all. A future reader auditing citations will find no anchor, not even a website.
+
+**JS Preservation Note**
+Do NOT cite a C# line or the Stardew Wiki for any id, price or effect in the band — they are demo content, and this entry is the record of that, next to Q-116's demo-name divergence and Q-143's oil precedent. If a price or id changes, update this entry, the catalog row and the townsfolk table together — the three must not drift. Do NOT move the band below 950: the cited constants and the shipping ids all sit under it, and the band's unused-ness is the only thing keeping the invented items from colliding with a future port of real content. Two seams inside the band are deliberately open: lantern oil `(O)441` is Q-143's (its refill reuses `OIL_REFILL` so the two can never drift), and shadow dust `(O)958` has **no acquisition path yet** — it is Milestone 4's monster-drop seam, so the Reinforced Watch errand (`js/errands/errandDefs.js`, 5 copper bars + 3 shadow dust) is uncompletable until that drop lands. That dead end is intentional, not a missing recipe.
+
+---
+
+### Q-147: Milestone 4's combat content — the sword ladder, the four Hollow monsters and Moon-Bloom `(O)959` — is demo content; two `js/` fields carry demo-only flags
+
+- **Phase:** Milestone 4 (monsters, combat, mine floors)
+- **Category:** Demo Simplification
+- **C# Source:** none — no Blight-Crawler, Wisp-Lure, Hollowed or Deep-Dweller exists in `Source Code/`; `Game1.weaponData` (the registry `MeleeWeapon.ReloadData` would read) is unported, and Moon-Bloom's id is unused by every decompiled constant
+- **JS Port:** `js/tools/swordTiers.js` (`SWORD_TIERS` 8/18/30, `createSword`) · `js/characters/BlightCrawler.js` · `js/characters/WispLure.js` · `js/characters/Hollowed.js` · `js/characters/DeepDweller.js` · `js/monsters/monsterData.js` (`applyWalkMultiplier`, `rollMonsterDrops`) · `js/tools/MeleeWeapon.js` (`isWarded`) · `js/characters/Monster.js` (`knockbackMultiplier`) · `games/harvest-hollow/ruleset/itemCatalog.js` (`(O)959`) · `games/harvest-hollow/world/Player.js` (`maxStamina: 100`)
+- **Locked by Test:** `tests/verify-monsters.mjs` — the ladder, archetype-stat, drop-table, immunity-gate and player-bar pins (Milestone 4 suite)
+
+**Observed C# Behavior**
+Nothing in `Source Code/` maps to any of it. The source's sword ladder is registry data (`WeaponData`, unported) and the demo's starting sword was the ctor's 2-5 default (Q-134); M4's spec overrides the *demo's* slot-5 sword to a fixed 8 and adds two forging tiers (Steel 18, Warded 30) above it, while the `MeleeWeapon` ctor defaults stay 2-5 so every pre-M4 rig is untouched. The four archetypes and their stats (24/8 @1.15x, 20/12 @0.9x, 90/22 @0.65x, 65/18 @0.75x) and drop tables are pure spec content; Moon-Bloom extends Q-146's band 958 → 959 under the same never-below-950 rule. The player's 100/100 bars deviate from the source's 270-stamina farmer on purpose: the `Farmer` ctor default stays 270 and the demo's `Player` passes `maxStamina: 100` via options.
+
+**Why It Looks Like a Bug**
+Two fields on ported classes have no source counterpart: `MeleeWeapon.isWarded` (default false) and `Monster.knockbackMultiplier` (default 1). Both are declared on the base so the combat resolver and the Hollowed's damage gate never branch on archetype — the immunity lives on the monster (`Hollowed.takeDamage`'s optional hit context), never in an `instanceof` check inside `doDamage`. A reader diffing against the C# will find the fields "extra"; they are the consult's decision (d), not drift.
+
+**JS Preservation Note**
+Do NOT cite a C# line or the wiki for any M4 stat, price or drop chance — they are the spec's, and this entry is the record. The Deep-Dweller's 25% Moon-Bloom is **universal across every Deep-Dweller** (including the F6-10 guards) with **no pity timer** — a user-locked decision that resolved the moon-bloom supply deadlock; do not "smooth" it into a floor or a first-kill guarantee. Fractional walk speeds ride `speed` (floor) + `addedSpeed` (remainder) because `Character.speed` is an integer field; the effective speed is the raw sum (`Monster.js` L885). If any M4 number changes, update this entry, the archetype file and `tests/verify-monsters.mjs` together — the three must not drift.
+
+---
+
+### Q-148: The crop-blight counter is a demo-extension field — the ported `Crop` has no blight concept, and destruction takes two SEPARATE visits
+
+- **Phase:** Milestone 4 (monsters, combat, mine floors)
+- **Category:** Demo Simplification
+- **C# Source:** `StardewValley.TerrainFeatures/Crop.cs` L163 (`dayOfCurrentPhase` — the growth field the blight delays) · L419-459 (`newDay`, the growth arm the pushback re-dates) · no blight, blight-count or crop-destruction mechanic exists anywhere in the source
+- **JS Port:** `js/monsters/monsterAI.js` (the Blight-Crawler episode model — `ai.cropEpisodeTile`, the per-tick `getTerrainFeatureAt` check, `blightCount + 1`, the `dayOfCurrentPhase` pushback by `cropBlightDelayDays`, the `blightDestroysAfter` kill arm) · `tests/verify-monsters.mjs` (the crop stub carries `blightCount`)
+- **Locked by Test:** `tests/verify-monsters.mjs` — the blight-delay and two-visit-destruction pins, the mature-crop exemption, the phase-0 floor no-op, and the lit-crop exemption (light on the crop tile untargets AND unblights)
+
+**Observed C# Behavior**
+Nothing in `Source Code/` maps to any of it. The spec says a Blight-Crawler reaching an unlit crop "delays growth 1 day, destroyed if blighted twice" — both halves are demo content. The ported `Crop` (`js/crops/Crop.js`) has no `blightCount` field; the AI treats `blightCount` as a duck-typed demo-extension field it owns (initialized 0, incremented on each NEW-ARRIVAL blight). The demo's crops therefore carry a counter the ported class never declared — same shape as Q-147's `isWarded`/`knockbackMultiplier`, and the same rule applies: the field is declared where the demo needs it, not smuggled into the ported class.
+
+**Why It Looks Like a Bug**
+Three things read as drift to a source-diffing reader. (1) `Crop` gains a field nothing in `js/crops/` declares. (2) The blight check is a DIRECT per-tick read of the monster's tile (`getTerrainFeatureAt`), not the throttled 500ms scan — the scan (`ai.cropTiles`) is for TARGETING only, and reading the blight off the scan snapshot would let a monster walk over a crop between scans and never blight it. (3) **Destruction requires two separate visits**, not two ticks on one tile: the episode model clears `ai.cropEpisodeTile` when no blightable crop sits under the monster, and a new arrival (tile mismatch) is what fires the blight — so a crawler standing still on one crop blights it exactly once, and killing the crop takes a walk away and back. That is the spec's "blighted twice", and a per-tick counter would destroy any crop the crawler merely lingered on.
+
+**JS Preservation Note**
+Do NOT move `blightCount` into `Crop.js`, and do NOT cite `Crop.cs` for it — `Crop.cs` is the citation for what blight *touches* (`dayOfCurrentPhase`, the `newDay` growth arm), never for the counter itself. Mature crops are exempt (the `isMature` gate precedes the episode logic) — a blight on a ready crop is a no-op, and that exemption is pinned. The pushback re-dates `dayOfCurrentPhase` rather than decrementing a day counter, because the ported growth model keys off the phase date. The pushback CLAMPS AT THE PHASE FLOOR: a crop whose current phase is 1 day long (both fall crops — Turnip `[1,1,1,1]`, Golden Squash `[1,1,1,1,1]`, `games/harvest-hollow/constants.js`) never accumulates `dayOfCurrentPhase` (`newDay` advances the phase before a day can bank), so blight #1's growth delay is a no-op there BY CONSTRUCTION — and a true delay for 1-day phases would need a second counter inside the ported `Crop`, the same smuggling this entry forbids. The blight still lands (`blightCount + 1`) and the second-visit kill is unaffected for every crop; the delay seam stays the phase date. If the two-visit rule ever changes to a linger-based one, update this entry, `monsterAI.js` and the pins together.
+
+---
+
+### Q-149: The torch snuff is registry-only — clearing the `LightRegistry` entry IS the atomic removal, because the demo's torches have no placed object
+
+- **Phase:** Milestone 4 (monsters, combat, mine floors)
+- **Category:** Demo Simplification
+- **C# Source:** none — the source has no torch-snuffing monster; the M4 spec's "snuffed torches destroyed" traces to the spec, and the demo's torches are `LightRegistry` entries, not world objects
+- **JS Port:** `js/lighting/LightRegistry.js` (`removeLight` — accepts a light object or an id string, returns boolean; the header records the atomicity reasoning) · `js/monsters/monsterAI.js` (the 3s channel — `ai.channelMs`, halt while channeling, channel reset when off the tile, `torchSnuffed` event carrying `lightId`) · `tests/verify-monsters.mjs` — the snuff, channel-reset and re-target pins
+- **Locked by Test:** `tests/verify-monsters.mjs` — the channel-then-snuff sequence, the off-torch channel reset, and the "gone from the registry" assertion
+
+**Observed C# Behavior**
+Nothing in `Source Code/` maps to any of it. The M4 consult flagged a cross-cutting risk: a full port where torches are *both* registry entries and placed world objects would have to clear both, atomically, or the player would see a torch object on the ground with no light behind it. The demo resolved this by construction — its torches exist ONLY as `LightRegistry` entries (`farm|torch|x|y|placed` ids, 2-night burn), so `removeLight` alone is the atomic removal. The channel model is spec content: 3 seconds standing on the torch tile, monster halted, `removeLight` at the end, `torchSnuffed` event for the rendering layer; step off the tile and the channel resets (no partial credit).
+
+**Why It Looks Like a Bug**
+A reader expecting the consult's two-sided removal sees one `removeLight` call and no placed-object cleanup, and will hunt for the missing half. There is no missing half: the demo has no placed-torch object to clear (`game.js` places torches through `placeLight` only). The snuffed torch is also permanently destroyed, not burned back — a placed torch's 2-night countdown never gets a chance to restore it, and the AI filters the snuffed torch out of `ai.torchTiles` so the crawler re-targets immediately instead of retrying a dead light.
+
+**JS Preservation Note**
+Do NOT add a second removal call "to match the consult" — if a future milestone makes torches real world objects, THAT change must add the object-side removal and update this entry; today's single call is correct and pinned. The lone-torch check goes through `getSafetyStateExcluding(registry, locationKey, x, y, ctx, torch.id)` (the torch's own glow must not count as cover), and the snuff only ever fires from tier `'none'` — a torch inside a ward's radius is not lone. `removeLight` accepting object-or-id keeps the AI and any future renderer seam free to pass whichever they hold; do not narrow it to one form.
+
+---
+
+### Q-150: Every basic tool swing pays a flat 2 stamina — the source's power-scaled formula is replaced at all four sites, and the `isEfficient` free gate stays
+
+- **Phase:** Milestone 4 (monsters, combat, mine floors)
+- **Category:** Demo Simplification
+- **C# Source:** `StardewValley.Tools/Hoe.cs` L56-59 (`2 * power − farmingLevel/10`; Q-005 records the pay-before-overwrite) · `WateringCan.cs` L167-170 (`2 * (power + 1) − farmingLevel/10`; Q-015) · `Axe.cs` L66-69 (`2 * power − foragingLevel/10`, no `+ 1`; Q-122) · `Pickaxe.cs` L86-89 (`2 * (power + 1) − miningLevel/10`; Q-122)
+- **JS Port:** `js/tools/Tool.js` L52 (`M4_TOOL_STAMINA_COST` export), L624-630 (the hoe arm), L861-867 (the can arm) · `js/tools/Axe.js` L139-145 · `js/tools/Pickaxe.js` L155-161
+- **Locked by Test:** `tests/verify-tools.mjs` — `"stamina is a flat 2 per swing, whatever the charge or the skill level (M4 Q-150)"` · `tests/verify-forestry.mjs` — `"stamina is a flat 2 per swing whatever the charge or the skill, and an efficient axe swings free (M4 Q-150)"` · `tests/verify-mining.mjs` — `"stamina is a flat 2 per swing whatever the charge or the skill (M4 Q-150)"`
+
+**Observed C# Behavior**
+All four tools bill inside `if (!isEfficient.Value)`, and the price scales with the held charge — `2 * power`, plus the can's and pickaxe's own `+ 1` — while each skill level shaves a tenth off (`FarmingLevel`/`ForagingLevel`/`MiningLevel * 0.1f`). The hoe pays from the passed `power` argument before overwriting it with the farmer's charge (Q-005), and the can pays for its own fan before knowing what it will water (Q-015).
+
+**Why It Looks Like a Bug**
+The M4 spec pins the player at a 100-stamina bar (Q-147) and a flat 2 per basic swing, so the port replaces the formula at all four sites with the exported constant `M4_TOOL_STAMINA_COST = 2`. A charged hoe that tills a 25-tile block now costs the same 2 as a tap — the source's charge/economy trade-off is gone on purpose, and the skill rebates have nothing to do in the demo. A reader diffing against the C# will find the formula missing at every site and the rebates silently dropped.
+
+**JS Preservation Note**
+Do NOT restore the power formula or the skill rebates — the `farmingLevel`/`miningLevel`/`foragingLevel` fields stay on `Farmer` (they exist for `gainExperience`'s shape), but no cost site reads them any more, and the pins assert exactly that (mining level 10 still pays 2). Keep the `isEfficient` gate at all four sites: the golden tool still swings free, and that gate predates and survives the flat cost. All four sites read the single export in `Tool.js` — if the cost ever changes, update the constant and the three suites together; do not reintroduce per-tool literals, and do not let a sword ever bill stamina (the resolver's 0-stamina pin is the other half of the M4 economy).
+
+---
+
+### Q-151: The 1200 ms i-frame window stays — the consult advised 0.8-1.0s and the port keeps the source's own duration
+
+- **Phase:** Milestone 4 (monsters, combat, mine floors)
+- **Category:** Demo Simplification
+- **C# Source:** `Farmer.cs` L651 (`currentTemporaryInvincibilityDuration = 1200` default) · L7432 (`takeDamage` re-arms `1200 + GetEffectsOfRingMultiplier("861") * 400`; the ring bonus is unported, so the ported value is the plain 1200)
+- **JS Port:** `js/characters/Farmer.js` L639 (the default), L2390-2393 (the window inside `takeDamage`), L1495-1508 (the ms-decay in `movePosition`, negative-timer reset included)
+- **Locked by Test:** `tests/verify-combat.mjs` — `"takeDamage: jitter, defense floor, health floor, and the 1200 ms invincibility window"` · `tests/verify-monsters.mjs` — `"the Wisp-Lure contact drain lands with the hit, gates on i-frames, and clamps without exhaustion"` (the second contact inside the window lands neither damage nor drain)
+
+**Observed C# Behavior**
+`takeDamage` arms `temporaryInvincibilityTimer = 0` and the 1200 ms duration (L7429-7432), and the window decays in milliseconds until it closes and `canBeDamaged` answers true again. The M4 consult flagged the 100 HP bar against contact damage and advised a ~0.8-1.0s window; the port measured the existing 1200 ms against that advice and kept it — the source's own number, strictly more protective than the advisory.
+
+**Why It Looks Like a Bug**
+The consult's risk list says "~0.8-1.0s" and the code says 1200, so a reviewer diffing the two reads the gap as drift. It is a recorded conservative deviation, not drift: the consult's number was a guard against one-frame drains, and the ported window already exceeds the guard. The Wisp pin is what proves the window actually gates M4 contact damage — `checkDamage` captures `hitLands` BEFORE `takeDamage` arms the window, so a second overlapping hit inside 1200 ms lands neither HP damage nor the stamina drain.
+
+**JS Preservation Note**
+Do NOT lower the window to the consult's 0.8-1.0s — the deviation is deliberate and this entry is the record; if the consult number ever becomes load-bearing, update this entry first. Do not raise it either: 1200 is the source's number, and the ms-decay shape (including the negative-timer reset to 1200) is pinned around it. Keep the `hitLands` capture order in `checkDamage` — reading `canBeDamaged()` after `takeDamage` armed the window would drain stamina on every gated hit and invert the pin.
+
+---
+
+### Q-152: The resolver's hit context is a demo seam — `damageMonster`'s twelfth argument, `takeDamage`'s seventh, and the Hollowed's gate lives on the monster
+
+- **Phase:** Milestone 4 (monsters, combat, mine floors)
+- **Category:** Demo Simplification
+- **C# Source:** none — the source's 11-argument `damageMonster` overload (`GameLocation.cs` L4638) ends at `isProjectile` and carries no hit context, `Monster.takeDamage` takes six arguments (`Monster.cs` L591), and no monster has an immunity gate; the resolver and the archetype drop tables trace to the M4 consult's decisions (d) and (i)
+- **JS Port:** `js/combat/combatResolver.js` (`resolveMonsterSwing` — builds `{ isWarded, onHit }`, rolls `rollMonsterDrops` on kills, sheds through `spawnObjectDebris`, aggregates the result) · `js/locations/GameLocation.js` L1552 (the optional twelfth `hitContext`), L1626-1629 (forwarded as `takeDamage`'s seventh), L1682-1697 (the `onHit` report) · `js/characters/Hollowed.js` L91-100 (the gate) · `js/tools/MeleeWeapon.js` L713-716 (the press path forwards `{ isWarded }` too)
+- **Locked by Test:** `tests/verify-monsters.mjs` — `"The Hollowed resists non-warded swords: 0 damage, a 2s stun and a /3 knockback instead"` · `"The Warded Sword kills The Hollowed in exactly three swings (90 HP / 30 fixed)"` · `"the resolver rolls the archetype drop table on kills: 2 Shadow Dust, Moon-Bloom skipped"`
+
+**Observed C# Behavior**
+Nothing in `Source Code/` maps to any of it. The resolver WRAPS the canonical sweep rather than re-implementing it: it computes the area exactly the way `MeleeWeapon.doDamage` computes it, drives `damageMonster` with the new optional context, and rolls the archetype's frozen drop table on every kill — the archetypes' `objectsToDrop` is empty, so the legacy `monsterDrop` chain sheds nothing for them (Q-147).
+
+**Why It Looks Like a Bug**
+Three things read as drift. (1) Two ported methods grew arguments the C# never had — `damageMonster`'s twelfth `hitContext` and `Monster.takeDamage`'s seventh `ctx`. Both are optional and default-null, so every pre-M4 call site (bombs, projectiles, the verify-combat pins) is untouched. (2) The resolver duplicates part of `doDamage`'s call shape — deliberately: the resolver and the weapon's press path must agree on the area, and `doDamage` itself forwards the context, so both paths land the same hit. (3) The Hollowed's immunity is a gate on the monster (`ctx.isWarded === true`), never an `instanceof` branch inside the sweep — the consult's decision (d), pinned by the resist/kill pair.
+
+**JS Preservation Note**
+Do NOT collapse the context into type checks — `instanceof Hollowed` or a `requiresWardedWeapon` tag read inside the damage path; the tag exists for the AI and UI, and the immunity stays `Hollowed.takeDamage`'s own override. Do NOT move the drop roll into `monsterDrop`: the empty `objectsToDrop` is the seam's design, the resolver owns the tables, and the records flow through `spawnObjectDebris` — the same debris seam mining and foraging use. Keep `hitContext` optional and defaulted-null, and keep the knockback scale (`knockbackMultiplier`, `GameLocation.js` L1581-1584) inside `damageMonster` — the resolver never touches the trajectory.
+
+---
+
+### Q-153: Archetype monsters skip the ported `Monster.update` drive — `tickMonsters` is the sole driver
+
+- **Phase:** Milestone 4 (monsters, combat, mine floors)
+- **Category:** Demo Simplification
+- **C# Source:** `Monster.cs` L677-741 (`update` — the invincibility decay L688-695, the `farmers.Any()` gate L696-699, `behaviorAtGameTick` L706-709, the stun decay L712-716, the out-of-bounds removal L733-736) — every one of those arms still exists and still runs for untagged monsters
+- **JS Port:** `js/characters/Monster.js` L700+ (`update` — the `if (this.archetype)` gate after the init flag) · `js/monsters/monsterAI.js` L386-419 (`tickMonsters` — the sole driver: timer decay, stun freeze, `ARCHETYPE_TICKS` dispatch, `_refreshCache`)
+- **Locked by Test:** `tests/verify-monsters.mjs` — the archetype drive pin (added with Chunk 4): a tagged monster's `update` moves nothing and decays no timer, while `tickMonsters` drives it
+
+**Observed C# Behavior**
+Nothing in `Source Code/` maps to it — the source has one drive path (`Monster.update` → `behaviorAtGameTick` → `movePosition`). The M4 archetypes need a headless, event-returning AI layer (`tickMonsters`, consult item (b)), and the ported `update` is still driven for every monster by `GameLocation.updateCharacters` (L2794-2798) each frame. Left un-gated, both drivers run every frame: double movement, double timer decay, and the inverted-x chase quirk (deviation 5) fighting the archetype's own pathing.
+
+**Why It Looks Like a Bug**
+`Monster.update` silently stops driving tagged monsters — a reader tracing `updateCharacters` → `Monster.update` finds the farmers gate and `behaviorAtGameTick` skipped with no trace in the call site. The gate is the record: an `archetype` tag (the duck-tag seam `monsterData.js` pins) routes movement and timers to `tickMonsters`, which the shell drives with `worldCtx` each frame. `GreenSlime` sets no tag, so its ported chase is untouched — the gate is per-instance, not per-class.
+
+**JS Preservation Note**
+Do NOT remove the gate and "fix" the double drive by unwiring `tickMonsters` — the archetype behaviors (torch snuff, crop blight, lunge, standoff) exist only in the AI layer. Do NOT extend the gate to untagged monsters, and do NOT let the shell feed GreenSlimes through `tickMonsters`: the ported chase is the pinned behavior for them. Keep the bounds removal and `_refreshCache` on both paths — a tagged monster that leaves the map is still removed, and the cache still refreshes. If a future monster class wants the ported chase, it must not set `archetype`.
+
+---
+
+### Q-154: The outdoor night raid is a shell seam — it spawns on the nightfall phase edge into surface locations, and the `outdoorRaid` tag is the whole despawn filter
+
+- **Phase:** Milestone 4 (monsters, combat, mine floors)
+- **Category:** Demo Simplification
+- **C# Source:** none — the source has no outdoor night raid; the nearest analogues (the mine's per-level `populateLevel` spawn, `MineShaft.cs` L1321-1666, and the witching/event system) are not ported, and neither spawns anything on the farm at night. The seam traces to the M4 spec's nighttime outdoor threats and the M4 consult's spawn-risk item ("no spawns inside safe zones or on ladder landings").
+- **JS Port:** `games/harvest-hollow/game.js` — `spawnNightThreats` (L983), `despawnNightThreats` (L1029), the nightfall phase-edge call (L1523), the dawn despawn inside the `beginSleep` morning callback (L2684), the `KeyR` fresh-run call (L1282), the `SNAPSHOT_IMPORTED` call (L453); the `monsters` system (L1793) feeds `tickMonsters`. The raid archetypes are `js/characters/BlightCrawler.js` and `js/characters/WispLure.js`.
+- **Locked by Test:** none headless yet — the seam lives in `game.js`, which the headless suites do not import; the M4 browser verification is its pending pin. The behaviors the raid spawns (torch snuff, crop blight, lunge) are pinned in `tests/verify-monsters.mjs`.
+
+**Observed C# Behavior**
+Nothing maps to it. The M4 spec wants outdoor threats at night — Blight-Crawlers rushing unlit crops and lone torches, Wisp-Lures draining stamina — but the source's monster generation is mine-only (`populateLevel`) and event-only (witching). The demo's shell adds a raid seam: on the phase edge INTO nightfall it spawns a party of 2 Blight-Crawlers + 1 Wisp-Lure into the active location, capped at three alive, and clears the party at dawn, on a fresh run and on a load.
+
+**Why It Looks Like a Bug**
+Three things read as drift. (1) The raid is location-agnostic above the surface line, not farm-only: the gate is `loc.isOutdoors !== true` (L985), so the farm (`FarmWorld.js` L160, `isOutdoors = true`) AND the hollow zones (`hollowWorld.js` L493/L557/L623, `isOutdoors: true`) both take a raid, while interiors (L712, `false`) and the mine (no `isOutdoors` — `undefined`) keep their own monster plans. The design note converged on farm-only; the port went surface-agnostic because the zones carry placeable torches (KeyG works anywhere outdoors) and the per-tile light gate already keeps spawns out of safe ground. (2) The despawn sweeps EVERY registered location, not just the farm — a raid that spawned in a zone is cleared at dawn even if the farmer is home. (3) The raid monsters are constructed WITHOUT a rng bag, so each falls back to the default `createRandomFromSeeds(0)` stream (`Monster.js` L243) — deterministic, but two crawlers share one stream.
+
+**JS Preservation Note**
+Keep the spawn deterministic: every tile is drawn from `world.game1Random` (the location's seeded bag, `GameLocation.js` L400), never `Math.random` — the raid is sim-adjacent state and a save reload must redraw the same tiles. Keep the four gates exactly as pinned: in-bounds (`isTileOnMap`, L999), ≥8 tiles squared-distance from the farmer (`dx*dx + dy*dy < 64`, L1003), NO light cover (`getSafetyState(...).tier !== 'none'` skips a lit tile, L1006 — the raid never spawns inside the light it would have to fight), and clear ground (the ported single-tile box `x+8/y+16/48x32`, L1008-1009). Keep the 40-draw cap per monster (L994) — a monster that finds no tile simply does not spawn; do not relax it into an infinite loop. Keep the `outdoorRaid` tag (L1011) as the SOLE despawn filter: the mine's band monsters carry no tag and must survive a dawn, and the raid cap (`alive >= 3`, L990) counts only tagged monsters. Do NOT move the despawn into the time system's phase edge — the `beginSleep` callback re-syncs `state.phase` to dawn first, so the time system never sees a night -> day transition; the callback (plus KeyR and SNAPSHOT_IMPORTED) is the complete set. And refresh the cache after every `setTilePosition` (Q-158) — the raid seam does it at L1015.
+
+---
+
+### Q-155: The floor bands are demo content — they reassign the template stones' ids and ignore `monsterChance`, replacing the source's copper-only ore roll and the GreenSlime seam
+
+- **Phase:** Milestone 4 (monsters, combat, mine floors)
+- **Category:** Demo Simplification
+- **C# Source:** `MineShaft.getOreIdForLevel` (`MineShaft.cs` L1735/L1763/L1772 — copper-only below level 40, so the source's shallow floors never roll iron/gold) · `MineShaft.populateLevel` L1321-1666 (the per-level spawn; the port keeps only the GreenSlime arm, Q-133) · `adjustLevelChances` / `monsterChance` (the %10 rest floors zero the chance)
+- **JS Port:** `js/monsters/mineMonsterBands.js` (`MINE_BANDS` L110-163, `bandForLevel` L196, `assignBandOreIds`, `rollBandMonsterPlan`, `placeBandMonsters`, `FINALE_MONSTER_PLAN` L175) · `games/harvest-hollow/ruleset/index.js` `createMineShaft` (the factory wiring: `getMonsterForThisLevel = () => null`, the band draws run BEFORE `populateLevel` consumes the same stream)
+- **Locked by Test:** `tests/verify-mine-templates.mjs` — "populateLevel spawn table: M4 bands replace the GreenSlime seam — the seeded stream pins which tiles spawn which archetype (supersedes Q-133)" (L283) · "assignBandOreIds: the band table pins every floor's stone ids — the seeded stream is deterministic (M4 Chunk 4)" (L333)
+
+**Observed C# Behavior**
+The source generates per-level content inside `populateLevel` from `mineRandom`: an ore roll (`getOreIdForLevel`, copper-only below 40) and a monster roll gated on `monsterChance` (the GreenSlime arm the port kept). The demo's M4 replaces BOTH with three frozen floor bands — F1-5 copper/coal/stone + 2-3 Blight-Crawlers, F6-10 iron/copper/coal + 2-4 Blight-Crawler & Deep-Dweller, F11-15 gold/iron + 3-5 Deep-Dweller & Wisp-Lure — and the weights are the demo's own, chosen and frozen in `MINE_BANDS`.
+
+**Why It Looks Like a Bug**
+Four things read as drift. (1) The bands REASSIGN the template stones' item ids at placement time (`assignBandOreIds`) rather than relying on the generic ore roll — every template stone is still a one-hit `Stone`, but its id (`751` copper, `290` iron, `764` gold, `BasicCoalNode0` coal, `343`/`450` plain) is the sprite/drop hook `breakStone` reads, and the source's copper-only-below-40 roll never produces iron/gold shallow. (2) The band plan IGNORES `monsterChance`: the slime seam was the ONLY monsterChance-gated path and it is gone, so band monsters spawn on ALL template floors — including the %10 rest floors whose `adjustLevelChances` zeroes the chance (the pin shows levels 10 and 20 still spawning). (3) Floor 15 is NOT a band floor for monsters: it answers `FINALE_MONSTER_PLAN` verbatim with ZERO draws (two Deep-Dwellers inside the Beacon #3 radius, the Hollowed just outside it). (4) Floors past 15 clamp to band 3 (`bandForLevel`), so a rest floor at 20 still gets a deep plan. The draw order is pinned: `assignBandOreIds` is the FIRST consumer of the shaft's fixed `createRandom(0)` (Q-112), then `rollBandMonsterPlan`, then `placeBandMonsters` (no draws — the constructors are pure assignment, `Monster.js` L141-244).
+
+**JS Preservation Note**
+Do NOT reintroduce a `monsterChance` gate on the band plan — the spec wants every floor populated, and the pin asserts levels 10/20 spawn. Do NOT let the bands import from `games/` (the layer rule): `MINE_FINAL_LEVEL` mirrors the host's `FINALE_MINE_LEVEL` and the invariant suite pins the two equal. Keep the draw order exactly — `assignBandOreIds` first (it is the seeded stream's first consumer, so the distribution depends only on band + stone count: floors sharing a band AND a stone count share the draw prefix and answer identically), then the plan roll, then placement with NO draws. Keep the candidate scan's two gates (`isTileClearForMineObjects` + `getDistanceFromStart > 5`) so no monster lands on or beside a ladder landing (the consult's spawn risk). The weights are demo content — if a future milestone retunes them, the two pins above shift row by row; that is the pin doing its job, not a regression.
+
+---
+
+### Q-156: The host clamps a shaft fall to the finale floor — the ported `afterFall` can answer past 15, and the damage stays the raw pre-clamp roll
+
+- **Phase:** Milestone 4 (monsters, combat, mine floors)
+- **Category:** Demo Simplification
+- **C# Source:** `MineShaft.enterMineShaft` (`MineShaft.cs` L3022-3050 — the fall roll and the damage `100 - levelsDown * 3` at L3037), L3032-3035 (the ported clamp caps at 220 only), L3056 (`afterFall` = `mineLevel + lastLevelsDownFallen`)
+- **JS Port:** `games/harvest-hollow/ruleset/commands.js` — `FALL_DOWN_SHAFT` (L688), with `Math.min(shaft.afterFall(), FINALE_MINE_LEVEL)` at L698
+- **Locked by Test:** `tests/verify-game-session.mjs` — "FALL_DOWN_SHAFT clamps the landing to the finale floor — floor 15 caps every shaft fall (M4 Chunk 4)" (L625)
+
+**Observed C# Behavior**
+A shaft fall rolls `levelsDown` from the level's own seeds and lands at `mineLevel + levelsDown`; the source only caps at 220 and bills `100 - levelsDown * 3` health for the RAW distance. The demo's mine tops out at floor 15 (the Finale Chamber), so the host clamps the DESTINATION to `FINALE_MINE_LEVEL` before entering — but the damage stays the raw roll's, computed pre-clamp, and the `SHAFT_FELL` event reports the clamped destination.
+
+**Why It Looks Like a Bug**
+The pin is level 12: its own seeded roll (`createRandomFromSeeds(12, 0, 0)`) answers `levelsDown` 7, so `afterFall` says 19 — past the finale. The ported clamp (220) does nothing, so the HOST clamps 19 -> 15. A reader diffing the two sees the fall event report `to: 15` while the farmer still takes the RAW 7-distance damage (100 - 7*3 = 79): the clamp shortens the fall's destination but not its toll. That asymmetry is deliberate — the demo's floor 15 is the deepest reachable floor, and capping the landing there is the whole point of the finale.
+
+**JS Preservation Note**
+Keep the clamp host-side in `FALL_DOWN_SHAFT` (L698), NOT inside the ported `afterFall` — `afterFall` stays the faithful L3056 port and the 220 clamp (L3032-3035) stays untouched; the demo cap is a shell decision layered on top. Keep the damage as the RAW roll (pre-clamp, L3037's shape) — clamping the toll to the clamped distance would under-bill every deep fall and break the pin's `farmer.health === 79`. Keep the `SHAFT_FELL` event reporting the CLAMPED destination (`to: 15`, not 19) — the event is the shell's record of where the farmer actually landed. Do NOT raise `FINALE_MINE_LEVEL` without re-pinning: the elevator checkpoints (`ELEVATOR_CHECKPOINTS = [5, 10, 15]`) and the band clamp (`bandForLevel`) both key off floor 15.
+
+---
+
+### Q-157: Coal is a deterministic id hook — the band table carries `BasicCoalNode0`, the id `breakStone` already reads for `(O)382`
+
+- **Phase:** Milestone 4 (monsters, combat, mine floors)
+- **Category:** Demo Simplification
+- **C# Source:** `GameLocation.breakStone` (`GameLocation.cs` L15018 — the coal-node ids `BasicCoalNode0/1` and `VolcanoCoalNode0/1` shed `(O)382`); in the source the coal nodes are real world objects with their own ids, not stone variants
+- **JS Port:** `js/monsters/mineMonsterBands.js` — the band ore tables carry `itemId: 'BasicCoalNode0'` as a weighted entry (L116 band 1 weight 20, L132 band 2 weight 15) · `js/locations/GameLocation.js` L1079-1086 (`case 'BasicCoalNode0':` -> `spawnObjectDebris('(O)382', ...)`, the ported arm)
+- **Locked by Test:** `tests/verify-mine-templates.mjs` — the assignBandOreIds pin counts `BasicCoalNode0` in the band stone tables (L341-345: band 1 `{ BasicCoalNode0: 3 }`, band 2 `{ BasicCoalNode0: 6 }`)
+
+**Observed C# Behavior**
+The source's coal comes from dedicated coal-node objects (`BasicCoalNode0/1`, `VolcanoCoalNode0/1`), each shedding `(O)382` when broken. The demo's mine has no coal-node objects — its stones are template `Stone` objects whose item id is the sprite/drop hook `breakStone` reads. M4 assigns coal by giving some template stones the deterministic id `BasicCoalNode0`, which the already-ported `breakStone` arm (L1079) resolves to `(O)382` with the source's own coal experience (10) and debris count.
+
+**Why It Looks Like a Bug**
+A reader expects coal to come from a coal object or a generic ore roll; instead the band table carries a literal `BasicCoalNode0` string as a stone id, and the "coal node" is just a stone wearing the id `breakStone` recognizes. There is no coal object in the demo's mine, and the band's coal weight (20/15) is the demo's own — the source has no band table and no weighted coal assignment. The id is doing double duty: it is both the band's coal label and the `breakStone` drop hook.
+
+**JS Preservation Note**
+Keep `BasicCoalNode0` as the coal id hook — it is the deterministic id the ported `breakStone` arm (L1079-1086) already reads for `(O)382`, so no new drop arm is needed; do NOT invent a coal object or a generic coal roll. The other band ids follow the same hook pattern (`751 -> (O)378` copper, `290 -> (O)380` iron, `764 -> (O)384` gold, `343`/`450` plain stone) and all fire BEFORE any generic table in `breakStone`. If a future milestone makes coal a real object, THAT change must add the object-side seam and update this entry; today the id hook is correct and pinned. The weights are demo content — retuning them shifts the assignBandOreIds pin's coal counts row by row.
+
+---
+
+### Q-158: `setTilePosition` does not refresh the port's lazy tile cache — every placement seam calls `_refreshCache()` explicitly
+
+- **Phase:** Milestone 4 (monsters, combat, mine floors)
+- **Category:** Demo Simplification
+- **C# Source:** `Character.StandingPixel` (`Character.cs` L344-358) and `Tile`/`TilePoint` (L360-371) — the source RECOMPUTES them on read (and invalidates on position change), so a freshly placed character never reads a stale tile
+- **JS Port:** `js/characters/Character.js` L900-916 (`_refreshCache` — the port caches the two values behind lazy getters instead of recomputing on read) · `js/characters/Monster.js` L321 (`setTilePosition` writes `position` but not the cache) · `js/monsters/mineMonsterBands.js` L337 (`placeBandMonsters` refreshes after `tryToAddMonster`) · `js/monsters/monsterAI.js` L410/L416 (`tickMonsters` refreshes every frame) · `games/harvest-hollow/game.js` L1015 (the raid seam refreshes after `setTilePosition`)
+- **Locked by Test:** `tests/verify-monsters.mjs` — the `teleport` helper's explicit refresh (L204-208) documents the staleness for a between-tick relocation · `tests/verify-mine-templates.mjs` — the band spawn pin reads `m.tilePoint.x/y` (L321), which only answers the placed tile after the refresh
+
+**Observed C# Behavior**
+The source's `StandingPixel`/`Tile`/`TilePoint` are live properties: they recompute from the current position on every read, so writing `Position` (the source's mine-spawn placement form, `NPC.setTilePosition`, `NPC.cs` L7158-7166) is immediately visible. The port caches the two values (`_cachedStandingPixel`/`_cachedTile`, `Character.js` L906-916) and recomputes them only in `_refreshCache` — which the normal move/update paths call, but a direct `setTilePosition` does NOT.
+
+**Why It Looks Like a Bug**
+`setTilePosition` writes the sprite origin (`position = { x: x * 64, y: y * 64 }`, `Monster.js` L321-326) and leaves the lazily-cached `tilePoint`/`standingPixel` at their previous value. A monster placed this way reads a STALE tile until something calls `_refreshCache` — so the AI's channel/blight/lunge logic (which keys off `tilePoint`) would act on the wrong tile, and a test that reads `tilePoint` right after placement would see the old tile. The source never has this problem because it recomputes on read.
+
+**JS Preservation Note**
+Every seam that places a monster with `setTilePosition` MUST call `_refreshCache()` immediately after: the band seam does it in `placeBandMonsters` (L337), the raid seam does it in `spawnNightThreats` (L1015), and `tickMonsters` refreshes at the end of every iteration (L410/L416) so the next tick reads a fresh tile. Do NOT "fix" this by making `setTilePosition` refresh internally — the cache shape is pinned around `_refreshCache` being the explicit recompute point (the `teleport` helper's comment is the record), and a silent refresh inside `setTilePosition` would hide the seam's obligation and drift from the source's invalidate-on-read model. Keep the bounds removal and the cache refresh on BOTH drive paths (Q-153): a tagged monster that leaves the map is still removed, and the cache still refreshes.
+
+---
+
+### Q-159: The Cozy Fail item loss takes random CARRIED items only — the six tool slots and any tool-duck-typed item are never losable
+
+- **Phase:** Milestone 4 (Cozy Fail State)
+- **Category:** Demo Simplification
+- **C# Source:** none — demo content. The source's pass-out sheds no carried items, and no tool-slot exemption for a loss exists in `Source Code/`; the item-loss axis is Harvest Hollow's design.
+- **JS Port:** `js/monsters/cozyFail.js` (`resolveCozyFail` L81 step 3, `removeRandomCarriedItems` L123) — `toolSlotCount` is a PARAMETER (the doc at L71-72/L120), not an import: this headless module must not reach into `games/harvest-hollow/constants.js`, so the shell passes `TOOL_ORDER.length` (6) and the tests pass the same.
+- **Locked by Test:** `tests/verify-monsters.mjs` — "resolveCozyFail: the loss never reaches into the tool slots — a gear-only pack loses nothing" (L1076) · "resolveCozyFail: a tool duck-typed out of a carry slot is never losable" (L1091)
+
+**Observed C# Behavior**
+Nothing maps to it. The M4 spec's Cozy Fail State loses "2 random non-tool items" (base) or "1 item" (Reinforced Watch). The demo implements the loss as a DOUBLE gate in `removeRandomCarriedItems`: slots `0 .. toolSlotCount-1` are skipped BY INDEX (the six `TOOL_ORDER` slots — hoe / can / seeds / pickaxe / axe / sword), and any item whose `toolType != null` is skipped BY DUCK-TYPE wherever it sits (belt-and-braces against a stray tool parked past the tool slots). Candidates are re-collected after every removal (the backing list shifts on `splice`), so the picks stay uniform and no index goes stale. The loss STOPS early when the pack holds no losable items — it never reaches into the tool slots to make up the count.
+
+**Why It Looks Like a Bug**
+A reader expects a random loss to take anything, or to "top up" from tools when the pack is thin. Instead a gear-only pack (slots 0-5 filled, no carried items) loses ZERO items even when the penalty asks for two — the loss stops at zero rather than eating the starter gear. And a stray tool dropped into a carry slot (a pickaxe in slot 10) survives too, because the duck-type check catches it regardless of its index. Both are deliberate: the starter gear and the sword must always survive a faint.
+
+**JS Preservation Note**
+Keep BOTH gates — the index skip (`i >= toolSlotCount`) AND the duck-type skip (`item.toolType == null`). Neither alone is sufficient: the index skip alone would let a stray tool in a carry slot be lost (the L1091 pin), and the duck-type skip alone would still leave the starter-gear slots scannable. Do NOT let the loss "top up" from tool slots when the pack is thin — the gear-only pack loses zero (the L1076 pin). Keep `toolSlotCount` a PARAMETER, never an import from `games/`: the layer rule forbids `js/` reaching into the shell's constants, and the default (0) is the honest headless floor (every non-tool item losable, tools still protected by the duck-type check — the sword's `toolType` is `'MeleeWeapon'`, `Tool.js` L189). Keep the re-collect-after-every-removal loop — a single stale-index pass would pick a nulled slot after a splice.
+
+---
+
+### Q-160: The pass-out penalty's cap and halving live in `faintPenalty`/`PASS_OUT_PENALTY` — one source of truth the resolver never re-derives
+
+- **Phase:** Milestone 4 (Cozy Fail State)
+- **Category:** Demo Simplification
+- **C# Source:** none — demo content. The fraction (10%/5%), the cap (100g/50g), the item count (2/1) and the Reinforced Watch errand are Harvest Hollow's design; no errand/perk penalty table exists in `Source Code/`.
+- **JS Port:** `js/errands/errandDefs.js` (`PASS_OUT_PENALTY` L91 — the frozen six-axis table) · `js/errands/ErrandManager.js` (`faintPenalty` L151 — the only place both branches clamp) · `js/monsters/cozyFail.js` (`resolveCozyFail` L86 reads `penalty.gold`/`penalty.items`, never re-derives)
+- **Locked by Test:** `tests/verify-monsters.mjs` — "resolveCozyFail: base penalty is 10% capped at 100g + 2 items, heals to full, wakes at 50" (L1015) · "resolveCozyFail: the gold cap holds at any balance, and zero gold loses zero" (L1044) · "resolveCozyFail: Reinforced Watch halves every axis — 5% capped at 50g, one item" (L1061)
+
+**Observed C# Behavior**
+Nothing maps to it. The spec's Cozy Fail State loses "10% of Gold (max 100g) + 2 random items", or with the Reinforced Watch "5% (max 50g) + 1 item". The demo encodes this as a frozen six-axis table (`PASS_OUT_PENALTY`: `baseGoldFraction` 0.10, `baseGoldCap` 100, `baseItemLoss` 2, `reinforcedGoldFraction` 0.05, `reinforcedGoldCap` 50, `reinforcedItemLoss` 1). `faintPenalty` is the SINGLE source of truth: both branches compute `Math.min(Math.floor(Math.max(0, gold) * fraction), cap)` and return the item count. The gold is floored at 0 BEFORE the fraction (a non-negative bar never yields a negative loss), and the cap is what keeps a faint from becoming a wealth tax on a rich farmer (a 50,000g farmer loses 100g, not 5,000g). The perk halves every axis EXACTLY — rate 10%→5%, cap 100g→50g, items 2→1 — so it is a clean 2x below the cap on every axis at once.
+
+**Why It Looks Like a Bug**
+Two things read as drift. (1) The cap means the gold loss is NOT proportional at high balances — a reader diffing "10% of gold" against the code sees `Math.min(..., 100)` and wonders why a rich farmer pays so little. The cap is deliberate (the spec's "max 100g"). (2) The cap lives INSIDE `faintPenalty`, not in `resolveCozyFail` — a reader looking for the clamp in the resolver finds none. That is the design: the resolver reads `penalty.gold`/`penalty.items` and never re-derives or re-clamps, so the two fail triggers (the 0-HP collapse and the 2:00 AM pass-out) can never drift apart. The resolver's own `Math.max(0, farmer.money - penalty.gold)` is the WALLET floor (belt-and-braces — a fraction ≤ 0.10 of a non-negative number, then capped, is always ≤ the balance), NOT a second penalty clamp.
+
+**JS Preservation Note**
+Keep the cap inside `faintPenalty`/`PASS_OUT_PENALTY` — do NOT add a second clamp in `resolveCozyFail` or the shell; the cap has one home, and a second one can drift. Keep the floor-before-fraction order (`Math.max(0, gold)` → `* fraction` → `Math.min(..., cap)`); clamping the other way (cap then floor) changes the result at a negative balance. Keep the perk's halving exact on all three axes — do NOT "smooth" it into a flat discount or a first-kill guarantee. The counts are read from `faintPenalty` BEFORE the wallet moves, so the fraction is taken on the gold the farmer actually had at the moment of passing out — keep that order. If the penalty numbers change, update `PASS_OUT_PENALTY`, this entry and the three verify-monsters pins together — the three must not drift.
+
+---
+
+### Q-161: The sword forge's "Steel Sword" ingredient is a TIER GATE on the held blade, not a catalog item — and the ladder has no two-day queue
+
+- **Phase:** Milestone 4 (sword forging)
+- **Category:** Demo Simplification
+- **C# Source:** none — demo content. The source has no sword ladder (`Game1.weaponData`/`WeaponData` unported — Q-147). The nearest C# shape is the tool-upgrade purchase gate (gold + the tier's bars, then a two-day `toolBeingUpgraded` queue, the shape the shop-upgrade entry cites) — the sword ladder deliberately drops the queue.
+- **JS Port:** `js/tools/swordForge.js` (`SWORD_FORGE_RECIPES` L52 — the `from`/`to` tier table, `SWORD_SLOT` L45, `heldSword` L71, `canForgeUpgrade` L98, `executeForgeUpgrade` L131) · `games/harvest-hollow/render/ShopOverlay.js` (the sword row — no queue gate)
+- **Locked by Test:** `tests/verify-progression.mjs` — the sword-forging-ladder section: "canForgeUpgrade: an untagged sword is not a target" (L930) · "executeForgeUpgrade: the swap succeeds" (L938) · "executeForgeUpgrade: a refusal spends nothing" (L950) · "executeForgeUpgrade: steel -> warded succeeds" (L961)
+
+**Observed C# Behavior**
+Nothing maps to it (the sword ladder is demo content, Q-147). Two demo-specific choices. (1) The spec lists "Steel Sword + 3 Gold Bars + 3 Shadow Dust + 2 Moon-Blooms + 500g" as the Warded recipe's inputs — but the "Steel Sword" is NOT a catalog item to consume. Swords are not catalog items: they live in hotbar slot 5 as `MeleeWeapon` instances (`Player.restockStartGear`). The recipe's `from: 'steel'` field IS that requirement — `canForgeUpgrade` reads the HELD blade's `tierId` and offers the Warded recipe only when the held tier is `steel`, and the in-place swap retires the old blade rather than consuming an item. (2) The tool upgrades park a tool at Clint's for two days (`toolBeingUpgraded`); the sword ladder has NO queue — the swap is immediate, so the sword row is never blocked by a tool already at the forge.
+
+**Why It Looks Like a Bug**
+A reader diffing the recipe against the spec sees the Warded row consume only gold + bars + dust + blooms, with no "Steel Sword" to spend — and wonders where the requirement went. It did not go anywhere: it is the `from: 'steel'` tier gate, enforced by `canForgeUpgrade` reading the held blade. And a reader expecting the sword row to behave like the tool rows (a two-day queue) finds it immediate — that asymmetry is the spec's (the sword ladder has no queue).
+
+**JS Preservation Note**
+Keep the tier gate as the "ingredient" — do NOT add a Steel Sword catalog item to consume (swords are not catalog items; adding one would split the blade's identity between an item and a slot). Keep `SWORD_SLOT = 5` pinned as a literal — the shell's constants are unreachable from `js/` (the same wall `cozyFail.js`'s `toolSlotCount` parameter sidesteps), and the demo carries exactly one sword slot, so a parameter would add ceremony without a second shape to serve. Keep the transaction all-or-nothing: `executeForgeUpgrade` re-reads the gate before it touches anything, so a refusal spends nothing (the gold is gated and the material consumption is `consumeAll`'s check-then-consume, which never leaves a half-spent pack). Keep the hand-cache refresh a DIRECT write only when the sword slot IS the held slot (`Farmer` has no `selectSlot`, so the direct-write path is the tested one; the `selectSlot` path is the `Player` fallback). Do NOT add a two-day queue to the sword row.
+
+---
+
+### Q-162: Save v4's backward-compatible value-level changes — a sword's forge tier rides the tool spec, and a v3 270-tank stamina bar rescales onto the live 100
+
+- **Phase:** Milestone 4 (save v4)
+- **Category:** State Side Effect
+- **C# Source:** none — demo content. The v4 stamina rescale targets the source's 270-stamina farmer default (the `Farmer` ctor value Q-147 records; the demo's `Player` passes `maxStamina: 100`), and `tierId` has no source counterpart (`WeaponData` unported — Q-147).
+- **JS Port:** `games/harvest-hollow/ruleset/serializer.js` (`SAVE_GAME_VERSION` L111, `serializeItem`'s MeleeWeapon fields L151, `deserializeTool`'s tier-first rebuild L196/L203, the farmer-load stamina rescale L988-995) · `js/tools/swordTiers.js` (`createSword`, `SWORD_TIERS`)
+- **Locked by Test:** `tests/verify-persistence.mjs` — "a forged sword rides its forge tier through the v4 save round-trip" · "an untagged blade round-trips its persisted damage through the ctor fallback" · "a v3 payload still on the 270 stamina tank rescales onto the live 100 bar, clamped" · "the legacy v1/v2 hotbar migration rebuilds its sword untagged, never a forge target" · "a blighted crop rides blightCount through the save, and an unblighted one keeps the bare shape"
+
+**Observed C# Behavior**
+Nothing maps to it — v4 is a demo schema bump with three backward-compatible value-level changes, all inside `deserialize` (there is NO standalone migration function; `validate` accepts integer versions 1..4, so a v3 save loads as-is). (1) A sword's forge tier rides the tool spec as `tierId` + the fixed damage + `isWarded`; `deserializeTool` rebuilds it TIER-FIRST — a `tierId` that names a `SWORD_TIERS` entry rebuilds through `createSword`, so a forged Steel/Warded blade reloads as itself instead of collapsing to the ctor default. (2) A crop carries its `blightCount` (Q-148) CONDITIONALLY — the key rides only after the first blight (mirroring the npcs `taught` rule), so a blighted crop stays blighted and a never-blighted crop keeps the bare v3 shape. (3) The stamina bar is pinned to the demo's 100: a v3 payload still holding the source's 270 default RESCALES proportionally onto the live 100 tank (a half-full 135/270 bar lands as 50/100), clamped to `[0, liveMax]`; the LIVE tank wins — the payload's 270 is never restored onto `farmer.maxStamina`.
+
+**Why It Looks Like a Bug**
+Two things read as drift. (1) Loading a v3 save SILENTLY changes the stamina number — a 135/270 bar becomes 50/100 with no warning. That is the rescale doing its job (the M4 combat math and the HUD read one bar), not corruption. (2) A v3 sword (no usable `tierId`) rebuilds through the CTOR FALLBACK (damage 2-5, unwarded, `tierId` null) rather than the ladder — a reader might expect every sword to be a forge tier. The fallback is deliberate: a pre-M4 / tierless blade is NOT a forge target (Q-147's ctor defaults stay 2-5), and the legacy v1/v2 hotbar migration also rebuilds its sword untagged (`new MeleeWeapon({})`).
+
+**JS Preservation Note**
+Keep the tier-first guard exact — `typeof spec.tierId === 'string'` AND `Object.prototype.hasOwnProperty.call(SWORD_TIERS, spec.tierId)`; a corrupt or unknown `tierId` must fall through to the ctor fallback, never throw. Keep the fallback honoring `name` / numeric `minDamage` / `maxDamage` / boolean `isWarded` WHEN PRESENT (typeof-guarded), else the ctor defaults — that preserves v3 behavior exactly. Keep `farmer.maxStamina` NOT reassigned on load (the live 100 tank wins; only the stamina VALUE rescales) and keep the `liveMaxStamina > 0` guard (a zero live tank must not divide by zero). Keep `blightCount` conditional — a never-blighted crop keeps the bare shape, and the AI's `?? 0` default answers an absent field. Keep monsters / AI timers / i-frames / `pendingFail` OFF the payload — they are runtime-only: the serializer never walks `location.characters`, `pendingFail` lives on game.js's runtime `state` bag (never `session.state`), and `SNAPSHOT_IMPORTED` calls `despawnNightThreats()`. If the v4 shape changes, bump `SAVE_GAME_VERSION`, add the migration note in the module doc, and update the verify-persistence pins together.

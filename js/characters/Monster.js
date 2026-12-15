@@ -132,6 +132,11 @@ export class Monster extends Character {
    *   reproducible. The miss roll (L600) and the charge-idle arm (L1344) draw from it.
    * @param {(location: object) => void} [options.onCollision=null] - L152: the
    *   `collisionBehavior` delegate `MovePosition` invokes at L1178/L1224/L1270/L1316.
+   * @param {number} [options.knockbackMultiplier=1] - M4 demo extension (Q-147, no source
+   *   counterpart): the scale the combat resolver applies to every knockback impulse this
+   *   monster takes. 1 = full knockback; below 1 = resistance (Deep-Dweller pins 0.25, its
+   *   "heavy knockback resistance"). The field is data only — the ported slide integrator
+   *   below still reads `slipperiness`.
    */
   constructor(options = {}) {
     const {
@@ -153,6 +158,7 @@ export class Monster extends Character {
       isHardModeMonster = false,
       game1Random = null,
       onCollision = null,
+      knockbackMultiplier = 1,
     } = options;
 
     super(options);
@@ -169,6 +175,12 @@ export class Monster extends Character {
     this.resilience = resilience;
     /** `slipperiness` (L89, `NetInt`, default 2): knockback damping (L1059-1071). @type {number} */
     this.slipperiness = slipperiness;
+    /**
+     * M4 demo extension (Q-147): the knockback scale the combat resolver multiplies into every
+     * impulse (1 = full; Deep-Dweller 0.25). Declared on the base so every monster answers the
+     * question uniformly — the resolver never branches on archetype. @type {number}
+     */
+    this.knockbackMultiplier = knockbackMultiplier;
     /** `experienceGained` (L92, `NetInt`); read/written through {@link Monster#ExperienceGained} (L202-212). @type {number} */
     this.experienceGained = experienceGained;
     /** `jitteriness` (L95, `NetDouble`): the idle-jitter roll of the unported `updateMovement` (L971, deviation 5). @type {number} */
@@ -679,6 +691,16 @@ export class Monster extends Character {
    *  - the out-of-bounds removal (L733-736): a non-glider monster that leaves the map is
    *    removed; the glider arm (L737-740) is unported with the gliders.
    *
+   * M4 seam (pinned as `Q-153` in `docs/quirks.md`): a monster carrying an `archetype` tag
+   * (the four M4 classes in `js/characters/`) is driven **solely** by {@link tickMonsters}
+   * (`js/monsters/monsterAI.js`) — the shell feeds them through `worldCtx` each frame. The
+   * ported `update` therefore skips, for tagged monsters only: the invincibility decay, the
+   * `farmers.Any()` gate, `behaviorAtGameTick` (the inverted-x chase that would double-drive
+   * movement) and the stun decay — `tickMonsters` decays both timers and dispatches the
+   * archetype's own behavior instead. What is kept for every monster: the init flag, the
+   * out-of-bounds removal and the cache refresh. `GreenSlime` sets no `archetype` tag, so its
+   * ported chase path is untouched.
+   *
    * @param {number} deltaTime - seconds since the previous update.
    * @param {object|null} [location] - the location, per the source's `character.update(time, this)`
    *   (GameLocation.cs L4335): {@link GameLocation#updateCharacters} passes it for monsters via
@@ -694,6 +716,24 @@ export class Monster extends Character {
       // L679-683: `InitializeForLocation(location)` — unported; the flag still flips.
       this.initializedForLocation = true;
     }
+
+    if (this.archetype) {
+      // Q-153: `tickMonsters` is the sole driver for archetype monsters — no second timer
+      // decay, no second movement path. Only the bounds removal and the cache refresh remain.
+      if (loc && !this.isGlider) {
+        if (
+          this.position.x < 0 ||
+          this.position.x > loc.displayWidth ||
+          this.position.y < 0 ||
+          this.position.y > loc.displayHeight
+        ) {
+          loc.removeCharacter(this); // L733-736
+        }
+      }
+      this._refreshCache();
+      return;
+    }
+
     if (this.invincibleCountdown > 0) {
       this.invincibleCountdown -= deltaMs; // L688-690
       if (this.invincibleCountdown <= 0) {

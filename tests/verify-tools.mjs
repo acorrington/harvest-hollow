@@ -387,14 +387,14 @@ check('a charged swing reaches four tiles ahead in a spear (Hoe.cs L60, L66; Too
   );
 });
 
-check('stamina is paid from the passed power, before the charge is read (Hoe.cs L56-60)', () => {
+check('stamina is a flat 2 per swing, whatever the charge or the skill level (M4 Q-150)', () => {
   const farm = makeFarm({ diggable: rect(7, 8, 8, 8) });
   const who = makeFarmer(farm, { tool: new Hoe(), stamina: 270 });
   who.toolPower = 4; // fully charged by the accumulator's ceiling
   const p = px(farm, 10, 10);
   const result = new Hoe().doFunction(farm, p.x, p.y, 1, who); // L6839: `DoFunction(..., 1, ...)` always
 
-  assert.equal(result.staminaUsed, 2, 'the cost is `2 * power` from the argument (L58), i.e. 2 whatever the charge');
+  assert.equal(result.staminaUsed, 2, 'M4 flat cost: 2 whatever the charge');
   assert.equal(who.stamina, 268);
   assert.ok(result.tilled.length > 1, 'but the area is the charged one, which is the quirk: a whiff at full charge is billed as a tap');
 
@@ -402,7 +402,8 @@ check('stamina is paid from the passed power, before the charge is read (Hoe.cs 
   skilled.toolPower = 0;
   const q = px(farm, 12, 10);
   const cheap = new Hoe().doFunction(farm, q.x, q.y, 2, skilled);
-  assert.ok(Math.abs(cheap.staminaUsed - (2 * 2 - 5 * 0.1)) < 1e-9, 'the farming level shaves a tenth per level (L58)');
+  assert.equal(cheap.staminaUsed, 2, 'the farming level no longer shaves — the demo cost is flat (Q-150)');
+  assert.equal(skilled.stamina, 268, 'the wallet pays the same 2 a green farmer does');
 });
 
 check('an efficient tool pays nothing at all (Hoe.cs L56)', () => {
@@ -532,7 +533,7 @@ check('already-wet soil is not counted as watered twice (L174-182 via isWatered)
   assert.equal(dirt.state, DIRT_STATE.WATERED);
 });
 
-check('a charged can waters its fan and pays for the tile under the spout (L167-170, L191)', () => {
+check('a charged can waters its fan and pays the flat swing cost (M4 Q-150, L191)', () => {
   const farm = makeFarm({ diggable: rect(9, 9, 5, 6) });
   const can = new WateringCan(UPGRADE_TIER.iridium);
   for (const dy of [0, 1, 2]) farm.setTerrainFeature(new HoeDirt(DIRT_STATE.DRY, farm), 10, 10 + dy);
@@ -544,11 +545,8 @@ check('a charged can waters its fan and pays for the tile under the spout (L167-
   assert.equal(result.watered.length, 3, 'only the three tiles that actually hold dirt drank');
   assert.equal(result.waterUsed, 3, 'power + 1 at charge 2 (L191)');
   assert.equal(can.waterLeft, 97);
-  assert.ok(
-    Math.abs(result.staminaUsed - (STANDARD_STAMINA_REDUCTION * (2 + 1) - 0)) < 1e-9,
-    'the can costs 2 * (power + 1), where the hoe costs 2 * power (L169 vs Hoe.cs L58)',
-  );
-  assert.equal(who.stamina, 264);
+  assert.equal(result.staminaUsed, 2, 'the can\'s `2 * (power + 1)` is replaced by the flat 2 (Q-150)');
+  assert.equal(who.stamina, 268, '270 - 2: the charge no longer scales the price');
 });
 
 check('the refill is decided by the aimed tile, whatever the area covers (L155-158)', () => {
@@ -859,11 +857,11 @@ check('the low-energy warning fires once, in the 15-point window (Farmer.cs L689
   const farm = makeFarm({ diggable: rect(9, 10, 3, 3) });
   const who = makeFarmer(farm, { tool: new Hoe(), stamina: 16 });
   const p = px(farm, 10, 11);
-  const first = new Hoe().doFunction(farm, p.x, p.y, 2, who); // 4 spent: 16 -> 12
+  const first = new Hoe().doFunction(farm, p.x, p.y, 2, who); // flat 2 spent (Q-150): 16 -> 14
   assert.equal(first.lowWarning, true, 'crossing 15 on the way down is the whole test');
   assert.equal(first.exhaustedNow, false);
 
-  const again = new Hoe().doFunction(farm, px(farm, 11, 11).x, px(farm, 11, 11).y, 1, who); // 12 -> 10
+  const again = new Hoe().doFunction(farm, px(farm, 11, 11).x, px(farm, 11, 11).y, 1, who); // 14 -> 12
   assert.equal(again.lowWarning, false, 'a second swing already below 15 says nothing');
   assert.equal(again.exhaustedNow, false);
 });
@@ -872,7 +870,7 @@ check('the last swing of the day says so once and sets the day’s latch (Farmer
   const farm = makeFarm({ diggable: rect(9, 10, 3, 3) });
   const who = makeFarmer(farm, { tool: new Hoe(), stamina: 1 });
   const p = px(farm, 10, 11);
-  const result = new Hoe().doFunction(farm, p.x, p.y, 2, who); // 1 - 4 = -3
+  const result = new Hoe().doFunction(farm, p.x, p.y, 2, who); // flat 2 (Q-150): 1 - 2 = -1
   assert.equal(result.exhaustedNow, true, 'the message is shown for the swing that crossed zero, not later');
   assert.equal(result.lowWarning, false, 'and not both at once (L6890 / L6897 are an if-else pair)');
   assert.ok(who.stamina < 0, 'the source lets stamina go negative: a swing is paid for after it is committed');
@@ -922,7 +920,7 @@ check('a swing charged to a gold hoe’s ceiling tills a 3x3 fan, billed as a ta
       assert.ok(has(result.tilled, 10 + dx, 11 + dy), `the fan is missing ${10 + dx},${11 + dy}`);
     }
   }
-  assert.equal(result.staminaUsed, 2, 'billed as the tap `Farmer.useTool` passed (Farmer.cs L6839, Hoe.cs L58)');
+  assert.equal(result.staminaUsed, 2, 'billed as a flat 2 whatever the charge (M4 Q-150)');
   assert.equal(who.canMove, false, 'the farmer is still in the recovery frames when the ninth tile turns');
 });
 

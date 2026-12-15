@@ -9,12 +9,23 @@
  *
  * The payload is plain JSON (no Maps, no classes, no `undefined`), shaped as:
  *
- *   { game: 'harvest-hollow', version: 1,
- *     state:   { ...scalar state-bag fields, date, defaultWeather, location },
- *     farmer:  { wallet, skills, inventory, hotbar, forge, position, recipes },
+ *   { game: 'harvest-hollow', version: 4,
+ *     state:   { ...scalar state-bag fields, date, defaultWeather, location, night, npcs, errands },
+ *     farmer:  { wallet, skills, inventory, forge, position, recipes },
  *     world:   { seed, harvested, shipping, chest, objects, terrainFeatures, resourceClumps },
  *     locations: { Mine: { objects } },
  *     mine:    { permanentMineChanges, numberOfCraftedStairsUsedThisRun, mushroomLevelsGeneratedToday } }
+ *
+ * v4 is the Milestone-4 bump: a sword rides its forge tier (the `__type: 'tool'` spec gains
+ * `tierId`/`minDamage`/`maxDamage`/`isWarded`), a crop carries its `blightCount`, and the farmer's
+ * stamina bar is pinned to the demo's 100 — a v3 save that still holds the source's 270 default is
+ * rescaled down in {@link deserialize}'s farmer load block so the HUD and the M4 combat math read
+ * one bar. v3 is
+ * the unified-inventory bump (Milestone 3): the farmer's `items` array IS the 26-slot inventory —
+ * hotbar slots 0-7 and backpack slots 8-25 — and the tools in slots 0-5 ride it as tagged
+ * `__type: 'tool'` specs, so the separate `hotbar` payload key is gone. v1/v2 payloads carry the
+ * old 12-slot `items` plus that `hotbar` payload; `deserialize` migrates them (tools rebuilt into
+ * slots 0-5, old items shifted into the backpack region) — no save is lost.
  *
  * Load strategy (mirrors the decisions recorded in the phase plan):
  *   - the generated world is NEVER re-scattered on load (`FarmWorld.generate()` re-rolls the
@@ -46,13 +57,58 @@ import { WorldDate } from '../../../js/calendar/WorldDate.js';
 import { MineShaft } from '../../../js/locations/MineShaft.js';
 import { MineInfo } from '../../../js/locations/MineInfo.js';
 import { FACING } from '../../../js/characters/Character.js';
-import { makeHotbar } from '../world/SeedTool.js';
+// Milestone 3 (v3): the unified inventory puts `Tool` instances in the farmer's `items` array, so
+// the item round-trip has to rebuild them as tools, not dumb `StObject`s. The tool classes are
+// headless leaves like everything else here; `TOOL_ORDER`/`SEED_FOR_TOOL` name the legacy hotbar
+// slots the v1/v2 migration rebuilds, and `createDebrisItem` builds the migrated seed stack.
+import { Tool, Hoe, WateringCan, UPGRADE_TIER } from '../../../js/tools/Tool.js';
+import { Pickaxe } from '../../../js/tools/Pickaxe.js';
+import { Axe } from '../../../js/tools/Axe.js';
+import { MeleeWeapon } from '../../../js/tools/MeleeWeapon.js';
+// Milestone 4 (v4): the sword's forge tier rides the tool spec, so the rebuild goes through the
+// tier factory when the tier is known. Headless leaf (imports MeleeWeapon only, no cycle).
+import { createSword, SWORD_TIERS } from '../../../js/tools/swordTiers.js';
+import { TOOL_ORDER, SEED_FOR_TOOL } from '../constants.js';
+import { createDebrisItem } from './itemCatalog.js';
 import { clearActiveMineShafts } from './commands.js';
+// Milestone 2: the night state (lantern bag + placed lights) rides the payload. The lighting
+// modules are headless leaves (no DOM, no engine), so the serializer keeps its leaf contract.
+import { serializePlacedLights, importPlacedLights, pruneMineShaftLights } from '../../../js/lighting/LightRegistry.js';
+import { LANTERN_MAX_FUEL } from '../../../js/lighting/Lantern.js';
+// Milestone 3: v1/v2 loads RESET the npcs/errands bags — the old payload carries neither key, so
+// the live session's bags are re-seeded fresh instead of leaking the current run's meetings,
+// recipes and errands into the old payload's world. Both modules are import-free headless leaves
+// (the same paths `commands.js` already imports them from), so the serializer keeps its leaf contract.
+import { createErrandState } from '../../../js/errands/ErrandManager.js';
+import { TOWNSFOLK_IDS } from '../../../js/npcs/townsfolkData.js';
 
 /** Payload format tag — `validate` rejects anything else. */
 export const SAVE_GAME_TAG = 'harvest-hollow';
-/** Payload schema version. Bump + add a migration step when the shape changes. */
-export const SAVE_GAME_VERSION = 1;
+/** Payload schema version. Bump + add a migration step when the shape changes.
+ * v2: Milestone 2 adds the `night` payload key (lantern bag + placed lights). v1 payloads lack
+ * the key entirely — `validate` still accepts 1..VERSION and `deserialize` null-guards the walk,
+ * so a v1 save loads with a fresh lantern and an empty placed-light list (no migration needed).
+ * v3: Milestone 3's unified inventory — `farmer.items` is the whole 26-slot surface (hotbar 0-7,
+ * backpack 8-25) and tools ride it as `__type: 'tool'` specs; the `farmer.hotbar` payload key is
+ * gone. v1/v2 payloads carry the old 12-slot items + the separate hotbar payload, and
+ * `deserialize` migrates them into the unified layout (see the farmer load block). v3 also adds
+ * the `state.npcs` (per-townsfolk `{ met, rotation }`, plus a conditional `taught` recipe list —
+ * the key rides only when the entry carries one, so an unlearned townsfolk keeps the bare shape)
+ * and `state.errands` (errand bag) payload keys. v1/v2 payloads lack both: their townsfolk and
+ * errands are RESET to fresh bags on load (the old run's meetings/recipes/errands are discarded,
+ * never leaked into the live session — the shell re-seeds the perk streetlamps from the fresh bag
+ * on SNAPSHOT_IMPORTED), and `farmer.currentToolIndex` restores the held slot (range-checked,
+ * falling back to the tool chip when missing or out of range).
+ * v4: Milestone 4's combat-and-mine bump. Three value-level changes, all backward-compatible:
+ * (1) a sword's forge tier rides the tool spec (`tierId` + the fixed damage + `isWarded`), so a
+ * forged Steel/Warded blade reloads as itself instead of collapsing to the ctor default —
+ * {@link deserializeTool} rebuilds it through `createSword` when the tier is known; (2) a crop
+ * carries its `blightCount` (the Blight-Crawler counter, Q-148) so a blighted crop stays blighted;
+ * (3) the farmer's stamina bar is pinned to the demo's 100 (Player.js) — {@link deserialize}'s
+ * farmer load block rescales a v3 payload still holding the source's 270 default (Farmer.cs
+ * L599) down onto 100 so the M4 combat math and the HUD read one bar. Monsters, AI timers and
+ * i-frames are runtime-only and never ride the payload. */
+export const SAVE_GAME_VERSION = 4;
 /** The four forge-upgradeable hotbar slots — mirrors ShopOverlay.js L48 `UPGRADE_SLOTS`. The
  * serializer is a headless leaf module, so the list is duplicated rather than imported from
  * render/; the forge queue can only ever hold one of these (a corrupt slot queues nothing). */
@@ -67,11 +123,39 @@ const UPGRADEABLE_SLOTS = Object.freeze(['hoe', 'can', 'pickaxe', 'axe']);
 /**
  * One inventory entry → a plain spec (or `null` for an empty slot). Empty slots are preserved
  * so the restored inventory keeps its exact slot layout (the Farmer pads to `maxItems` anyway).
+ *
+ * Milestone 3 (v3): the unified inventory holds `Tool` instances in slots 0-5, and a plain
+ * `StObject` rebuild would drop `upgradeLevel`/`waterLeft` — so a `Tool` serializes as a tagged
+ * `__type: 'tool'` spec and {@link deserializeItems} rebuilds the class. `toolType` is the
+ * constructor name (Tool.js L180-182), which is also the {@link TOOL_CLASSES} key.
+ * Milestone 4 (v4): a `MeleeWeapon` spec additionally rides its forge tier — `tierId` (the
+ * {@link SWORD_TIERS} key, `null` on a pre-M4 blade), the fixed `minDamage`/`maxDamage` and
+ * `isWarded` — so a forged Steel/Warded blade reloads as itself ({@link deserializeTool}).
  * @param {object|null} item
  * @returns {object|null}
  */
 function serializeItem(item) {
   if (item == null) return null;
+  if (item instanceof Tool) { // audit-ignore-instanceof: save-format discriminator on the ported Tool class — the save stores a toolType tag, this reconstructs the instance; not cross-port coupling
+    return {
+      __type: 'tool',
+      toolType: item.toolType,
+      name: item.name ?? '',
+      upgradeLevel: Number.isInteger(item.upgradeLevel) ? item.upgradeLevel : 0,
+      // The can's charge lives in `_waterLeft` (Tool.js L748/L753) — only the can carries it.
+      ...(item._waterLeft != null ? { waterLeft: item._waterLeft } : {}),
+      // M4 (v4): sword-only — the forge tier (null on a pre-M4 blade), its fixed damage
+      // and the warded flag. A bare blade rides the ctor defaults, so the round-trip is lossless.
+      ...(item instanceof MeleeWeapon // audit-ignore-instanceof: save-format discriminator on the ported MeleeWeapon class — sword-tier fields ride only on blades; not cross-port coupling
+        ? {
+            tierId: typeof item.tierId === 'string' ? item.tierId : null,
+            minDamage: item.minDamage,
+            maxDamage: item.maxDamage,
+            isWarded: item.isWarded === true,
+          }
+        : {}),
+    };
+  }
   return {
     // `_name` first: Object's `name` getter appends " Recipe" for recipes
     // (Object.js L417-422), and the base name is what the ctor takes.
@@ -90,13 +174,63 @@ function serializeItem(item) {
 }
 
 /**
- * A spec list → rebuilt `StObject` instances, `null` slots preserved.
+ * The tool classes the unified inventory can hold, keyed by {@link Tool#toolType} (the ctor
+ * name). `SeedTool` is absent on purpose: seeds are stackable `Item`s in v3, never a tool.
+ * @type {Readonly<Record<string, Function>>}
+ */
+const TOOL_CLASSES = Object.freeze({ Hoe, WateringCan, Pickaxe, Axe, MeleeWeapon });
+
+/**
+ * Rebuild one `Tool` from its tagged spec. The tier goes through the ctor (which sizes the can's
+ * tank and fills it), and the can's saved charge is assigned AFTER — the same tier-first,
+ * charge-last order the legacy hotbar load used (the `upgradeLevel` setter resizes AND refills,
+ * Tool.js L152-157). An unknown `toolType` degrades to an empty slot rather than throwing.
+ * Milestone 4 (v4): a sword rebuilds tier-first — a `tierId` that names a {@link SWORD_TIERS}
+ * rung goes through {@link createSword} (the forge factory), so a forged Steel/Warded blade
+ * reloads as itself. v3 payloads and pre-M4 blades carry no usable `tierId`, so the fallback
+ * honors the spec's numeric `minDamage`/`maxDamage`/`isWarded` when present and otherwise keeps
+ * the ctor defaults — v3 behavior exactly.
+ * @param {object} spec a `__type: 'tool'` spec
+ * @returns {object|null}
+ */
+function deserializeTool(spec) {
+  const Ctor = TOOL_CLASSES[spec.toolType];
+  if (typeof Ctor !== 'function') return null;
+  if (Ctor === MeleeWeapon) {
+    // Tier-first: a known tier id rebuilds through the forge factory (name/damage/warded/tierId
+    // all stamped by `createSword`). A corrupt or unknown tier string falls through to the ctor
+    // fallback rather than throwing — `createSword` would reject it.
+    if (typeof spec.tierId === 'string' && Object.prototype.hasOwnProperty.call(SWORD_TIERS, spec.tierId)) {
+      return createSword(spec.tierId);
+    }
+    // Fallback (v3 payloads, pre-M4 blades, corrupt tiers): honor the persisted damage/warded
+    // when present, else the ctor defaults (2-5, unwarded). An empty saved name falls back to
+    // the ctor's own default (MeleeWeapon.js L125).
+    const options = {};
+    if (spec.name) options.name = spec.name;
+    if (typeof spec.minDamage === 'number') options.minDamage = spec.minDamage;
+    if (typeof spec.maxDamage === 'number') options.maxDamage = spec.maxDamage;
+    if (typeof spec.isWarded === 'boolean') options.isWarded = spec.isWarded;
+    return new MeleeWeapon(options);
+  }
+  const tool = new Ctor(Number.isInteger(spec.upgradeLevel) ? spec.upgradeLevel : UPGRADE_TIER.stone);
+  if (tool._waterLeft != null && typeof spec.waterLeft === 'number') tool._waterLeft = spec.waterLeft;
+  return tool;
+}
+
+/**
+ * A spec list → rebuilt instances, `null` slots preserved: `__type: 'tool'` specs through
+ * {@link deserializeTool}, everything else through the `StObject` ctor.
  * @param {Array<object|null>} list
  * @returns {Array<object|null>}
  */
 function deserializeItems(list) {
   if (!Array.isArray(list)) return [];
-  return list.map((spec) => (spec == null ? null : new StObject(spec)));
+  return list.map((spec) => {
+    if (spec == null) return null;
+    if (spec.__type === 'tool') return deserializeTool(spec);
+    return new StObject(spec);
+  });
 }
 
 // ---------------------------------------------------------------------
@@ -199,6 +333,11 @@ function serializeTerrainFeature(feature) {
         fullyGrown: crop.fullyGrown === true,
         raisedSeeds: crop.raisedSeeds === true,
         dead: crop.dead === true,
+        // M4 (v4): the Blight-Crawler counter (Q-148) — a demo extension owned by
+        // monsterAI.js, NOT declared on `Crop`, so it only exists after the first blight.
+        // It rides conditionally (the npcs `taught` rule): a never-blighted crop and a v3
+        // payload keep the bare shape, and the AI's `?? 0` default answers the absence.
+        ...(typeof crop.blightCount === 'number' ? { blightCount: crop.blightCount } : {}),
       };
     }
     return spec;
@@ -266,6 +405,9 @@ function deserializeTerrainFeature(spec, world) {
       crop.fullyGrown = spec.crop.fullyGrown === true;
       crop.raisedSeeds = spec.crop.raisedSeeds === true;
       crop.dead = spec.crop.dead === true;
+      // M4 (v4): restore the blight counter when the payload carries one (conditional key —
+      // v3 payloads and never-blighted crops omit it; the AI's `?? 0` answers the absence).
+      if (typeof spec.crop.blightCount === 'number') crop.blightCount = spec.crop.blightCount;
     }
     const dirt = new HoeDirt(spec.state ?? 0, null, { crop, fertilizer: spec.fertilizer ?? null });
     world.setTerrainFeature(dirt, tx, ty);
@@ -463,6 +605,47 @@ function serialize(session) {
           }
         : null,
       location: captureLocation(session),
+      // Milestone 2: the night state. The lantern bag persists as-is (fuel carries over — a save
+      // taken at midnight resumes with whatever fuel is left); only PLACED lights persist (the
+      // statics are re-seeded by the shell at boot, so storing them would duplicate them). A v1
+      // payload has no `night` key and `deserialize` leaves a fresh bag alone.
+      night: state.night != null && typeof state.night === 'object'
+        ? {
+            lantern: state.night.lantern != null && typeof state.night.lantern === 'object'
+              ? {
+                  fuel: typeof state.night.lantern.fuel === 'number' ? state.night.lantern.fuel : LANTERN_MAX_FUEL,
+                  isOn: state.night.lantern.isOn === true,
+                  autoOnFiredToday: state.night.lantern.autoOnFiredToday === true,
+                }
+              : null,
+            placedLights: state.night.lightRegistry != null
+              ? serializePlacedLights(state.night.lightRegistry)
+              : [],
+          }
+        : null,
+      // Milestone 3: the townsfolk meeting flags / conversation rotations and the errand bag.
+      // v1/v2 payloads carry neither key — `deserialize` RESETS both to fresh bags on load.
+      // `taught` (learned recipes, NpcShopOverlay) round-trips conditionally: the key rides only
+      // when the entry actually carries an array, so a never-learned townsfolk keeps the exact
+      // `{ met, rotation }` shape the headless seeds pin (verify-npcs.mjs deepEqual).
+      npcs: state.npcs != null && typeof state.npcs === 'object'
+        ? Object.fromEntries(Object.entries(state.npcs).map(([id, entry]) => [
+            id,
+            entry != null && typeof entry === 'object'
+              ? {
+                  met: entry.met === true,
+                  rotation: Number.isInteger(entry.rotation) ? entry.rotation : 0,
+                  ...(Array.isArray(entry.taught) ? { taught: entry.taught.slice() } : {}),
+                }
+              : { met: false, rotation: 0 },
+          ]))
+        : null,
+      errands: state.errands != null && typeof state.errands === 'object'
+        ? {
+            completed: Array.isArray(state.errands.completed) ? state.errands.completed.slice() : [],
+            pinnedId: typeof state.errands.pinnedId === 'string' ? state.errands.pinnedId : null,
+          }
+        : null,
     },
     farmer: farmer != null
       ? {
@@ -484,20 +667,14 @@ function serialize(session) {
           // mapped through serializeItem so the payload stays plain JSON (a raw
           // StObject carries `location` back-references that would not survive
           // JSON.stringify, and deserializeItems rebuilds from the spec shape).
-          items: (farmer.items?.asArray?.() ?? []).slice(0, farmer.maxItems ?? 12).map(serializeItem),
+          // Milestone 3 (v3): the tools in slots 0-5 ride this same list as
+          // `__type: 'tool'` specs — the separate `hotbar` payload key is gone.
+          items: (farmer.items?.asArray?.() ?? []).slice(0, farmer.maxItems ?? 26).map(serializeItem),
           tool: farmer.tool ?? 'hoe',
-          hotbar: farmer.hotbar != null
-            ? Object.fromEntries(
-                Object.entries(farmer.hotbar).map(([slot, tool]) => [
-                  slot,
-                  {
-                    upgradeLevel: tool?.upgradeLevel ?? 0,
-                    // The can's charge lives in `_waterLeft` (Tool.js L748/L753).
-                    ...(tool?._waterLeft != null ? { waterLeft: tool._waterLeft } : {}),
-                  },
-                ]),
-              )
-            : {},
+          // Milestone 3: the held SLOT index rides too — the digit/wheel selection is a 0-25
+          // pointer, not a slot name (an item slot holds no tool), and a load that only restored
+          // the chip would snap the hand back to the named tool slot.
+          currentToolIndex: Number.isInteger(farmer.currentToolIndex) ? farmer.currentToolIndex : 0,
           toolBeingUpgraded: farmer.toolBeingUpgraded != null
             ? { hotbarSlot: farmer.toolBeingUpgraded.hotbarSlot ?? null, upgradeLevel: farmer.toolBeingUpgraded.upgradeLevel ?? 0 }
             : null,
@@ -634,6 +811,70 @@ function deserialize(session, payload) {
     state.defaultWeather.monthlyNonRainyDayCount = dw.monthlyNonRainyDayCount ?? 0;
   }
 
+  // --- night state (Milestone 2) -------------------------------------------
+  // v1 payloads carry no `savedState.night` — the fresh lantern and empty registry stand (the
+  // "leave it alone" degradation). v2: restore the lantern bag's scalars field by field (fuel
+  // clamped 0..max), then swap the placed lights: drop the live placed lights first (a repeat
+  // load must not duplicate them), import the saved rows, then prune any shaft-keyed rows — the
+  // shafts were cleared above, so a torch placed down a shaft never survives the day. Statics
+  // (`placed: false`) are never touched here: the shell re-seeds them at boot.
+  const savedNight = savedState.night ?? null;
+  if (savedNight != null && typeof savedNight === 'object' && state.night != null) {
+    const savedLantern = savedNight.lantern;
+    if (savedLantern != null && typeof savedLantern === 'object' && state.night.lantern != null) {
+      state.night.lantern.fuel =
+        typeof savedLantern.fuel === 'number' && Number.isFinite(savedLantern.fuel)
+          ? Math.min(LANTERN_MAX_FUEL, Math.max(0, savedLantern.fuel))
+          : state.night.lantern.fuel;
+      state.night.lantern.isOn = savedLantern.isOn === true;
+      state.night.lantern.autoOnFiredToday = savedLantern.autoOnFiredToday === true;
+    }
+    if (state.night.lightRegistry != null) {
+      state.night.lightRegistry.lights = state.night.lightRegistry.lights.filter((l) => l.placed !== true);
+      if (Array.isArray(savedNight.placedLights)) importPlacedLights(state.night.lightRegistry, savedNight.placedLights);
+      pruneMineShaftLights(state.night.lightRegistry);
+    }
+  }
+
+  // --- npcs + errands (Milestone 3) ------------------------------------------
+  // v1/v2 payloads carry neither key: an old save predates the townsfolk and the board, so the
+  // live session's bags are RESET to fresh seeds (not "left alone" — a mid-run load would
+  // otherwise leak the current run's meetings/errands into the old payload's world). The shell
+  // re-seeds the non-placed lights from the fresh errand bag on SNAPSHOT_IMPORTED, so a stale
+  // run's streetlamps never survive the load either. Per-NPC arms only overwrite ids the payload
+  // actually names: a payload missing a townsfolk keeps that townsfolk's fresh
+  // `{ met: false, rotation: 0 }`. `taught` restores conditionally, mirroring serialize — the key
+  // rides only when the payload carries an array. The errand bag restores both fields;
+  // `pinnedId` must be a string or null, anything else unpins.
+  if (savedState.npcs != null && typeof savedState.npcs === 'object') {
+    // Round-2 fix: each entry is REBUILT from fresh state, never mutated in place. Reusing the live
+    // entry kept any dirty `taught` when the payload omitted the key, and left townsfolk the payload
+    // never named carrying the current run's meetings — both contradict the comment above.
+    const next = Object.fromEntries(TOWNSFOLK_IDS.map((id) => [id, { met: false, rotation: 0 }]));
+    for (const [id, savedEntry] of Object.entries(savedState.npcs)) {
+      if (savedEntry == null || typeof savedEntry !== 'object') continue;
+      const live = next[id] ?? { met: false, rotation: 0 };
+      live.met = savedEntry.met === true;
+      live.rotation = Number.isInteger(savedEntry.rotation) && savedEntry.rotation >= 0 ? savedEntry.rotation : 0;
+      // `taught` restores conditionally, mirroring serialize — the key rides only when the payload
+      // carries an array; otherwise the entry keeps its fresh (absent) taught.
+      if (Array.isArray(savedEntry.taught)) live.taught = savedEntry.taught.slice();
+      next[id] = live;
+    }
+    state.npcs = next;
+  } else {
+    state.npcs = Object.fromEntries(TOWNSFOLK_IDS.map((id) => [id, { met: false, rotation: 0 }]));
+  }
+  if (savedState.errands != null && typeof savedState.errands === 'object' && state.errands != null) {
+    // The bag restores BOTH fields unconditionally: a payload without an array `completed` gets the
+    // fresh empty list (a dirty live list never rides an old save), and `pinnedId` must be a string
+    // or null — anything else unpins.
+    state.errands.completed = Array.isArray(savedState.errands.completed) ? savedState.errands.completed.slice() : [];
+    state.errands.pinnedId = typeof savedState.errands.pinnedId === 'string' ? savedState.errands.pinnedId : null;
+  } else {
+    state.errands = createErrandState();
+  }
+
   // --- mine shaft cache + statics ----------------------------------------
   // The shaft instances are caches: clear them (the same block ADVANCE_DAY
   // runs, commands.js) and let the farmer land in the Mine lobby.
@@ -737,10 +978,33 @@ function deserialize(session, payload) {
     farmer.totalMoneyEarned = savedFarmer.totalMoneyEarned ?? savedFarmer.money ?? 0;
     if (world != null) world._coins = 0;
 
-    farmer.stamina = savedFarmer.stamina ?? farmer.stamina;
-    farmer.maxStamina = savedFarmer.maxStamina ?? farmer.maxStamina;
-    farmer.health = savedFarmer.health ?? farmer.maxHealth ?? 100;
-    farmer.maxHealth = savedFarmer.maxHealth ?? farmer.maxHealth;
+    // Milestone 4 (v4): the stamina tank is pinned by the LIVE farmer (Player.js L66
+    // `maxStamina: 100`), never the payload — a v3 save may still carry the source's 270
+    // default (Farmer.cs L599). The live bar wins: when the payload's tank is wider, the
+    // saved stamina rescales proportionally onto it (`stamina / savedMax * liveMax`) so the
+    // M4 combat math and the HUD read one bar. Both bars then clamp as corruption defense:
+    // the Number.isFinite guards reject NaN/Infinity (a bare typeof check lets them through)
+    // and the > 0 guard on the health tank also rejects a corrupt 0/negative maxHealth (which
+    // would otherwise make the clamp answer a negative health), and health clamps to the
+    // FINAL maxHealth — the payload's own tank when present — so a corrupt payload can never
+    // load an overfull bar. Health defaults are 100/100 on both classes, so the clamp only
+    // ever bites a corrupt payload.
+    const liveMaxStamina = farmer.maxStamina;
+    const savedMaxStamina = Number.isFinite(savedFarmer.maxStamina) ? savedFarmer.maxStamina : liveMaxStamina;
+    const savedStamina = Number.isFinite(savedFarmer.stamina) ? savedFarmer.stamina : farmer.stamina;
+    const rescaledStamina =
+      savedMaxStamina > liveMaxStamina && liveMaxStamina > 0
+        ? (savedStamina / savedMaxStamina) * liveMaxStamina
+        : savedStamina;
+    farmer.stamina = Math.min(Math.max(rescaledStamina, 0), liveMaxStamina);
+    const liveMaxHealth = farmer.maxHealth;
+    const savedMaxHealth =
+      Number.isFinite(savedFarmer.maxHealth) && savedFarmer.maxHealth > 0
+        ? savedFarmer.maxHealth
+        : liveMaxHealth;
+    const savedHealth = Number.isFinite(savedFarmer.health) ? savedFarmer.health : savedMaxHealth;
+    farmer.maxHealth = savedMaxHealth;
+    farmer.health = Math.min(Math.max(savedHealth, 0), savedMaxHealth);
     farmer.farmingLevel = savedFarmer.farmingLevel ?? farmer.farmingLevel;
     farmer.miningLevel = savedFarmer.miningLevel ?? 0;
     farmer.combatLevel = savedFarmer.combatLevel ?? 0;
@@ -750,49 +1014,102 @@ function deserialize(session, payload) {
     if (Array.isArray(savedFarmer.experiencePoints)) farmer.experiencePoints = savedFarmer.experiencePoints.slice();
     if (Array.isArray(savedFarmer.newLevels)) farmer.newLevels = savedFarmer.newLevels.slice();
 
-    // Inventory: rebuild the stdClass list, padded to maxItems with trailing nulls.
+    // Inventory: rebuild the item list, padded to maxItems with trailing nulls. Milestone 3
+    // (v3): `items` IS the 26-slot surface and the tools ride it as `__type: 'tool'` specs —
+    // `deserializeItems` rebuilds them as real `Tool`s. v1/v2 payloads carry the old 12-slot
+    // items plus the separate `hotbar` payload; the migration below rebuilds the six tool slots
+    // from it (stone-tier defaults where the payload is missing or corrupt, the same fallback
+    // `makeHotbar` gave) and shifts the old item stacks into the backpack region (slots 8+),
+    // so no save loses anything. The compat hotbar view is NOT rebuilt: its getters read the
+    // live slots, so the `overwriteWith` below shows through to every `player.hotbar.<slot>` reader.
     if (farmer.items != null && typeof farmer.items.overwriteWith === 'function') {
-      const restored = deserializeItems(savedFarmer.items);
-      const maxItems = farmer.maxItems ?? 12;
+      const maxItems = farmer.maxItems ?? 26;
+      const legacyHotbar =
+        savedFarmer.hotbar != null && typeof savedFarmer.hotbar === 'object' ? savedFarmer.hotbar : null;
+      let restored;
+      if (legacyHotbar != null) {
+        // --- v1/v2 migration: 12-slot items + hotbar payload -> 26-slot unified layout ---
+        restored = new Array(maxItems).fill(null);
+        // Tool slots 0-5, by TOOL_ORDER name. Defaults are the old `makeHotbar`'s stone tier;
+        // a saved entry overrides its tier (and the can's charge). Tier FIRST, charge LAST —
+        // the ctor sizes the can's tank from the tier, and the charge assignment must not be
+        // overwritten by a later tier resize (Tool.js L152-157's setter resizes AND refills).
+        const legacyCtors = { hoe: Hoe, can: WateringCan, pickaxe: Pickaxe, axe: Axe };
+        for (let i = 0; i < TOOL_ORDER.length && i < maxItems; i++) {
+          const slot = TOOL_ORDER[i];
+          const savedTool =
+            typeof slot === 'string' && Object.hasOwn(legacyHotbar, slot) && typeof legacyHotbar[slot] === 'object'
+              ? legacyHotbar[slot]
+              : null;
+          const tier = savedTool != null && Number.isInteger(savedTool.upgradeLevel)
+            ? savedTool.upgradeLevel
+            : UPGRADE_TIER.stone;
+          if (slot === 'seeds') {
+            // The legacy slot held a `SeedTool` — v3's slot holds a stackable seed `Item`
+            // instead, and the legacy payload carries no seed id, so it comes back as the
+            // current start seed (`SEED_FOR_TOOL.seeds`, the turnip at the Autumn boot).
+            restored[i] = createDebrisItem(`(O)${SEED_FOR_TOOL.seeds}`);
+          } else if (slot === 'sword') {
+            restored[i] = new MeleeWeapon({}); // options-only ctor; the demo's rusty sword
+          } else {
+            const tool = new legacyCtors[slot](tier);
+            if (tool._waterLeft != null && typeof savedTool?.waterLeft === 'number') {
+              tool._waterLeft = savedTool.waterLeft;
+            }
+            restored[i] = tool;
+          }
+        }
+        // Old item stacks shift into the backpack region (slots 8+), order preserved.
+        const oldItems = deserializeItems(savedFarmer.items);
+        for (let i = 0; i < oldItems.length; i++) {
+          const dest = 8 + i;
+          if (oldItems[i] != null && dest < maxItems) restored[dest] = oldItems[i];
+        }
+      } else {
+        // --- v3: the whole surface is already in `items`, tools included ---
+        restored = deserializeItems(savedFarmer.items);
+      }
       while (restored.length < maxItems) restored.push(null);
       farmer.items.overwriteWith(restored.slice(0, maxItems));
     }
 
-    // Hotbar: `makeHotbar()` returns a FROZEN all-stone hotbar (SeedTool.js
-    // L85-102) — never mutate it in place. Rebuild, apply the saved tiers and
-    // the can's charge, then re-freeze. `selectTool` re-points the hand cache.
-    const savedHotbar = savedFarmer.hotbar != null && typeof savedFarmer.hotbar === 'object' ? savedFarmer.hotbar : {};
-    const rebuilt = makeHotbar();
-    for (const [slot, tool] of Object.entries(rebuilt)) {
-      const savedTool = savedHotbar[slot];
-      if (savedTool == null || typeof savedTool !== 'object') continue;
-      if (typeof savedTool.upgradeLevel === 'number') {
-        // The upgradeLevel setter resizes `waterCanMax` AND refills `_waterLeft`
-        // (Tool.js L147/L152) — set the tier FIRST, the charge LAST.
-        tool.upgradeLevel = savedTool.upgradeLevel;
-      }
-      if (tool._waterLeft != null && typeof savedTool.waterLeft === 'number') tool._waterLeft = savedTool.waterLeft;
-    }
-    farmer.hotbar = Object.freeze(rebuilt);
-    // Own-property checks only: a corrupt slot name like `'toString'` indexes the FROZEN hotbar's
-    // inherited `Object.prototype` members — truthy, so `selectTool` would resolve a nonsense tool
-    // and the forge rebuild below would `new` a `Function`. Only real slots are accepted.
-    const heldSlot = typeof savedFarmer.tool === 'string' && Object.hasOwn(farmer.hotbar, savedFarmer.tool)
+    // Hand cache: own-property checks only — a corrupt slot name like `'toString'` indexes the
+    // compat view's inherited `Object.prototype` members (truthy), so the fallback must reject
+    // anything that is not a real TOOL_ORDER slot. `selectTool` re-points the hand cache through
+    // the unified inventory; a duck-typed farmer without it gets the direct write.
+    const heldSlot = typeof savedFarmer.tool === 'string' && Object.hasOwn(farmer.hotbar ?? {}, savedFarmer.tool)
       ? savedFarmer.tool
       : 'hoe';
     farmer.tool = heldSlot;
-    if (typeof farmer.selectTool === 'function') farmer.selectTool(farmer.tool);
-    else farmer.currentTool = farmer.hotbar[farmer.tool] ?? farmer.hotbar.hoe;
+    // Milestone 3: the held SLOT index restores first when the payload carries a sane one —
+    // `selectSlot` re-points `currentTool`/`currentToolIndex` AND the chip (slots 0-5), so the
+    // hand lands exactly where the save held it (an item slot holds no tool name; the chip keeps
+    // the saved value, mirroring in-game behaviour). The index is range-checked HERE because
+    // `Player.selectSlot` has no guard of its own; a missing or out-of-range index falls back to
+    // the tool-chip path below.
+    const savedToolIndex = savedFarmer.currentToolIndex;
+    const itemSlots = farmer.items?.items ?? [];
+    if (
+      Number.isInteger(savedToolIndex) && savedToolIndex >= 0 &&
+      savedToolIndex < (farmer.maxItems ?? 26) && savedToolIndex < itemSlots.length &&
+      typeof farmer.selectSlot === 'function'
+    ) {
+      farmer.selectSlot(savedToolIndex);
+    } else if (typeof farmer.selectTool === 'function') {
+      farmer.selectTool(farmer.tool);
+    } else if (farmer.hotbar != null) {
+      farmer.currentTool = farmer.hotbar[farmer.tool] ?? farmer.hotbar.hoe;
+    }
 
-    // Forge queue: rebuild the queued tool the way ShopOverlay.js L192 does.
+    // Forge queue: rebuild the queued tool the way ShopOverlay.js L192 does — from the unified
+    // inventory's tool slot now, not a separate hotbar object.
     if (savedFarmer.toolBeingUpgraded != null && typeof savedFarmer.toolBeingUpgraded === 'object') {
       const queuedSpec = savedFarmer.toolBeingUpgraded;
       const slot = queuedSpec.hotbarSlot ?? null;
       // Only the four forge-upgradeable slots can ever be queued — a held seed slot or a corrupt
-      // key queues nothing (the hasOwn check still guards the frozen hotbar's prototype members).
+      // key queues nothing (the UPGRADEABLE_SLOTS check is the guard the hasOwn check used to be).
       const held = typeof slot === 'string' && UPGRADEABLE_SLOTS.includes(slot)
-        && Object.hasOwn(farmer.hotbar, slot)
-        ? farmer.hotbar[slot]
+        ? farmer.items?.items?.[TOOL_ORDER.indexOf(slot)] ?? null
         : null;
       if (held != null && typeof held.constructor === 'function' && held.constructor !== Function) {
         const queued = new held.constructor(queuedSpec.upgradeLevel ?? 0);
@@ -847,6 +1164,9 @@ function deserialize(session, payload) {
     farmer.exhausted = false;
     farmer.temporarilyInvincible = false;
     farmer.temporaryInvincibilityTimer = 0;
+    // Milestone 4: the 0-HP downed latch is transient — a load always wakes the farmer, never
+    // mid-collapse (mirrors Player.reset, which clears it alongside the pair above).
+    farmer.isDowned = false;
     farmer.walkPhase = 0;
     farmer.swing = 0;
     farmer.flash = 0;
@@ -854,11 +1174,13 @@ function deserialize(session, payload) {
   }
 
   // --- warp: exact location + position + facing ----------------------------
-  // The WARP_LOCATION command is a pure passthrough (commands.js L439-440)
-  // and the game's WARPED listener (game.js L203-228) snaps the camera for
-  // free. `tx`/`ty` are TILE coordinates (the warp centers on them); the
-  // sub-tile pixel position is re-applied after and the cache is refreshed
-  // before anything reads it back.
+  // The WARP_LOCATION command moves the farmer between locations (commands.js
+  // `warpFarmer`) and the game's WARPED listener (game.js L203-228) snaps the
+  // camera for free. `bypassCurfew: true` skips the Milestone-2 curfew door lock:
+  // a save taken at 23:00 must load its farmer back onto the tile he saved on,
+  // even inside a locked town interior. `tx`/`ty` are TILE coordinates (the warp
+  // centers on them); the sub-tile pixel position is re-applied after and the
+  // cache is refreshed before anything reads it back.
   const location = savedState.location ?? null;
   if (location != null && typeof location === 'object' && session.locations.has(location.key)) {
     session.dispatch({
@@ -867,6 +1189,7 @@ function deserialize(session, payload) {
       x: location.tx ?? 0,
       y: location.ty ?? 0,
       facing: location.facing ?? FACING.DOWN,
+      bypassCurfew: true,
     });
     if (farmer != null && typeof location.x === 'number' && typeof location.y === 'number') {
       farmer.position.x = location.x;
