@@ -1,0 +1,914 @@
+/**
+ * verify-milestone6.mjs — Milestone 6 checks: the Web Audio cue rules (headless half), the
+ * Stage B sprite-registry lookups and fallbacks, and the touch-controls input mapping.
+ *
+ * The contract this file exists to protect so far (Gate-1 consult, thread a5402760):
+ *   - `js/audio/cueRules.js` stays PURE and is the single owner of the audio tuning: the cricket
+ *     window IS HollowClock's night window (nightfall -> pass-out), the silence radius is 8 tiles
+ *     INCLUSIVE (the Night-1 rail watcher's exact standoff must land in dead silence), the fade
+ *     band is 12 -> 8 tiles linear, the curfew bell rings once per day on the 18:00 crossing and
+ *     only outdoors, and the latch re-syncs from the clock instead of accumulating.
+ *   - Stage B is opt-in twice over: a descriptor must carry a `sprite:` frame AND the caller must
+ *     pass the loaded bundle. `atlases` null keeps every painter on its Stage A procedural shape
+ *     (the draw-count floors the template tests pin), a sheet that failed to load falls through to
+ *     the procedural stub, and the registry's two fallback descriptors deliberately carry no
+ *     sprite. The committed PNGs are pinned against the layout table's derived dimensions, and
+ *     every registry frame must sit inside its sheet's bounds.
+ *
+ * No DOM is needed: every module under test is Node-safe by contract (the atlas loader resolves an
+ * empty bundle when `Image` is not a function, and the painters take `atlases = null`).
+ */
+
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// ---------------------------------------------------------------------------
+// Headless modules under test
+// ---------------------------------------------------------------------------
+import {
+  HOLLOWED_SILENCE_RADIUS_TILES,
+  CRICKET_FADE_START_TILES,
+  CURFEW_BELL_TOLLS,
+  AUDIO_CUES,
+  cricketAmbient,
+  curfewBellEdge,
+  syncBellLatch,
+} from '../js/audio/cueRules.js';
+import {
+  CURFEW_MINUTE,
+  NIGHTFALL_MINUTE,
+  DAY_END_MINUTE,
+} from '../js/lighting/HollowClock.js';
+import { MINE_TILES } from '../js/constants.js';
+import { FACING } from '../js/characters/Character.js';
+import {
+  SPRITE_FRAME,
+  SPRITE_SHEETS,
+  SPRITE_SHEET_NAMES,
+  spriteFrame,
+  spriteSheetSize,
+} from '../games/harvest-hollow/ruleset/spriteLayout.js';
+import { demoThemeRegistry } from '../games/harvest-hollow/ruleset/themeRegistry.js';
+import { drawEntity } from '../games/harvest-hollow/render/renderer.js';
+import { loadSpriteAtlases, resolveSpriteSheet, drawSpriteFrame } from '../games/harvest-hollow/render/spriteArt.js';
+import { createTouchMode, TOUCH_REVERT_COOLDOWN_MS, GAMEPLAY_ESCAPE_CODES } from '../games/harvest-hollow/touch/touchMode.js';
+import { createTouchControls, TOUCH_STICK_RADIUS, TOUCH_LANTERN_HOLD_MS } from '../games/harvest-hollow/touch/TouchControls.js';
+import { createPauseOverlay } from '../games/harvest-hollow/touch/PauseOverlay.js';
+import {
+  createTouchInputState,
+  TOUCH_STICK_DEADZONE,
+  TOUCH_RUN_ENGAGE_RADIUS,
+  TOUCH_RUN_RELEASE_RADIUS,
+} from '../games/harvest-hollow/touch/touchInput.js';
+import {
+  paintPlayerArt,
+  paintMonsterArt,
+  paintNpcArt,
+  paintProp,
+  paintStoneObject,
+  paintChest,
+  paintShippingBin,
+} from '../games/harvest-hollow/render/painters.js';
+// The generator's CRC32, imported for its reference-vector check only — the module is argv-guarded,
+// so importing it never writes the sheets.
+import { crc32 } from '../scripts/generate-stageb-assets.mjs';
+
+// ---------------------------------------------------------------------------
+// Harness (same shape as verify-milestone5.mjs, plus async support for the
+// atlas-loader check — pending promises are awaited before the summary prints)
+// ---------------------------------------------------------------------------
+const results = [];
+const pending = [];
+function check(name, fn) {
+  try {
+    const out = fn();
+    if (out && typeof out.then === 'function') {
+      pending.push(
+        out.then(
+          () => results.push(`PASS  ${name}`),
+          (error) => results.push(`FAIL  ${name}\n      ${error.message}`),
+        ),
+      );
+      return;
+    }
+    results.push(`PASS  ${name}`);
+  } catch (error) {
+    results.push(`FAIL  ${name}\n      ${error.message}`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Section 1 — js/audio/cueRules.js: the cricket ambient, the silence rule, the bell
+// ---------------------------------------------------------------------------
+
+check('Section 1: tuning constants are the consult numbers (8 / 12 / 3)', () => {
+  assert.equal(HOLLOWED_SILENCE_RADIUS_TILES, 8);
+  assert.equal(CRICKET_FADE_START_TILES, 12);
+  assert.equal(CURFEW_BELL_TOLLS, 3);
+});
+
+check('Section 1: the cricket window IS the HollowClock night window (marks agree)', () => {
+  // The rules module imports these marks — pin that the shell can rely on the same agreement:
+  // nightfall 19:30 (1170) to the 2:00 AM pass-out (1560), curfew 18:00 (1080).
+  assert.equal(NIGHTFALL_MINUTE, 19 * 60 + 30);
+  assert.equal(DAY_END_MINUTE, 26 * 60);
+  assert.equal(CURFEW_MINUTE, 18 * 60);
+  // One minute before nightfall is out; nightfall itself is in; the pass-out instant is out.
+  assert.equal(cricketAmbient({ minute: NIGHTFALL_MINUTE - 1, isOutdoors: true, nearestHollowedTiles: null }).active, false);
+  assert.equal(cricketAmbient({ minute: NIGHTFALL_MINUTE, isOutdoors: true, nearestHollowedTiles: null }).active, true);
+  assert.equal(cricketAmbient({ minute: DAY_END_MINUTE, isOutdoors: true, nearestHollowedTiles: null }).active, false);
+  assert.equal(cricketAmbient({ minute: DAY_END_MINUTE - 1, isOutdoors: true, nearestHollowedTiles: null }).active, true);
+});
+
+check('Section 1: indoors and daytime are dead — no cricket state at all', () => {
+  // Indoors at night: inactive (the Mine never carries outdoor crickets, even dark at noon).
+  const indoors = cricketAmbient({ minute: 1300, isOutdoors: false, nearestHollowedTiles: null });
+  assert.deepEqual(indoors, { active: false, gain: 0 });
+  // Outdoors in the day and in the pre-nightfall dusk: inactive.
+  const day = cricketAmbient({ minute: 600, isOutdoors: true, nearestHollowedTiles: null });
+  assert.deepEqual(day, { active: false, gain: 0 });
+  const dusk = cricketAmbient({ minute: CURFEW_MINUTE + 60, isOutdoors: true, nearestHollowedTiles: null });
+  assert.deepEqual(dusk, { active: false, gain: 0 });
+  // A non-boolean isOutdoors degrades to indoor (feature-test, never throws).
+  assert.deepEqual(cricketAmbient({ minute: 1300, isOutdoors: undefined, nearestHollowedTiles: null }), { active: false, gain: 0 });
+});
+
+check('Section 1: night with no Hollowed holds full gain', () => {
+  assert.deepEqual(cricketAmbient({ minute: 1300, isOutdoors: true, nearestHollowedTiles: null }), { active: true, gain: 1 });
+});
+
+check('Section 1: the silence ramp is linear 12 -> 8 and DEAD at <= 8 (inclusive boundary)', () => {
+  const g = (d) => cricketAmbient({ minute: 1300, isOutdoors: true, nearestHollowedTiles: d }).gain;
+  assert.equal(g(12), 1); // fade starts
+  assert.equal(g(13), 1); // beyond the band: full
+  assert.equal(g(200), 1); // far away: full
+  assert.equal(g(10), 0.5); // mid-band: linear midpoint
+  assert.equal(g(8), 0); // the pinned boundary: EXACTLY 8.0 tiles is dead silence
+  assert.equal(g(7.9), 0); // closer: dead
+  assert.equal(g(0), 0); // on top of the player: dead
+  // The Night-1 rail watcher parks at exactly the 8-tile standoff — its resting spot silences.
+  assert.equal(g(8.0), 0);
+});
+
+check('Section 1: the curfew bell rings once, on the outdoor 18:00 crossing', () => {
+  // The crossing tick outdoors: rung once, latch closes.
+  const ring = curfewBellEdge({ prevMinute: CURFEW_MINUTE - 1, minute: CURFEW_MINUTE, isOutdoors: true, bellRungToday: false });
+  assert.deepEqual(ring, { rung: true, bellRungToday: true });
+  // The next tick (past the crossing): no re-ring even with the latch reset — the latch is what holds.
+  const after = curfewBellEdge({ prevMinute: CURFEW_MINUTE, minute: CURFEW_MINUTE + 1, isOutdoors: true, bellRungToday: true });
+  assert.deepEqual(after, { rung: false, bellRungToday: true });
+  // A second crossing attempt with the latch already closed never re-rings (belt-and-braces).
+  const stuck = curfewBellEdge({ prevMinute: CURFEW_MINUTE - 1, minute: CURFEW_MINUTE, isOutdoors: true, bellRungToday: true });
+  assert.deepEqual(stuck, { rung: false, bellRungToday: true });
+});
+
+check('Section 1: an indoor crossing closes the latch WITHOUT ringing (the moment passed)', () => {
+  // In the Mine at 18:00: no bell, but the day's latch closes — it must not re-ring on the way out.
+  const missed = curfewBellEdge({ prevMinute: CURFEW_MINUTE - 1, minute: CURFEW_MINUTE, isOutdoors: false, bellRungToday: false });
+  assert.deepEqual(missed, { rung: false, bellRungToday: true });
+  // Stepping outside an hour later: the day is done — no ring.
+  const later = curfewBellEdge({ prevMinute: CURFEW_MINUTE + 59, minute: CURFEW_MINUTE + 60, isOutdoors: true, bellRungToday: true });
+  assert.deepEqual(later, { rung: false, bellRungToday: true });
+});
+
+check('Section 1: an evening resume never phantom-tolls (prev already past the curfew)', () => {
+  // A load that lands at 8 PM: the first tick's prev == minute, both past the curfew — no edge.
+  const resume = curfewBellEdge({ prevMinute: 1200, minute: 1200, isOutdoors: true, bellRungToday: true });
+  assert.deepEqual(resume, { rung: false, bellRungToday: true });
+});
+
+check('Section 1: the latch re-syncs from the clock (dawn false, curfew-onward true)', () => {
+  assert.equal(syncBellLatch(6 * 60), false); // ADVANCE_DAY / KeyR land at dawn — the day's bell is ahead
+  assert.equal(syncBellLatch(CURFEW_MINUTE - 1), false);
+  assert.equal(syncBellLatch(CURFEW_MINUTE), true); // an 18:00 load closes the bell for the day
+  assert.equal(syncBellLatch(1200), true); // an 8 PM load never phantom-tolls
+});
+
+check('Section 1: the cue vocabulary is frozen, complete, and carries no ambient name', () => {
+  assert.ok(Object.isFrozen(AUDIO_CUES));
+  const expected = [
+    'curfewBell', 'torchSnuff', 'torchBurnout',
+    'till', 'chop', 'clink', 'slash', 'pickup', 'doorCreak', 'warpWhoosh',
+  ];
+  assert.deepEqual([...AUDIO_CUES].sort(), [...expected].sort());
+  // The cricket loop is a sustained STATE (cricketAmbient), never a one-shot cue name.
+  assert.ok(!AUDIO_CUES.includes('cricket'));
+});
+
+// ---------------------------------------------------------------------------
+// Section 2 — Stage B: the sprite atlas. Layout bounds, the committed PNGs, the
+// registry lookups, and the opt-in draw branches. Every check here pins the
+// clean-fallback contract: no bundle / missing sheet / unknown cell all answer
+// null and keep the Stage A procedural art.
+// ---------------------------------------------------------------------------
+
+/** Read one committed sheet just far enough for its IHDR dimensions. */
+function readPngIhdr(sheet) {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const bytes = readFileSync(join(here, '..', 'games', 'harvest-hollow', 'assets', `${sheet}.png`));
+  const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  assert.ok(bytes.subarray(0, 8).equals(signature), `${sheet}.png is not a PNG`);
+  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
+}
+
+check('Section 2: every layout cell sits inside its sheet bounds', () => {
+  assert.equal(SPRITE_SHEET_NAMES.length, 4);
+  for (const name of SPRITE_SHEET_NAMES) {
+    const { width, height } = spriteSheetSize(name);
+    const cells = Object.keys(SPRITE_SHEETS[name].cells);
+    assert.ok(cells.length > 0, `${name} paints at least one cell`);
+    for (const cell of cells) {
+      const frame = spriteFrame(name, cell);
+      assert.ok(frame, `${name}/${cell} resolves`);
+      assert.equal(frame.sw, SPRITE_FRAME, `${name}/${cell} is 16 wide`);
+      assert.equal(frame.sh, SPRITE_FRAME, `${name}/${cell} is 16 tall`);
+      assert.ok(frame.sx >= 0 && frame.sx + frame.sw <= width, `${name}/${cell} x within the sheet`);
+      assert.ok(frame.sy >= 0 && frame.sy + frame.sh <= height, `${name}/${cell} y within the sheet`);
+    }
+  }
+  // Unknown sheet or cell answers null — the fallback signal, never a throw.
+  assert.equal(spriteFrame('not_a_sheet', 'farmer'), null);
+  assert.equal(spriteFrame('terrain', 'not_a_cell'), null);
+});
+
+check('Section 2: the four committed PNGs match the layout table dimensions', () => {
+  for (const name of SPRITE_SHEET_NAMES) {
+    const { width, height } = spriteSheetSize(name);
+    const ihdr = readPngIhdr(name);
+    assert.equal(ihdr.width, width, `${name}.png width`);
+    assert.equal(ihdr.height, height, `${name}.png height`);
+  }
+});
+
+check('Section 2: the PNG encoder matches the reference CRC32 check value', () => {
+  // The standard IEEE check value for "123456789".
+  assert.equal(crc32(Buffer.from('123456789')), 0xcbf43926);
+});
+
+check('Section 2: registry lookups carry frames; the two fallbacks carry none', () => {
+  // Mine tiles: the indexed entries carry cells; plain floor (index 0) answers null.
+  const exit = demoThemeRegistry.describeTile(MINE_TILES.LADDER_UP_EXIT);
+  assert.ok(exit && exit.sprite, 'the exit ladder carries a cell');
+  assert.equal(demoThemeRegistry.describeTile(0), null, 'plain floor has no tile entry');
+  // Objects: the boulder keeps its shape and gains a cell.
+  const boulder = demoThemeRegistry.describeObject({ _name: 'Boulder' });
+  assert.ok(boulder && boulder.sprite, 'the boulder carries a cell');
+  // Debris: every mapped pebble carries its item cell; unknown ids fall to the spriteless curio.
+  assert.ok(demoThemeRegistry.describeDebris('(O)390').sprite, 'stone debris carries a cell');
+  assert.equal(demoThemeRegistry.describeDebris('(O)99999').sprite, undefined, 'the curio pebble carries no sprite');
+  // Actors and items: the four new maps.
+  const farmer = demoThemeRegistry.describeFarmer();
+  assert.ok(farmer && farmer.sprite, 'the farmer has a cell');
+  assert.ok(demoThemeRegistry.describeNpc('gideon')?.sprite, 'gideon has a cell');
+  assert.equal(demoThemeRegistry.describeNpc('stranger'), null, 'an unknown portrait answers null');
+  assert.ok(demoThemeRegistry.describeMonster('hollowed')?.sprite, 'the hollowed has a cell');
+  assert.ok(demoThemeRegistry.describeMonster(undefined)?.sprite, 'an untagged monster maps to the slime');
+  assert.equal(demoThemeRegistry.describeMonster('ghost'), null, 'an unknown archetype answers null');
+  assert.ok(demoThemeRegistry.describeItem('(O)93')?.sprite, 'the torch has an icon');
+  assert.equal(demoThemeRegistry.describeItem('(O)99999'), null, 'an unpainted item answers null');
+  // The deliberate fallbacks: a miss must read as a miss, so they carry no sprite.
+  assert.equal(demoThemeRegistry.fallbackObject.sprite, undefined);
+  assert.equal(demoThemeRegistry.fallbackDebris.sprite, undefined);
+});
+
+check('Section 2: resolveSpriteSheet answers null for a missing sheet and a null entry', () => {
+  const frame = spriteFrame('terrain', 'grass');
+  assert.equal(resolveSpriteSheet(frame, { terrain: null }), null);
+  assert.equal(resolveSpriteSheet(frame, {}), null);
+  assert.equal(resolveSpriteSheet(frame, null), null);
+  assert.equal(resolveSpriteSheet(null, { terrain: {} }), null);
+});
+
+check('Section 2: drawSpriteFrame paints once with the sheet and restores smoothing', () => {
+  const frame = spriteFrame('characters_npcs', 'farmer');
+  let draws = 0;
+  const ctx = { imageSmoothingEnabled: true, drawImage: () => { draws++; } };
+  // No bundle -> false, nothing drawn (the caller keeps its procedural stub).
+  assert.equal(drawSpriteFrame(ctx, frame, null, 0, 0), false);
+  assert.equal(draws, 0);
+  // The sheet present -> one drawImage, and the smoothing flag is restored.
+  assert.equal(drawSpriteFrame(ctx, frame, { characters_npcs: {} }, 0, 0), true);
+  assert.equal(draws, 1);
+  assert.equal(ctx.imageSmoothingEnabled, true, 'the smoothing flag is restored');
+  // A missing sheet key -> false (the cell falls through, never throws).
+  assert.equal(drawSpriteFrame(ctx, frame, {}, 0, 0), false);
+  assert.equal(draws, 1);
+});
+
+check('Section 2: drawEntity takes the sprite branch only with a frame AND a bundle', () => {
+  const descriptor = demoThemeRegistry.describeTile(MINE_TILES.LADDER_UP_EXIT); // ladder badge + cell
+  const rect = { x: 0, y: 0, width: 16, height: 16 };
+  let boxes = 0;
+  let images = 0;
+  const ctx = {
+    imageSmoothingEnabled: true,
+    fillRect: () => { boxes++; },
+    strokeRect: () => { boxes++; },
+    beginPath: () => {}, moveTo: () => {}, lineTo: () => {}, closePath: () => {},
+    fill: () => {}, stroke: () => {}, arc: () => {},
+    drawImage: () => { images++; },
+  };
+  // Null bundle: the Stage A ladder badge, no image calls.
+  drawEntity(ctx, descriptor, rect, null);
+  assert.ok(boxes > 0, 'the procedural ladder painted');
+  assert.equal(images, 0);
+  // Bundle loaded: the cell paints and the badge does not.
+  boxes = 0;
+  drawEntity(ctx, descriptor, rect, { terrain: { width: 128, height: 32 } });
+  assert.equal(boxes, 0, 'the sprite branch skips the badge');
+  assert.equal(images, 1);
+  // A sheet that failed to load (null entry) falls through to the badge.
+  boxes = 0;
+  drawEntity(ctx, descriptor, rect, { terrain: null });
+  assert.ok(boxes > 0, 'a null sheet falls through to the badge');
+  assert.equal(images, 1);
+  // A spriteless descriptor keeps the badge even with the bundle present.
+  boxes = 0;
+  drawEntity(ctx, { fill: '#888888', stroke: '#333333', shape: 'box' }, rect, { terrain: { width: 128, height: 32 } });
+  assert.ok(boxes > 0, 'a spriteless descriptor still boxes');
+  assert.equal(images, 1);
+});
+
+check('Section 2: loadSpriteAtlases resolves an empty bundle outside the browser', async () => {
+  // Node has no `Image`, so the loader answers `{}` instead of throwing — the
+  // contract that keeps every headless suite boot-safe.
+  const atlases = await loadSpriteAtlases();
+  assert.equal(typeof atlases, 'object');
+  assert.deepEqual(Object.keys(atlases), []);
+});
+
+check('Section 2: the farmer cell anchors at the feet, bob lifting it', () => {
+  // A recording stub ctx — enough to pin the anchor math without a canvas.
+  let last = null;
+  const ctx = {
+    imageSmoothingEnabled: true,
+    save() {}, restore() {}, translate() {}, scale() {},
+    fillRect() {},
+    drawImage(image, sx, sy, sw, sh, dx, dy, dw, dh) { last = { sx, sy, dx, dy, dw, dh }; },
+  };
+  const farmer = {
+    isMonster: false,
+    isNpc: false,
+    position: { x: 160, y: 32 },
+    tileSize: 16,
+    facingDirection: FACING.DOWN,
+    walkPhase: 0,
+    swing: 0,
+    tool: 'hoe',
+    isMoving: () => false,
+    feetPoint: () => ({ x: 168, y: 48 }),
+  };
+  const stubs = { characters_npcs: { width: 128, height: 16 } };
+  paintPlayerArt(ctx, farmer, stubs);
+  assert.ok(last, 'the farmer cell drew');
+  // Inside the scaled wrapper the cell's bottom (dy + 16) sits on the feet (y = 0): dy = -16;
+  // the 16-wide cell centres on x = 0: dx = -8.
+  assert.equal(last.dx, -8);
+  assert.equal(last.dy, -16);
+  // A walking farmer lifts the sprite with the bob (sin(PI/2) = 1 -> round(1.5) = 2).
+  last = null;
+  paintPlayerArt(ctx, { ...farmer, isMoving: () => true, walkPhase: Math.PI / 2 }, stubs);
+  assert.equal(last.dy, -14, 'the bob lifts the sprite two art px');
+  // The swing badge shares the anchor: a swing paints the tool block over the cell.
+  paintPlayerArt(ctx, { ...farmer, swing: 0.1 }, stubs);
+  assert.ok(last, 'the swinging farmer still draws its cell');
+  // No bundle -> the procedural body: no drawImage at all.
+  last = null;
+  paintPlayerArt(ctx, farmer, null);
+  assert.equal(last, null);
+});
+
+check('Section 2: the monster, npc, prop, chest, bin and stone branches all opt in', () => {
+  const stubs = {
+    monsters_items: { width: 128, height: 64 },
+    characters_npcs: { width: 128, height: 16 },
+    props_buildings: { width: 128, height: 32 },
+  };
+  const makeCtx = () => {
+    const c = {
+      imageSmoothingEnabled: true,
+      save() {}, restore() {}, translate() {}, scale() {},
+      fillRect() {}, fillText() {},
+      drew: 0,
+    };
+    c.drawImage = () => { c.drew++; };
+    return c;
+  };
+
+  // A monster with health draws its archetype cell; the dead never draw.
+  const monster = {
+    isMonster: true, health: 3, maxHealth: 4, archetype: 'hollowed',
+    position: { x: 32, y: 16 }, tileSize: 16,
+  };
+  const cm = makeCtx();
+  paintMonsterArt(cm, monster, stubs);
+  assert.equal(cm.drew, 1, 'the hollowed cell drew once');
+  paintMonsterArt(cm, { ...monster, health: 0 }, stubs);
+  assert.equal(cm.drew, 1, 'a dead monster never draws');
+  // An untagged monster maps to the slime cell.
+  const cs = makeCtx();
+  paintMonsterArt(cs, { ...monster, archetype: undefined }, stubs);
+  assert.equal(cs.drew, 1, 'the untagged monster drew the slime');
+
+  // An NPC with a known portrait draws its cell; an unknown one stays procedural.
+  const npc = { isNpc: true, portrait: 'gideon', name: 'Gideon', position: { x: 48, y: 16 }, tileSize: 16 };
+  const cn = makeCtx();
+  paintNpcArt(cn, npc, stubs);
+  assert.equal(cn.drew, 1, 'gideon drew');
+  const cu = makeCtx();
+  paintNpcArt(cu, { ...npc, portrait: 'stranger' }, stubs);
+  assert.equal(cu.drew, 0, 'an unknown portrait stays procedural');
+
+  // Props: rock, lit and unlit beacon swap in their cells; the tree keeps its procedural art.
+  const pr = makeCtx();
+  paintProp(pr, { kind: 'rock', tx: 3, ty: 4, variant: 0 }, stubs);
+  assert.equal(pr.drew, 1, 'the rock cell drew');
+  const pb = makeCtx();
+  paintProp(pb, { kind: 'beacon', tx: 3, ty: 4, variant: 0, lit: true }, stubs);
+  assert.equal(pb.drew, 1, 'the lit beacon cell drew');
+  const pu = makeCtx();
+  paintProp(pu, { kind: 'beacon', tx: 3, ty: 4, variant: 0, lit: false }, stubs);
+  assert.equal(pu.drew, 1, 'the unlit beacon cell drew');
+  const pt = makeCtx();
+  paintProp(pt, { kind: 'tree', tx: 3, ty: 4, variant: 0 }, stubs);
+  assert.equal(pt.drew, 0, 'the tree keeps its procedural art (no cell)');
+
+  // The chest: closed vs open pick the cell by the lid frames.
+  const cc = makeCtx();
+  paintChest(cc, { tx: 2, ty: 2, currentLidFrame: 0, startingLidFrame: 0 }, stubs);
+  assert.equal(cc.drew, 1, 'the closed chest drew');
+  const co = makeCtx();
+  paintChest(co, { tx: 2, ty: 2, currentLidFrame: 1, startingLidFrame: 0 }, stubs);
+  assert.equal(co.drew, 1, 'the open chest drew');
+
+  // The bin stretches its single cell across the 2-tile footprint.
+  const bin = { tileX: 5, tileY: 6, tilesWide: 2, lid: null, shouldDrawLid: () => false };
+  const cb = makeCtx();
+  paintShippingBin(cb, bin, { countItemStacks: () => 0 }, stubs);
+  assert.equal(cb.drew, 1, 'the bin cell drew');
+
+  // Stone objects keep the shake jitter but swap the body.
+  const cso = makeCtx();
+  paintStoneObject(cso, { tx: 1, ty: 1, shakeTimer: 120 }, stubs);
+  assert.equal(cso.drew, 1, 'the mine stone cell drew');
+});
+
+// ---------------------------------------------------------------------------
+// Section 3 — games/harvest-hollow/audio/AudioManager.js: the injectable-backend dispatch surface.
+// A recording fake stands in for the AudioContext, so every cue, the sustained cricket loop, the
+// mute ramps and the silent-mode contract are exercised headless (Gate-1 Q2: rules render, never
+// re-decide).
+// ---------------------------------------------------------------------------
+import { createAudioManager } from '../games/harvest-hollow/audio/AudioManager.js';
+
+/** A recording stand-in for the AudioContext: counts node creation, records ramps and starts. */
+function makeAudioBackend() {
+  const log = { gains: 0, oscs: 0, buffers: 0, sources: 0, filters: 0, starts: 0, ramps: [], connects: 0 };
+  const param = (value = 0) => ({
+    value,
+    setValueAtTime(v) { this.value = v; },
+    linearRampToValueAtTime(v) { log.ramps.push(v); },
+    exponentialRampToValueAtTime(v) { log.ramps.push(v); },
+    cancelScheduledValues() {},
+  });
+  const node = (extra = {}) => ({ connect() { log.connects++; }, disconnect() {}, ...extra });
+  const ctx = {
+    currentTime: 0,
+    sampleRate: 44100,
+    state: 'suspended',
+    destination: node(),
+    resume() { ctx.state = 'running'; },
+    close() { ctx.state = 'closed'; },
+    createGain() { log.gains++; return node({ gain: param(1) }); },
+    createOscillator() { log.oscs++; return node({ type: 'sine', frequency: param(440), start() { log.starts++; }, stop() {} }); },
+    createBuffer(_ch, len) { log.buffers++; return { length: len, getChannelData: () => new Float32Array(len) }; },
+    createBufferSource() { log.sources++; return node({ buffer: null, loop: false, start() { log.starts++; }, stop() {} }); },
+    createBiquadFilter() { log.filters++; return node({ type: 'lowpass', frequency: param(350), Q: param(1) }); },
+  };
+  return { ctx, log };
+}
+
+check('Section 3: silent mode — no backend, no AudioContext, unlock flips flags without throwing', () => {
+  const seen = [];
+  const m = createAudioManager({ onUnknownCue: (n) => seen.push(n) });
+  assert.equal(m.unlocked, false);
+  m.unlock();
+  assert.equal(m.unlocked, true, 'the gesture was honored');
+  assert.equal(m.silent, true, 'Node has no AudioContext — the manager goes silent, not broken');
+  // Every cue is a no-op in silent mode — none may throw.
+  for (const name of AUDIO_CUES) m.cue(name);
+  m.cue('notACue');
+  assert.deepEqual(seen, ['notACue'], 'the unknown cue still reports, silently');
+  m.setMuted(true);
+  assert.equal(m.muted, true, 'the session-only flag is remembered even before a graph exists');
+  m.setCricket({ active: true, gain: 1 });
+  m.dispose();
+  assert.equal(m.unlocked, false, 'dispose resets');
+  assert.equal(m.silent, false);
+});
+
+check('Section 3: unlock builds the master bus and resumes a suspended context', () => {
+  const { ctx, log } = makeAudioBackend();
+  const m = createAudioManager({ backend: ctx });
+  m.unlock();
+  assert.equal(ctx.state, 'running', 'a suspended context resumes inside the gesture');
+  assert.ok(log.gains >= 1, 'the master gain exists');
+  assert.ok(log.connects >= 1, 'the master bus reaches the destination');
+  assert.ok(log.buffers === 1, 'exactly one shared noise buffer is built');
+  m.dispose();
+  assert.equal(ctx.state, 'closed');
+});
+
+check('Section 3: the curfew bell schedules CURFEW_BELL_TOLLS bronze tolls (2 oscillators each)', () => {
+  const { ctx, log } = makeAudioBackend();
+  const m = createAudioManager({ backend: ctx });
+  m.unlock();
+  m.cue('curfewBell');
+  assert.equal(log.oscs, CURFEW_BELL_TOLLS * 2, 'three tolls, fundamental + bronze partial each');
+  assert.equal(log.ramps.filter((v) => v === 0.55).length, CURFEW_BELL_TOLLS, 'each toll peaks at 0.55');
+  m.dispose();
+});
+
+check('Section 3: every cue in the vocabulary dispatches without throwing on the backend', () => {
+  const { ctx, log } = makeAudioBackend();
+  const m = createAudioManager({ backend: ctx });
+  m.unlock();
+  for (const name of AUDIO_CUES) {
+    if (name === 'curfewBell') continue; // counted exactly above
+    const before = log.oscs + log.sources;
+    m.cue(name);
+    assert.ok(log.oscs + log.sources > before, `cue '${name}' synthesized at least one voice`);
+  }
+  // torchSnuff specifically is hiss + thud: one noise voice and one low tone.
+  const snuff = makeAudioBackend();
+  const ms = createAudioManager({ backend: snuff.ctx });
+  ms.unlock();
+  ms.cue('torchSnuff');
+  assert.equal(snuff.log.sources, 1, 'the hiss is one noise voice');
+  assert.equal(snuff.log.oscs, 1, 'the thud is one tone');
+  ms.dispose();
+  m.dispose();
+});
+
+check('Section 3: an unknown cue never throws and never touches the graph', () => {
+  const { ctx, log } = makeAudioBackend();
+  const seen = [];
+  const m = createAudioManager({ backend: ctx, onUnknownCue: (n) => seen.push(n) });
+  m.unlock();
+  const before = log.oscs + log.sources + log.buffers;
+  m.cue('bananaPhone');
+  assert.deepEqual(seen, ['bananaPhone']);
+  assert.equal(log.oscs + log.sources + log.buffers, before, 'the graph stayed untouched');
+  m.dispose();
+});
+
+check('Section 3: mute ramps the master bus smoothly (session-only), unmute restores it', () => {
+  const { ctx, log } = makeAudioBackend();
+  const m = createAudioManager({ backend: ctx });
+  m.unlock();
+  log.ramps.length = 0;
+  m.setMuted(true);
+  assert.equal(m.muted, true);
+  assert.equal(log.ramps.at(-1), 0.0001, 'the master ramps to silence, never a hard cut');
+  m.setMuted(false);
+  assert.equal(m.muted, false);
+  assert.equal(log.ramps.at(-1), 0.5, 'unmute restores the master level');
+  m.dispose();
+});
+
+check('Section 3: the cricket loop is built on the first active tick and rides the rules gain', () => {
+  const { ctx, log } = makeAudioBackend();
+  const m = createAudioManager({ backend: ctx });
+  m.unlock();
+  // An inactive tick must NOT build the loop (daytime indoors: nothing to steer).
+  m.setCricket({ active: false, gain: 0 });
+  assert.equal(log.filters, 0, 'no band, no loop before the first active tick');
+  // First active tick at full gain: band + looped source + two LFOs, ramp to CRICKET_LEVEL.
+  m.setCricket(cricketAmbient({ minute: NIGHTFALL_MINUTE + 30, isOutdoors: true, nearestHollowedTiles: null }));
+  assert.ok(log.filters >= 1, 'the cricket band exists');
+  assert.ok(log.sources >= 1, 'the noise loop runs');
+  assert.equal(log.ramps.at(-1), 0.045, 'full gain rides at the cricket ceiling');
+  // A Hollowed at the silence radius steers the SAME loop to ~0 — no rebuild, no click.
+  const filtersBefore = log.filters;
+  m.setCricket(cricketAmbient({ minute: NIGHTFALL_MINUTE + 30, isOutdoors: true, nearestHollowedTiles: HOLLOWED_SILENCE_RADIUS_TILES }));
+  assert.equal(log.filters, filtersBefore, 'the loop was reused, not rebuilt');
+  assert.ok(log.ramps.at(-1) < 0.001, 'the silence rule rides the gain to zero');
+  m.dispose();
+});
+
+// ---------------------------------------------------------------------------
+// Section 4 — touch controls: mode detection (touchMode) and the virtual-input state machine
+// (touchInput), the headless halves of Milestone 6's mobile layer (Gate-1 Q1/Q7).
+// ---------------------------------------------------------------------------
+
+// A matchMedia stub so the boot decision and the emulation listener are testable under Node.
+function fakeMatchMedia(initialMatches) {
+  const state = { matches: initialMatches };
+  const listeners = [];
+  return {
+    mql: {
+      get matches() {
+        return state.matches;
+      },
+      addEventListener: (_type, fn) => listeners.push(fn),
+      removeEventListener: () => {},
+    },
+    setMatches(value) {
+      state.matches = value;
+      for (const fn of listeners) fn({ matches: value });
+    },
+  };
+}
+
+// The shell's action vocabulary, mirrored from constants.js CODE_TO_ACTION for the resolver
+// injection — the real wiring passes the engine InputManager's own codesFor (rebind-safe).
+const TOUCH_TEST_CODE_TO_ACTION = {
+  Up: ['KeyW', 'ArrowUp'],
+  Down: ['KeyS', 'ArrowDown'],
+  Left: ['KeyA', 'ArrowLeft'],
+  Right: ['KeyD', 'ArrowRight'],
+  Run: ['ShiftLeft', 'ShiftRight'],
+  UseTool: ['Space', 'KeyE', 'LeftMouse'],
+};
+const touchCodesFor = (name) => TOUCH_TEST_CODE_TO_ACTION[name] ?? [name];
+
+check('Section 4: boot without matchMedia stays fine, and attach/detach never throw under Node', () => {
+  const tm = createTouchMode();
+  assert.equal(tm.mode, 'fine');
+  assert.equal(tm.coarseLocked, false);
+  tm.attach(); // no window: pointer/key listeners skip, only the (absent) MQL hook would register
+  tm.detach();
+});
+
+check('Section 4: the first touch pointerdown flips to touch exactly once', () => {
+  const changes = [];
+  const tm = createTouchMode({ onModeChange: (mode, info) => changes.push({ mode, ...info }) });
+  tm.handlePointerDown({ pointerType: 'mouse' }); // a fresh fine device: no flip, no callback
+  assert.equal(tm.mode, 'fine');
+  tm.handlePointerDown({ pointerType: 'touch' });
+  assert.equal(tm.mode, 'touch');
+  tm.handlePointerDown({ pointerType: 'touch' }); // a second tap: no re-fire
+  assert.deepEqual(changes, [{ mode: 'touch', coarse: false }]);
+});
+
+check('Section 4: a coarse boot locks touch mode — gameplay input never flips back', () => {
+  const fake = fakeMatchMedia(true);
+  const real = globalThis.matchMedia;
+  globalThis.matchMedia = () => fake.mql;
+  try {
+    const tm = createTouchMode();
+    assert.equal(tm.mode, 'touch', 'boot reads (pointer: coarse) and engages immediately');
+    assert.equal(tm.coarseLocked, true);
+    tm.handleKeyDown({ code: 'KeyW' });
+    tm.handlePointerDown({ pointerType: 'mouse' });
+    assert.equal(tm.mode, 'touch', 'the lock holds against every gameplay input');
+    assert.equal(tm.coarseLocked, true);
+  } finally {
+    if (real === undefined) delete globalThis.matchMedia;
+    else globalThis.matchMedia = real;
+  }
+});
+
+check('Section 4: DevTools emulation — coarse ON engages and locks; coarse OFF unlocks but stays touch', () => {
+  const fake = fakeMatchMedia(false);
+  const real = globalThis.matchMedia;
+  globalThis.matchMedia = () => fake.mql;
+  let t = 0;
+  let tm = null;
+  try {
+    tm = createTouchMode({ now: () => t });
+    assert.equal(tm.mode, 'fine');
+    tm.attach(); // under Node only the MQL hook registers — setMatches drives it
+    fake.setMatches(true); // emulation turned ON
+    assert.equal(tm.mode, 'touch');
+    assert.equal(tm.coarseLocked, true);
+    tm.handleKeyDown({ code: 'Space' }); // locked: no flip
+    assert.equal(tm.mode, 'touch');
+    fake.setMatches(false); // emulation off: unlocked, and the mode persists…
+    assert.equal(tm.coarseLocked, false);
+    assert.equal(tm.mode, 'touch');
+    tm.handleKeyDown({ code: 'KeyW' }); // …until gameplay input past the cooldown flips back
+    assert.equal(tm.mode, 'fine');
+  } finally {
+    if (tm) tm.detach();
+    if (real === undefined) delete globalThis.matchMedia;
+    else globalThis.matchMedia = real;
+  }
+});
+
+check('Section 4: the hybrid escape hatch honors the 1000 ms cooldown boundary', () => {
+  let t = 0;
+  const tm = createTouchMode({ now: () => t });
+  tm.handlePointerDown({ pointerType: 'touch' }); // stamps t = 0
+  assert.equal(tm.mode, 'touch');
+  tm.handlePointerDown({ pointerType: 'mouse' }); // t = 0: a compatibility event — swallowed
+  assert.equal(tm.mode, 'touch');
+  t = TOUCH_REVERT_COOLDOWN_MS; // exactly 1000 ms: still inside (<=), no flip
+  tm.handleKeyDown({ code: 'KeyW' });
+  assert.equal(tm.mode, 'touch');
+  t = TOUCH_REVERT_COOLDOWN_MS + 1; // 1001 ms: the flip
+  tm.handleKeyDown({ code: 'KeyW' });
+  assert.equal(tm.mode, 'fine');
+});
+
+check('Section 4: only gameplay keys drive the escape hatch', () => {
+  let t = 0;
+  const tm = createTouchMode({ now: () => t });
+  tm.handlePointerDown({ pointerType: 'touch' });
+  t = 5000;
+  tm.handleKeyDown({ code: 'KeyQ' });
+  tm.handleKeyDown({ code: 'Escape' });
+  tm.handleKeyDown({ code: 'F8' });
+  assert.equal(tm.mode, 'touch', 'non-gameplay codes never flip a hybrid device');
+  for (const code of GAMEPLAY_ESCAPE_CODES) {
+    tm.handleKeyDown({ code });
+    assert.equal(tm.mode, 'fine', `${code} flips a hybrid device back`);
+    tm.handlePointerDown({ pointerType: 'touch' }); // re-engage for the next code
+    t += 5000;
+  }
+});
+
+check('Section 4: a tap inside one tick yields both edges and ends unheld', () => {
+  const t = createTouchInputState();
+  t.press('Space');
+  t.release('Space');
+  t.step();
+  assert.ok(t.wasKeyPressed('Space'));
+  assert.ok(t.wasKeyReleased('Space'));
+  assert.equal(t.isKeyDown('Space'), false);
+  t.step(); // edges are one tick
+  assert.equal(t.wasKeyPressed('Space'), false);
+  assert.equal(t.wasKeyReleased('Space'), false);
+});
+
+check('Section 4: held state persists across ticks, edges fire exactly once', () => {
+  const t = createTouchInputState();
+  t.press('Space');
+  t.step();
+  assert.ok(t.isKeyDown('Space'));
+  assert.ok(t.wasKeyPressed('Space'));
+  t.step();
+  assert.ok(t.isKeyDown('Space'), 'still held');
+  assert.equal(t.wasKeyPressed('Space'), false, 'the press edge is one tick');
+  t.release('Space');
+  t.step();
+  assert.ok(t.wasKeyReleased('Space'));
+  assert.equal(t.isKeyDown('Space'), false);
+});
+
+check('Section 4: release-then-repress inside one tick ends held with both edges', () => {
+  const t = createTouchInputState();
+  t.press('Space');
+  t.step(); // held
+  t.release('Space');
+  t.press('Space');
+  t.step();
+  assert.ok(t.isKeyDown('Space'));
+  assert.ok(t.wasKeyReleased('Space'));
+  assert.ok(t.wasKeyPressed('Space'));
+});
+
+check('Section 4: the joystick maps eight angle sectors onto direction codes', () => {
+  const t = createTouchInputState({ codesFor: touchCodesFor });
+  const s = Math.SQRT1_2;
+  const sectors = [
+    [[1, 0], ['Right']],
+    [[s, s], ['Right', 'Down']],
+    [[0, 1], ['Down']],
+    [[-s, s], ['Down', 'Left']],
+    [[-1, 0], ['Left']],
+    [[-s, -s], ['Left', 'Up']],
+    [[0, -1], ['Up']],
+    [[s, -s], ['Up', 'Right']],
+  ];
+  let id = 0;
+  for (const [[dx, dy], actions] of sectors) {
+    id += 1;
+    t.clearAll();
+    t.moveStick(id, dx, dy);
+    t.step();
+    for (const action of ['Up', 'Right', 'Down', 'Left']) {
+      assert.equal(
+        t.isKeyDown(action),
+        actions.includes(action),
+        `sector (${dx}, ${dy}) holds exactly ${actions.join('+')}`,
+      );
+    }
+    t.endStick(id);
+    t.step();
+    assert.equal(t.activeStickCount, 0);
+  }
+});
+
+check('Section 4: the deadzone swallows a near-base thumb', () => {
+  const t = createTouchInputState({ codesFor: touchCodesFor });
+  t.moveStick(1, TOUCH_STICK_DEADZONE * 0.5, 0);
+  t.step();
+  assert.equal(t.isKeyDown('Right'), false);
+  assert.equal(t.isKeyDown('Run'), false);
+  t.moveStick(1, TOUCH_STICK_DEADZONE + 0.05, 0); // just past the deadzone: the sector engages
+  t.step();
+  assert.ok(t.isKeyDown('Right'));
+});
+
+check('Section 4: run engages at >= 0.78 and releases at <= 0.65 — the band holds the latch', () => {
+  const t = createTouchInputState({ codesFor: touchCodesFor });
+  t.moveStick(1, 0.7, 0); // past the deadzone, inside the band: NOT engaged
+  t.step();
+  assert.equal(t.isKeyDown('Run'), false);
+  t.moveStick(1, TOUCH_RUN_ENGAGE_RADIUS, 0); // exactly 0.78: engage (>= boundary)
+  t.step();
+  assert.ok(t.isKeyDown('Run'));
+  t.moveStick(1, 0.7, 0); // back inside the band: the latch HOLDS, no release edge
+  t.step();
+  assert.equal(t.wasKeyReleased('Run'), false);
+  assert.ok(t.isKeyDown('Run'));
+  t.moveStick(1, TOUCH_RUN_RELEASE_RADIUS, 0); // exactly 0.65: release (<= boundary)
+  t.step();
+  assert.equal(t.wasKeyReleased('Run'), true);
+  assert.equal(t.isKeyDown('Run'), false);
+  t.moveStick(1, 0.7, 0); // still inside the band below engage: stays disengaged
+  t.step();
+  assert.equal(t.isKeyDown('Run'), false);
+  t.moveStick(1, 0.8, 0); // past engage again: re-engages
+  t.step();
+  assert.ok(t.isKeyDown('Run'));
+  t.endStick(1);
+  t.step();
+  assert.equal(t.isKeyDown('Run'), false, 'lifting the thumb releases run');
+});
+
+check('Section 4: two thumbs track independently; endStick releases that stick only', () => {
+  const t = createTouchInputState({ codesFor: touchCodesFor });
+  t.moveStick(1, 1, 0); // thumb A: east
+  t.moveStick(2, -1, 0); // thumb B: west
+  t.step();
+  assert.ok(t.isKeyDown('Right'));
+  assert.ok(t.isKeyDown('Left'));
+  t.endStick(1);
+  t.step();
+  assert.equal(t.isKeyDown('Right'), false);
+  assert.ok(t.isKeyDown('Left'), 'the other thumb keeps holding');
+  assert.equal(t.activeStickCount, 1);
+  t.endStick(2);
+  t.step();
+  assert.equal(t.isKeyDown('Left'), false);
+  assert.equal(t.activeStickCount, 0);
+});
+
+check('Section 4: the tool button rides Space through the injected codesFor (UseTool)', () => {
+  const t = createTouchInputState({ codesFor: touchCodesFor });
+  t.press('Space');
+  t.step();
+  assert.ok(t.wasKeyPressed('UseTool'), 'the work system polls UseTool and sees the touch press');
+  assert.ok(t.isKeyDown('UseTool'));
+  t.release('Space');
+  t.step();
+  assert.ok(t.wasKeyReleased('UseTool'));
+});
+
+check('Section 4: clearAll drops held state, edges and sticks without queueing release edges', () => {
+  const t = createTouchInputState({ codesFor: touchCodesFor });
+  t.moveStick(1, 0, 1); // holding Down
+  t.press('Space');
+  t.step();
+  assert.ok(t.isKeyDown('Down'));
+  t.clearAll();
+  t.step();
+  assert.equal(t.isKeyDown('Down'), false);
+  assert.equal(t.isKeyDown('Space'), false);
+  assert.equal(t.wasKeyReleased('Down'), false, 'no stale release edge survives the clear');
+  assert.equal(t.activeStickCount, 0);
+});
+
+check('Section 4: without an injected resolver, only raw codes resolve (Node default)', () => {
+  const t = createTouchInputState();
+  t.press('KeyW');
+  t.step();
+  assert.ok(t.isKeyDown('KeyW'));
+  assert.equal(t.isKeyDown('Up'), false, 'action names need the shell codesFor');
+});
+
+check('Section 4: the DOM overlay modules answer null under the headless document', () => {
+  assert.equal(typeof document, 'undefined', 'the headless suite runs without a document');
+  // Both constructors probe `document.body` and bail — the shell optional-chains every call.
+  assert.equal(createTouchControls({ touchInput: createTouchInputState() }), null);
+  assert.equal(createPauseOverlay({ engine: {} }), null);
+  // The tuning constants are exported for the browser verification and the consult pins.
+  assert.equal(TOUCH_STICK_RADIUS, 56);
+  assert.equal(TOUCH_LANTERN_HOLD_MS, 450);
+});
+
+// ---------------------------------------------------------------------------
+
+await Promise.all(pending);
+
+let failed = 0;
+for (const line of results) {
+  console.log(line);
+  if (line.startsWith('FAIL')) failed++;
+}
+console.log(`\n${results.length - failed}/${results.length} checks passed`);
+if (failed > 0) process.exit(1);

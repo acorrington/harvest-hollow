@@ -57,6 +57,10 @@ import { createNoticeBoardOverlay } from './render/NoticeBoardOverlay.js';
 // (`chooseEpilogue`, the auto-save) stays in game.js's callbacks; the card only presents.
 import { createEpilogueOverlay } from './render/EpilogueOverlay.js';
 import { createPrecipitationLayer } from './render/PrecipitationLayer.js';
+// Milestone 6 (Gate-1 Q2): the shell's Web Audio half — the graph that renders the rules
+// `js/audio/cueRules.js` owns. The manager never decides a cue; the shell asks the rules and the
+// manager sounds them. Node-safe by contract (the tests inject a recording backend).
+import { createAudioManager } from './audio/AudioManager.js';
 import { GameSession } from '../../engine/GameSession.js';
 import { SaveManager, createBrowserStorage } from '../../engine/SaveManager.js';
 import { SAVE_GAME_VERSION } from './ruleset/serializer.js';
@@ -77,6 +81,11 @@ import {
   LANTERN_MAX_FUEL, OIL_REFILL,
 } from '../../js/lighting/Lantern.js';
 import { seedStaticLight, placeLight, getSafetyState, lightsFor } from '../../js/lighting/LightRegistry.js';
+// Milestone 6 (Gate-1 Q2): the headless audio rules — the curfew bell's crossing edge and its
+// re-syncable latch, the dusk cricket ambient's window, and the Hollowed silence radius. Pure state
+// arithmetic: the shell feeds them the clock, the outdoors answer and the live-Hollowed distance,
+// and the `AudioManager` renders whatever comes back.
+import { curfewBellEdge, syncBellLatch, cricketAmbient } from '../../js/audio/cueRules.js';
 // Milestone 4: the headless monster layer — the AI tick loop (`tickMonsters`), the melee swing
 // resolver (`resolveMonsterSwing`, the single combat driver per Q-152), the two outdoor raid
 // archetypes the nightfall seam spawns, and the weapon-type table the sword wrapper replicates.
@@ -123,6 +132,14 @@ import { checkBeaconRecipe, relightBeacon, isBeaconLit } from '../../js/lighting
 // in the plan's own table, and the shell's watcher tile and melt radius read them from there.
 import { getNightSpawnPlan, NIGHT1_RAIL } from '../../js/monsters/nightSpawnPlan.js';
 import { canHarvestCrop, harvestBlockReason } from '../../js/crops/harvestGates.js';
+// Milestone 6: the touch layer — the pure virtual-code input state machine, the pointer-coarse
+// mode detector and the two DOM overlays (the control strip and the pause menu). All four are
+// Node-safe: the headless suites construct the machines directly, and the DOM modules answer
+// `null` without a `document.body`, so every call site below optional-chains.
+import { createTouchInputState } from './touch/touchInput.js';
+import { createTouchMode } from './touch/touchMode.js';
+import { createTouchControls } from './touch/TouchControls.js';
+import { createPauseOverlay } from './touch/PauseOverlay.js';
 
 // The Mine lobby's landing tile: the open tile under the entrance's U ladder, facing DOWN toward
 // the hall. Both warp legs use it — `KeyM` walking in and `tryInteract`'s entrance branch — so a
@@ -134,7 +151,16 @@ const MINE_LOBBY_LANDING = { key: 'Mine', x: 14, y: 3, facing: FACING.DOWN };
 // light, so the count and the spend read the id from one place.
 const TORCH_ITEM_ID = '(O)93';
 
-export function registerGame(engine) {
+/**
+ * @param {import('../../engine/GameEngine.js').GameEngine} engine the started engine
+ * @param {object} [options]
+ * @param {Record<string, HTMLImageElement | null> | null} [options.atlases=null] Milestone 6
+ *   Stage B: the loaded sprite-sheet bundle (main.js's auto-boot preloads it before calling
+ *   `startGame`). Threaded to the `SceneRenderer` and the debris badge; null keeps every painter
+ *   procedural — the headless suites call `registerGame` with one argument.
+ */
+export function registerGame(engine, options = {}) {
+  const atlases = options.atlases ?? null;
   // Milestone 3: the run boots in Autumn — the Hollow's short farming season. `GameLocation.season`
   // defaults to Spring, and `generate()`'s starter plot sows `SEED_FOR_TOOL.seeds` (the fall turnip,
   // '951') through `HoeDirt.plant`, which refuses an out-of-season seed — so the boot season lands on
@@ -166,6 +192,31 @@ export function registerGame(engine) {
   world.farmer = player;
   const particles = new Particles();
   const game = { engine, world, player, camera, particles };
+
+  // -------------------------------------------------------------------------
+  // Milestone 6 (Gate-1 Q1): ONE stable merged input view and ONE stable world context.
+  //
+  // The merged view shadows exactly the three polled key methods over the engine's own
+  // InputManager and ORs the touch state machine's virtual codes (KeyW/A/S/D, ShiftLeft,
+  // Space) into them; every other member (`mouseLeft*`, `mouse`, the pointer queues)
+  // chains through the prototype, so the farmer and the locations read ONE input surface
+  // whether the codes came from keys or thumbs. The identity never changes per frame —
+  // `Player.update` caches its farmer-input view per `context.input` identity, so a fresh
+  // object each tick would thrash that cache. `codesFor` is wrapped: the engine's method
+  // reads `this.codeToAction`, and the touch machine calls it unbound.
+  // -------------------------------------------------------------------------
+  const touchInput = createTouchInputState({
+    codesFor: (nameOrCode) => engine.input.codesFor(nameOrCode),
+  });
+  const mergedInput = Object.create(engine.input);
+  mergedInput.isKeyDown = (nameOrCode) =>
+    engine.input.isKeyDown(nameOrCode) || touchInput.isKeyDown(nameOrCode);
+  mergedInput.wasKeyPressed = (nameOrCode) =>
+    engine.input.wasKeyPressed(nameOrCode) || touchInput.wasKeyPressed(nameOrCode);
+  mergedInput.wasKeyReleased = (nameOrCode) =>
+    engine.input.wasKeyReleased(nameOrCode) || touchInput.wasKeyReleased(nameOrCode);
+  /** Stable context for the world tick: the engine with `input` shadowed by the merged view. */
+  const worldContext = Object.create(engine, { input: { value: mergedInput, enumerable: true } });
 
   // -------------------------------------------------------------------------
   // Shell layer (demo-shell skill): the headless `GameSession` command facade and the Debug
@@ -447,9 +498,15 @@ export function registerGame(engine) {
   const farmUpdate = world.update; // the prototype tick, captured before the rebind below
   world.update = (dt, eng) => {
     const loc = session.activeLocation ?? world;
+    // Milestone 6 (Gate-1 Q1): the engine ticks with itself, but the location's tick — and
+    // through it the farmer's per-identity farmer-input cache — reads the STABLE merged
+    // context: the merged input view plus every engine member chained off the prototype.
+    // Zero per-frame allocations; a foreign context (a test harness driving the rebind
+    // directly) passes through untouched.
+    const context = eng === engine ? worldContext : eng;
     // Farm arm: the captured prototype tick on the farm instance — exactly the tick the engine has
     // always run, so farm behaviour does not move. Otherwise: the active location's own tick.
-    return loc === world ? farmUpdate.call(world, dt, eng) : loc.update(dt, eng);
+    return loc === world ? farmUpdate.call(world, dt, context) : loc.update(dt, context);
   };
   engine.addSystem(world, 10);
 
@@ -499,6 +556,12 @@ export function registerGame(engine) {
       // its `close()` releases the `'epilogue'` pause reason. The `epilogueOpen` transient clears
       // with the other shell flags below.
       epilogueOverlay?.close();
+      // Milestone 6: the DOM pause menu closes like the rest (its `close()` resumes
+      // 'menu' — the line below stays as the belt-and-braces resume for a menu that
+      // closed without one), and the strip suspends: a load can land while a thumb
+      // still holds a direction, and a stale edge must never survive the import.
+      pauseOverlay?.close();
+      touchControls?.suspend();
       if (state.screen === 'title') {
         state.screen = 'playing';
         state.swallowUsePress = true;
@@ -527,6 +590,11 @@ export function registerGame(engine) {
       // Milestone 2: re-sync the phase edge-detector off the restored clock so the load never rings a
       // bell the farmer was already under, and drop the curfew toast latch (a fresh location).
       state.phase = phaseAt(world.clock);
+      // Milestone 6 (Gate-1 Q6): the bell latch re-syncs off the RESTORED clock — an evening load
+      // lands with the day's bell already closed (no phantom toll), a dawn load re-arms it. The
+      // prev-minute edge reseeds with it so the first tick never reads a fake crossing.
+      state.audioBellRungToday = syncBellLatch(world.clock);
+      state.audioPrevMinute = world.clock;
       state.refusedToastKey = null;
       // Milestone 4: the fail-state transients never serialize — a stale `pendingFail` latch
       // would block the next real fail through its never-double guard, and the resist-toast
@@ -564,6 +632,15 @@ export function registerGame(engine) {
       // stale monsters. The raid tag clears them; the mine's band monsters carry no tag.
       despawnNightThreats();
       toast('Save loaded.');
+      return;
+    }
+    if (event.type === 'DAY_ADVANCED') {
+      // Milestone 6 (Gate-1 Q2): the dawn burnout cue — `torchesBurned` rides the event from the
+      // ruleset's ADVANCE_DAY (the light registry's own count; wards and statics never decay). Zero
+      // is the quiet common case: no torches placed, or none due to burn out tonight. The latch
+      // re-sync is NOT here: both ADVANCE_DAY paths reset the clock AFTER the dispatch (sleep's
+      // morning callback, KeyR), and those sites re-sync off the fresh dawn minute.
+      if (event.torchesBurned > 0) audio.cue('torchBurnout');
       return;
     }
     if (event.type === 'WARP_REFUSED') {
@@ -677,6 +754,12 @@ export function registerGame(engine) {
     // counter itself is runtime-only: KeyR and a load reset it (the shaft cache rebuilds and the
     // guardians stand alive again; a save that already won keeps the persisted flag regardless).
     f15GuardiansDown: 0,
+    // Milestone 6 (Gate-1 Q2/Q6): the curfew bell's once-a-day latch and the prev-minute edge the
+    // crossing test reads. Runtime-only like `phase` — SNAPSHOT_IMPORTED re-syncs both off the
+    // restored clock (an 8 PM load never phantom-tolls), dawn re-arms them (beginSleep + KeyR), and
+    // the seed is the boot clock (dawn), so the first tick's edge compares dawn -> dawn.
+    audioBellRungToday: false,
+    audioPrevMinute: DAY_START_MINUTE,
   };
 
   camera.snapTo(player, engine.view);
@@ -717,6 +800,15 @@ export function registerGame(engine) {
     state.toastLife = 2.6;
   };
 
+  // Milestone 6 (Gate-1 Q2/Q3): the shell's audio manager. The manager never decides a cue — the
+  // shell asks `js/audio/cueRules.js` and the manager renders the answer. Mute is session-only (the
+  // serializer never sees it); the first title gesture unlocks it (the title keydown/pointerdown
+  // arms below, plus the manager's own capturing fallback for iOS). An unknown cue name is a shell
+  // bug: it toasts, never crashes.
+  const audio = createAudioManager({
+    onUnknownCue: (name) => toast(`Audio: unknown cue '${name}'.`),
+  });
+
   // Phase 11.5: the debris pickup toast — the shell's stand-in for the source's coin-sound-and-message
   // feedback on a collected chunk (Debris.cs L783-794, unported). `Debris.updateChunks` calls the
   // location's duck-typed hook after a successful collect (Debris.js L693), passing the pre-collect
@@ -731,6 +823,9 @@ export function registerGame(engine) {
   const onDebrisCollected = (item, _farmer, debris, stack) => {
     const qualified = item?.qualifiedItemId ?? debris?.itemId;
     const name = item?.name ?? DROP_CATALOG[qualified]?.name ?? 'something';
+    // Milestone 6 (Gate-1 Q2): the pickup cue — the one point every collect routes through
+    // (`Debris.updateChunks` calls this hook for resource AND item debris alike).
+    audio.cue('pickup');
     toast(`Picked up ${stack ?? item?.stack ?? 1}x ${name}.`);
   };
   world.createDebrisItem = createDebrisItem;
@@ -878,6 +973,11 @@ export function registerGame(engine) {
     // an open card would swallow the title's keys. Its own `close()` is the idempotent no-op if
     // the card was never up.
     epilogueOverlay?.close();
+    // Milestone 6: the DOM pause menu closes like the rest — its `close()` is the
+    // idempotent no-op if it was never up — and the touch strip hides with the card:
+    // it owns the play screen, and the title owns this one.
+    pauseOverlay?.close();
+    touchControls?.hide();
     engine.pause('title');
     return true;
   };
@@ -897,6 +997,11 @@ export function registerGame(engine) {
     const resumed = session.state.progression;
     if (resumed?.gameWon === true) resumed.endlessMode = true;
     state.screen = 'playing';
+    // Milestone 6 (Gate-1 Q7): the strip rises with the card on touch devices — the
+    // title tap that lifted the card may have flipped the mode on the way in (the
+    // capture-phase pointerdown lands before this runs), and the mode-change callback
+    // deliberately keeps the strip down under the title card.
+    if (touchMode.isTouch) touchControls?.show();
     state.swallowUsePress = true;
     engine.resume('title');
     // The phase ladder is `Game1`'s: boot and `ExitToTitle` are `titleScreenGameMode` 0 (Game1.cs L300,
@@ -946,6 +1051,10 @@ export function registerGame(engine) {
 
   engine.input.addKeyListener((event) => {
     if (state.screen !== 'title') return false;
+    // Milestone 6 (Gate-1 Q7): the title card's keydown is a first gesture — unlock audio here.
+    // Idempotent: the manager ignores later calls, and its own capturing window listener is the
+    // iOS fallback for gestures this path never sees.
+    audio.unlock();
     if (event.code === 'KeyC') {
       // Phase 15: Continue — load the sleep auto-save when one exists. The manager's read is
       // read-only and migrating; `importSnapshot` validates before mutating and emits
@@ -1004,7 +1113,19 @@ export function registerGame(engine) {
     else if (added > 0) toast('Streetlamps sputter alight — the road to the crossroads holds the dark back.');
   }
 
-  const dialogueOverlay = createDialogueOverlay({ engine, session });
+  // Milestone 6 (Gate-1 blocker 4): the dialogue card's "Browse shop" button is the touch
+  // player's path to the townsfolk counters — the same counter KeyV opens (the shell's twin
+  // of `browseShopNearby`, defined with the touch block below). The closure runs at click
+  // time, long after `npcShopOverlay` on the next line is initialized, so the declaration
+  // order is TDZ-safe; a locked-door knock never shows the button (the overlay gates it).
+  const dialogueOverlay = createDialogueOverlay({
+    engine,
+    session,
+    onBrowseShop: (npcId) => npcShopOverlay?.open(npcId),
+    // Gate-2 blocker 3: Gideon's card carries the touch twin of KeyB — the named helper
+    // below (a hoisted function declaration, so the closure is safe at click time).
+    onOpenForge: () => openForge(),
+  });
   const npcShopOverlay = createNpcShopOverlay({ engine, session, toast });
   const noticeBoardOverlay = createNoticeBoardOverlay({ engine, session, toast, onPerk });
   // Milestone 5: the win's epilogue/credits card — created BEFORE the hotkey listener like the rest,
@@ -1038,13 +1159,285 @@ export function registerGame(engine) {
     onReturnToTitle: () => showTitle(),
   });
 
+  // -------------------------------------------------------------------------
+  // Milestone 6 (Gate-1 Q1/Q3/Q7): the touch layer — the DOM control strip, the
+  // pointer-coarse mode detector and the DOM pause menu. Created AFTER every
+  // sub-modal overlay (the pause menu's key listener must fold after theirs) and
+  // BEFORE the hotkey listener below (Escape/KeyP opens the menu).
+  //
+  // The named helpers are hoisted function declarations: the touch actions object,
+  // the hotkey arms and the pause menu's deps all reference them, and every call
+  // happens at runtime — long after the closure's consts are initialized. Headless:
+  // each DOM factory answers `null` without a `document.body`, and every call site
+  // optional-chains.
+  // -------------------------------------------------------------------------
+
+  /**
+   * The hotbar slot selection — the ONE seam Digit1-8, the MouseWheel cycle and the
+   * DOM strip's 44px slot taps all drive (Gate-1 Q4). The `usingTool` guard is the
+   * source's `!player.UsingTool` gate (Game1.cs L13007): a swing in flight keeps its
+   * hand. Answers whether the press landed (the digit arm consumes the press either
+   * way; the strip just dims while the guard holds).
+   */
+  function selectHotbarSlot(index) {
+    if (player.usingTool) return false;
+    // `selectSlot` writes both halves — `player.tool` stays the slot name for the six
+    // tool slots, `Farmer.currentTool` is what a swing actually runs (null for an item
+    // slot, which the press branch uses instantly instead).
+    const held = player.selectSlot(index);
+    // The toast names what the slot holds: a tool slot reads {@link TOOLS} through
+    // `player.tool` (guarded — a corrupt chip name falls back to the held tool's own
+    // name), an item slot reads the item's own name.
+    if (held == null) toast('That slot is empty.');
+    else if (held instanceof Tool) toast(`Holding the ${TOOLS[player.tool]?.name ?? held.name}.`); // audit-ignore-instanceof: host-side slot dispatch on the ported Tool class — tool vs item naming, not cross-port coupling
+    else toast(`Holding ${held.name}.`);
+    return true;
+  }
+
+  /**
+   * The touch Secondary Interact — Gate-1 Q1's verbatim ruling:
+   * `tryInteract(null) || (loc === world && tryHarvest(null))`. The X/E arm's lookup
+   * plus the press branch's harvest-first half, both aimed by facing (a null `aim`
+   * routes `interactPixel`/`getToolLocation` to the facing offset — the same answer a
+   * keyboard press gets with the pointer outside). The button never synthesizes a
+   * KeyboardEvent; it calls this directly.
+   */
+  function interact() {
+    if (player.usingTool) return;
+    const loc = session.activeLocation ?? world;
+    if (tryInteract(null)) return;
+    if (loc === world) tryHarvest(null);
+  }
+
+  /** The lantern latch — the KeyF arm's body, verbatim. Answers whether it landed (headless: false). */
+  function lanternToggle() {
+    if (state.sleeping || state.fadeTarget !== 0) return true;
+    const lantern = session.state.night?.lantern;
+    if (!lantern) return false;
+    const on = toggleLantern(lantern);
+    toast(
+      on
+        ? lantern.fuel <= 0
+          ? 'The lantern sputters — an empty stub of a light.'
+          : 'Lantern lit.'
+        : 'Lantern snuffed.',
+    );
+    return true;
+  }
+
+  /** The flask pour — the KeyO arm's body, verbatim. Answers whether it landed (headless: false). */
+  function lanternOil() {
+    if (state.sleeping || state.fadeTarget !== 0) return true;
+    const lantern = session.state.night?.lantern;
+    if (!lantern) return false;
+    if (lantern.fuel >= LANTERN_MAX_FUEL) {
+      toast('The lantern is already full.');
+      return true;
+    }
+    if (countStacks(player.items, LANTERN_OIL.qualifiedItemId) <= 0) {
+      toast('No lantern oil in the pack — the forge sells flasks (B).');
+      return true;
+    }
+    consumeStacks(player.items, LANTERN_OIL.qualifiedItemId, 1);
+    const result = refillLantern(lantern, OIL_REFILL);
+    toast(`Lantern oil poured — +${Math.round(result.added)}% fuel.`);
+    return true;
+  }
+
+  /**
+   * The NPC counter browse — the KeyV polling arm's body (Gate-1 blocker 4: touch
+   * players get a path to the townsfolk shops). `aim` is the work system's cursor
+   * pixel or null (touch -> the facing tile); the `usingTool` gate matches the arm.
+   */
+  function browseShopNearby(aim) {
+    if (player.usingTool) return;
+    const loc = session.activeLocation ?? world;
+    const browse = interactPixel(aim, loc);
+    const npc = npcNearTile(loc, Math.trunc(browse.x / loc.tileSize), Math.trunc(browse.y / loc.tileSize));
+    if (npc != null && npcShopOverlay != null) npcShopOverlay.open(npc.npcId);
+    else toast('No one here will trade with you.');
+  }
+
+  /** Gideon's Forge — the KeyB arm's body. Answers whether it landed (headless: false). */
+  function openForge() {
+    if (state.sleeping || state.fadeTarget !== 0) return true;
+    if (!shopOverlay) return false;
+    shopOverlay.open();
+    return true;
+  }
+
+  /** The Save/Load menu — the F5 arm's body (a button click carries no default to prevent). */
+  function openSaveLoad() {
+    if (state.sleeping || state.fadeTarget !== 0) return true;
+    if (!saveOverlay) return false;
+    saveOverlay.open();
+    return true;
+  }
+
+  /** Torch craft — the KeyC arm's body: {@link tryCraft} behind the same `canMove` gate. */
+  function craftTorch() {
+    if (player.canMove) tryCraft();
+  }
+
+  /**
+   * The session-only mute — the F8 arm's body AND the strip's MUTE button. Gate-2 blocker 4:
+   * BOTH labels flip here — the pause menu's row through its `setMuted`, the touch strip's
+   * top-right button MUTE/SOUND through its own `setMuted`; the serializer never sees the flag
+   * (v5 stays).
+   */
+  function toggleMute() {
+    audio.setMuted(!audio.muted);
+    pauseOverlay?.setMuted(audio.muted);
+    touchControls?.setMuted(audio.muted);
+    toast(audio.muted ? 'Muted.' : 'Sound on.');
+  }
+
+  /**
+   * The DOM strip's hotbar read — the canvas row's read exactly (Gate-1 Q4): the six
+   * tool slots carry their {@link TOOLS} chip colour, keyed by the slot's OWN name;
+   * item slots carry letter + stack. A pure per-call snapshot — the dirty-signature
+   * sync lives in the overlay, never a per-frame innerHTML.
+   */
+  const readHotbar = () => {
+    const slots = player.items?.items ?? [];
+    const out = [];
+    for (let i = 0; i < 8; i++) {
+      const slot = slots[i] ?? null;
+      if (slot == null) {
+        out.push(null);
+        continue;
+      }
+      const toolChip = i < TOOL_ORDER.length ? TOOLS[TOOL_ORDER[i]] : null;
+      if (slot instanceof Tool && toolChip != null) { // audit-ignore-instanceof: host-side hotbar snapshot on the ported Tool class — swatch vs item letter, not cross-port coupling
+        out.push({ name: slot.name, stack: 1, color: toolChip.color });
+      } else {
+        out.push({ name: slot.name ?? '?', stack: slot.stack ?? 1 });
+      }
+    }
+    return { slots: out, selected: player.currentToolIndex, usingTool: player.usingTool === true };
+  };
+
+  /** The lantern ring read — the persisted tank (`session.state.night.lantern`) + carried oil flasks. */
+  const readLantern = () => {
+    const lantern = session.state.night?.lantern;
+    return {
+      fuel: lantern?.fuel ?? 0,
+      isOn: lantern?.isOn === true,
+      oil: countStacks(player.items, LANTERN_OIL.qualifiedItemId),
+    };
+  };
+
+  // The strip is created BEFORE the mode detector on purpose: `applyTouchMode` — the boot
+  // application below AND every transition callback — reaches `touchControls`, so the strip
+  // must exist when the detector runs. (The detector itself never calls back at construction:
+  // `createTouchMode`'s contract fires `onModeChange` only on TRANSITIONS.)
+  const touchControls = createTouchControls({
+    touchInput,
+    actions: {
+      // Hotkey-shaped buttons call the named shell helpers directly (Gate-1 Q1: never
+      // synthesize a KeyboardEvent — the raw listener's swallow semantics are the
+      // keyboard's own, and a synthetic event would skip them).
+      selectSlot: (index) => selectHotbarSlot(index),
+      interact: () => interact(),
+      lanternToggle: () => lanternToggle(),
+      lanternOil: () => lanternOil(),
+      pause: () => pauseOverlay?.open(),
+      save: () => openSaveLoad(),
+      craft: () => craftTorch(),
+      muteToggle: () => toggleMute(),
+    },
+    readHotbar,
+    readLantern,
+  });
+
+  /**
+   * The shell half of the mode flip (Gate-1 Q7): `data-input="touch"` hides the
+   * keyboard-chrome footer (index.html's rule), which changes the window metrics —
+   * hence the immediate `resize()` + viewport re-sync. The strip shows only over the
+   * live farm; the title card owns the screen until `startPlaying`. Runs at boot from
+   * the explicit application after `touchMode.attach()` (the detector's contract: no
+   * callback at construction) and on every transition, so it may run while the engine
+   * is paused under `'title'` — `syncViewport` keeps the culled ground honest through
+   * the pause the same way the zoom keys do.
+   */
+  function applyTouchMode(mode) {
+    if (typeof document === 'undefined' || !document.documentElement) return;
+    const touch = mode === 'touch';
+    document.documentElement.dataset.input = touch ? 'touch' : 'fine';
+    if (touchControls != null) {
+      if (touch && state.screen !== 'title') touchControls.show();
+      else if (!touch) touchControls.hide();
+    }
+    engine.resize();
+    syncViewport(engine);
+  }
+
+  const touchMode = createTouchMode({ onModeChange: applyTouchMode });
+  touchMode.attach();
+  // touchMode's contract: `onModeChange` fires only on TRANSITIONS, never at boot — the shell
+  // applies the boot decision itself. Without this line a true coarse-pointer phone boots with
+  // `data-input` unset (the keyboard footer stands, the grid keeps its row) until the first
+  // pointerdown flips the mode. Found live in M6 browser verification.
+  applyTouchMode(touchMode.mode);
+
+  // Milestone 6 (Gate-1 Q3): the DOM pause menu — created after every sub-modal
+  // listener (its own Escape listener must fold after theirs: while the menu is up it
+  // swallows everything, so the hotkey fold never sees keys behind it) and before the
+  // hotkey listener below. `engine.pause('menu')` is the menu's own hold; the strip's
+  // Mute/SAVE/CRAFT rows run the same named helpers the hotkeys drive.
+  const pauseOverlay = createPauseOverlay({
+    engine,
+    onSaveLoad: () => openSaveLoad(),
+    onCraftTorch: () => craftTorch(),
+    onMuteToggle: () => toggleMute(),
+    onTitle: () => showTitle(),
+  });
+
+  // The touch drain system — order -10, BEFORE world@10 and work@15: the arrival-ordered
+  // queue drains into exactly-one-tick edges before the farmer polls directions through
+  // the merged view and before the work system folds the tool button (Gate-1 Q1). A
+  // tap (down+up inside one tick) yields BOTH edges here, so a single thumb tap swings
+  // once; a hold charges through `isKeyDown('Space')` in the work system's `held` read.
+  engine.addSystem(
+    {
+      id: 'touch',
+      update() {
+        touchControls?.step();
+      },
+    },
+    -10,
+  );
+
+  // Any pause drops the thumb state AND dims the strip: every overlay — the pause menu,
+  // a dialogue, a shop counter, the save menu, a prompt, the epilogue — holds the engine
+  // paused, so the strip stops answering pointers behind all of them. `setEnabled(false)`
+  // clears the sticks (mirrors `InputManager.clearAllStates`) and sets
+  // `pointer-events: none` on every control, so nothing keeps walking — or tapping —
+  // behind a card. Blur and visibilitychange self-wire inside the overlay; the engine
+  // pause is the one seam the shell wires.
+  engine.on('pause', () => {
+    touchControls?.setEnabled(false);
+  });
+
+  // The re-enable seam: ANY resume that leaves the engine running restores the strip.
+  // The dialogue card is the one overlay whose root is `pointerEvents: 'none'` — the
+  // shell dims it explicitly at both open sites too (the TouchControls contract's MUST),
+  // and every close path (its own key listener, the title's close list, SNAPSHOT_IMPORTED)
+  // resumes the engine, so this listener is the single place all of them fold through.
+  engine.on('resume', () => {
+    if (!engine.paused) touchControls?.setEnabled(true);
+  });
+
   if (engine.canvas && typeof engine.canvas.addEventListener === 'function') {
     // `pointerdown`, not `click`: the click event arrives after the pointerup, which the engine has
     // already turned into a tool release, so waiting for it would start the game one frame late and
     // leave the release half of the press to confuse the first swing. Only the primary button starts it —
     // a right-click is a cancel everywhere else in this project, and should not mean "new game".
     engine.canvas.addEventListener('pointerdown', (event) => {
-      if (state.screen === 'title' && (event.button ?? 0) === 0) startPlaying();
+      if (state.screen !== 'title') return;
+      // Milestone 6 (Gate-1 Q7): the title card's click unlocks audio too — not only the key path.
+      audio.unlock();
+      if ((event.button ?? 0) === 0) startPlaying();
     });
   }
 
@@ -1075,6 +1468,25 @@ export function registerGame(engine) {
    */
   function isDarkLocation(key) {
     return key === 'Mine' || /^UndergroundMine\d+$/.test(key);
+  }
+
+  /**
+   * Milestone 6 (Gate-1 Q6): the tile distance to the nearest LIVE Hollowed in `loc` — the cricket
+   * ambient's silence input. Live means `isMonster`, archetype `hollowed` and health above zero; the
+   * scan naturally includes the Night-1 rail watcher (scripted and dormant — excluded from the AI
+   * feed, but a Hollowed standing near the porch is exactly what the hush is for). Euclidean tile
+   * distance from the farmer's tile point; null when nothing live stands in the location.
+   * @param {object} loc the active location
+   * @returns {number|null}
+   */
+  function nearestLiveHollowedTiles(loc) {
+    let best = null;
+    for (const c of loc.characters) {
+      if (c.isMonster !== true || c.archetype !== 'hollowed' || !(c.health > 0)) continue;
+      const d = Math.hypot(c.tilePoint.x - player.tilePoint.x, c.tilePoint.y - player.tilePoint.y);
+      if (best === null || d < best) best = d;
+    }
+    return best;
   }
 
   // -------------------------------------------------------------------------
@@ -1136,6 +1548,10 @@ export function registerGame(engine) {
       // The sweep: the resolver's, with the warded flag and the hit collector. The drops shed
       // through the location's `spawnObjectDebris` (every registered location carries it).
       const report = resolveMonsterSwing(location, weapon, who, { x, y, facingDirection });
+      // Milestone 6 (Gate-1 Q2): the slash sounds on EVERY swing — hit or miss — so the cue rides
+      // the resolver call itself; the swords publish no `toolActionResult`, so the work system's
+      // impact dispatch never sees them and this is the one slash point.
+      audio.cue('slash');
       // Shell feedback — particles, shake, and the two lines the player needs. Nothing here
       // changes a monster's state; the report is the read-only answer the sweep already gave.
       if (report.killed.length > 0) {
@@ -1365,6 +1781,8 @@ export function registerGame(engine) {
     const cy = event.tile.y * loc.tileSize + loc.tileSize / 2;
     if (event.type === 'torchSnuffed') {
       particles.burst(cx, cy, COLORS.torchAsh, 8, 32);
+      audio.cue('torchSnuff'); // Gate-2 blocker 2: the snuff cue — the manager implements it; the
+      // DAY_ADVANCED burnout cue (its twin) was already wired, this event arm was not.
       toast('A torch was snuffed out — the dark took it.');
     } else if (event.type === 'cropBlighted') {
       particles.burst(cx, cy, COLORS.crawlerBody, 6, 30);
@@ -1391,17 +1809,35 @@ export function registerGame(engine) {
     switch (code) {
       case 'Escape':
       case 'KeyP': {
-        if (engine.paused) {
-          engine.resume('menu');
-          toast('Back to it.');
-        } else {
-          engine.pause('menu');
-          toast('Paused.');
+        // Milestone 6 (Gate-1 Q3): the pause menu is the DOM overlay — `open()` holds
+        // the engine paused under `'menu'` and the menu's own key listener (registered
+        // before this fold) takes Escape and swallows the rest while it is up, so this
+        // arm only ever runs with the menu CLOSED. The title card owns the screen:
+        // Escape there stays a no-op. Headless (no DOM — `pauseOverlay` is null): the
+        // raw engine pause is the fallback and the canvas PAUSED card is the menu.
+        if (state.screen === 'title') return true;
+        if (pauseOverlay == null) {
+          if (engine.paused) {
+            engine.resume('menu');
+            toast('Back to it.');
+          } else {
+            engine.pause('menu');
+            toast('Paused.');
+          }
+          return true;
         }
+        pauseOverlay.open();
         return true;
       }
       case 'F3': {
         engine.showFps = !engine.showFps;
+        return true;
+      }
+      case 'F8': {
+        // Milestone 6 (Gate-1 Q3): session-only mute — the named helper, shared with
+        // the pause menu's Mute row and the strip's MUTE button; the master gain ramps
+        // smoothly and the serializer never sees the flag (v5 stays).
+        toggleMute();
         return true;
       }
       case 'F2': {
@@ -1421,25 +1857,13 @@ export function registerGame(engine) {
       case 'Digit6':
       case 'Digit7':
       case 'Digit8': {
-        // `Game1.Update` gates its own tool switch on `!player.UsingTool` (Game1.cs L13007), and that is not
-        // decoration. `currentTool` is the object the swing in flight will run when its animation reaches the
-        // use frame, so changing the hand mid-swing would land a tool different from the one that started.
-        // `usingTool` covers both halves of a swing — the charge hold and the animation, which is where
-        // `useTool` is still holding it set for the recovery frames.
-        if (player.usingTool) return true;
-        // Milestone 3: the hotbar is the unified inventory's slots 0-7, so `selectSlot` writes both
-        // halves — `player.tool` stays the slot name for the six tool slots (the HUD chip and the
-        // tests read it), `Farmer.currentTool` is what a swing actually runs (null for an item slot,
-        // which the press branch uses instantly instead).
-        const index = Number(code.slice(-1)) - 1;
-        const held = player.selectSlot(index);
-        // The toast names what the slot holds: a tool slot reads {@link TOOLS} through `player.tool`
-        // (guarded — a corrupt chip name falls back to the held tool's own name), an item slot reads
-        // the item's own name (the `seeds` slot's `TOOLS` chip name is the slot's default, not what
-        // a swapped stack would say).
-        if (held == null) toast('That slot is empty.');
-        else if (held instanceof Tool) toast(`Holding the ${TOOLS[player.tool]?.name ?? held.name}.`); // audit-ignore-instanceof: host-side slot dispatch on the ported Tool class — tool vs item naming, not cross-port coupling
-        else toast(`Holding ${held.name}.`);
+        // `Game1.Update` gates its own tool switch on `!player.UsingTool` (Game1.cs
+        // L13007), and that is not decoration — `currentTool` is the object the swing
+        // in flight will run when its animation reaches the use frame, so changing the
+        // hand mid-swing would land a different tool. The shared helper carries the
+        // gate (the same one the MouseWheel cycle and the DOM strip's slot taps run),
+        // and the press is consumed either way so the polling Sets never see a digit.
+        selectHotbarSlot(Number(code.slice(-1)) - 1);
         return true;
       }
       case 'Minus':
@@ -1474,15 +1898,11 @@ export function registerGame(engine) {
         return true;
       }
       case 'KeyB': {
-        // Phase 14: the blacksmith's counter — the shell's seam for the unported shop menus, the
-        // furnace and the two-day tool upgrade. When the counter is open its own raw listener
-        // folds first and eats this key (closing itself), so this case only ever runs with the
-        // counter closed: `open()` is the whole action. The sleep guard matches KeyR/KeyM — the
-        // counter must not fade in over the night.
-        if (state.sleeping || state.fadeTarget !== 0) return true;
-        if (!shopOverlay) return false;
-        shopOverlay.open();
-        return true;
+        // Phase 14: the blacksmith's counter — the named helper (the strip's forge
+        // path and the pause menu share it). When the counter is open its own raw
+        // listener folds first and eats this key (closing itself), so this case only
+        // ever runs with the counter closed: `open()` is the whole action.
+        return openForge();
       }
       case 'F4': {
         // Flip the `Character.draw` overlay on: the filled box, the tile underfoot, and the tile
@@ -1617,6 +2037,10 @@ export function registerGame(engine) {
         // the OLD run's lamps off the stale bag.
         rebuildWorldLights();
         state.phase = phaseAt(world.clock);
+        // Milestone 6 (Gate-1 Q6): a fresh run's bell re-arms — the clock is dawn again, so the
+        // latch closes nowhere and the prev-minute edge starts clean.
+        state.audioBellRungToday = syncBellLatch(world.clock);
+        state.audioPrevMinute = world.clock;
         // Milestone 4: a fresh run has no raid — the night's party (if the reset lands mid-night)
         // leaves with the old run. The mine's band monsters carry no `outdoorRaid` tag and stay.
         despawnNightThreats();
@@ -1726,23 +2150,11 @@ export function registerGame(engine) {
         return true;
       }
       case 'KeyF': {
-        // Milestone 2: the lantern latch. `F` flips the lantern any time of day — night, the dark
-        // Mine, or high noon — and the persisted bag on `session.state.night.lantern` owns the
-        // result; the light layer and the Safe/Exposed badge read it on the next frame. Toggling on
-        // with empty fuel is allowed: the dim 1.0-tile aura is the empty state — it does not repel
-        // (`lanternRepels` decides that headless), so the badge reads Exposed without another light.
-        if (state.sleeping || state.fadeTarget !== 0) return true;
-        const lantern = session.state.night?.lantern;
-        if (!lantern) return false;
-        const on = toggleLantern(lantern);
-        toast(
-          on
-            ? lantern.fuel <= 0
-              ? 'The lantern sputters — an empty stub of a light.'
-              : 'Lantern lit.'
-            : 'Lantern snuffed.',
-        );
-        return true;
+        // Milestone 2: the lantern latch — the named helper (the strip's lantern
+        // tap runs the same seam): `F` flips the lantern any time of day, night, the
+        // dark Mine, or high noon, and the persisted bag on `session.state.night.lantern`
+        // owns the result.
+        return lanternToggle();
       }
       case 'KeyG': {
         // Milestone 2: plant a torch at the facing tile — the demo's one crafted placeable light
@@ -1799,25 +2211,10 @@ export function registerGame(engine) {
         return true;
       }
       case 'KeyO': {
-        // Milestone 2: pour the flask — spend a carried Lantern Oil (`(O)441`, the forge's supply
-        // row) for `OIL_REFILL` fuel, capped at the lantern's full tank. The full-tank refusal comes
-        // first so a poured flask is never wasted on a full lantern; the shop's `purchaseOil` is the
-        // only supply, and the lit Beacons are the free one.
-        if (state.sleeping || state.fadeTarget !== 0) return true;
-        const lantern = session.state.night?.lantern;
-        if (!lantern) return false;
-        if (lantern.fuel >= LANTERN_MAX_FUEL) {
-          toast('The lantern is already full.');
-          return true;
-        }
-        if (countStacks(player.items, LANTERN_OIL.qualifiedItemId) <= 0) {
-          toast('No lantern oil in the pack — the forge sells flasks (B).');
-          return true;
-        }
-        consumeStacks(player.items, LANTERN_OIL.qualifiedItemId, 1);
-        const result = refillLantern(lantern, OIL_REFILL);
-        toast(`Lantern oil poured — +${Math.round(result.added)}% fuel.`);
-        return true;
+        // Milestone 2: pour the flask — the named helper (the strip's long-press oil
+        // action runs the same seam): a carried Lantern Oil (`(O)441`, the forge's
+        // supply row) refills `OIL_REFILL` fuel, capped at the lantern's full tank.
+        return lanternOil();
       }
       default:
         return false;
@@ -1843,6 +2240,26 @@ export function registerGame(engine) {
       update(dt) {
         if (state.sleeping) return;
         world.clock += dt * minutesPerSecond;
+        // Milestone 6 (Gate-1 Q2/Q6): the curfew bell and the dusk cricket ambient ride the same
+        // clock tick. The bell's crossing edge closes the day's latch even when the farmer is
+        // indoors (the moment passed — it never re-rings on the way out) and tolls only outdoors;
+        // the cricket loop steers off the rules' answer — the shell scans the ACTIVE location's
+        // live Hollowed for the silence distance. Both are pure rule calls; the manager renders.
+        // The location question goes to the session's ACTIVE location — the farm stands in while
+        // nothing is active, the same read every other system makes.
+        const loc = session.activeLocation ?? world;
+        const minute = world.clock;
+        const outdoors = loc.isOutdoors === true && !isDarkLocation(session.activeLocationKey);
+        const bell = curfewBellEdge({
+          prevMinute: state.audioPrevMinute,
+          minute,
+          isOutdoors: outdoors,
+          bellRungToday: state.audioBellRungToday,
+        });
+        state.audioBellRungToday = bell.bellRungToday;
+        state.audioPrevMinute = minute;
+        if (bell.rung) audio.cue('curfewBell');
+        audio.setCricket(cricketAmbient({ minute, isOutdoors: outdoors, nearestHollowedTiles: nearestLiveHollowedTiles(loc) }));
         // Milestone 3: the townsfolk re-park off the fresh clock — four actors, four `routineAt`
         // lookups, no per-frame work worth skipping. The sleep path returns above and re-parks in
         // `beginSleep`'s morning callback instead.
@@ -1961,6 +2378,10 @@ export function registerGame(engine) {
             const land = () => dispatchWarp(warp);
             if (warp.fade) {
               state.fadeTarget = 1;
+              // Milestone 6 (Gate-1 Q2): the Highway Loop Warp's wind — the `fade: true` entries
+              // are the loop's own marker (schedule name 'hollow-loop'), so the whoosh rides the
+              // fade-out start, once per loop transition.
+              audio.cue('warpWhoosh');
               eng.schedule(
                 450,
                 () => {
@@ -2001,10 +2422,23 @@ export function registerGame(engine) {
         // between those two lines. `UseTool` resolves to Space *or* Left Mouse, so the button is tested by its
         // two members rather than by the action name, which would fire one click twice. The same reason the
         // movement poll reads the four direction keys individually.
-        let pressed = input.wasKeyPressed('Space') || input.mouseLeftPressed;
+        // Milestone 6 (Gate-1 Q1): the touch tool button folds in here by hand — this
+        // system reads the RAW engine input (the merged view serves the farmer's own
+        // update), and the Space members OR the virtual Space code the strip's button
+        // writes. The left-mouse members are desktop-only: touch mode drops them
+        // entirely, so a stale compatibility click can never swing for the thumb.
+        // (Fine mode: `touchInput` is empty — the strip is hidden and `hide()` cleared
+        // it — so the OR is a no-op there.)
+        const touch = touchMode.isTouch;
+        let pressed = input.wasKeyPressed('Space') || touchInput.wasKeyPressed('Space');
         let released =
-          input.wasKeyReleased('Space') || input.mouseLeftReleased;
-        let held = input.isKeyDown('Space') || input.mouseLeftDown;
+          input.wasKeyReleased('Space') || touchInput.wasKeyReleased('Space');
+        let held = input.isKeyDown('Space') || touchInput.isKeyDown('Space');
+        if (!touch) {
+          pressed = pressed || input.mouseLeftPressed;
+          released = released || input.mouseLeftReleased;
+          held = held || input.mouseLeftDown;
+        }
 
         // The frame the title card lifts, drop the use button once. A key that dismissed the card was consumed
         // by the raw listener and never reached the polling Sets, so it cannot reappear as a press; a *click*
@@ -2023,7 +2457,12 @@ export function registerGame(engine) {
         // otherwise. Raw pixels, deliberately — a swing's landing spot is decided by `getToolLocation`, which
         // needs the cursor itself to test the reach and the half-tile-underfoot rule, and passing a tile center
         // would make every click land exactly on a tile corner in the source's numbers.
-        const aim = input.mouse.inside ? camera.logicalToWorld(input.mouse.x, input.mouse.y) : null;
+        // Milestone 6 (Gate-1 Q1): touch aims by facing — `aim = null` routes
+        // `interactPixel`/`getToolLocation` to the facing tile, the same answer a
+        // keyboard press gets with the pointer outside; the thumb never hovers a cursor.
+        const aim = !touch && input.mouse.inside
+          ? camera.logicalToWorld(input.mouse.x, input.mouse.y)
+          : null;
 
         // The result channel is cleared before anything can run, so what is read below is always this frame's.
         // `Farmer.useTool` and `Farmer.toolAnimationDone` both publish there because a swing fired from an
@@ -2081,12 +2520,11 @@ export function registerGame(engine) {
         // polled (`InputManager._mouseEdge`: `wasKeyPressed('MouseWheel')` is true on any frame
         // that accumulated a wheel delta), and the direction is that frame's accumulated sign.
         // Same `usingTool` gate as the digits: a swing in flight keeps its hand.
-        if (input.wasKeyPressed('MouseWheel') && !player.usingTool) {
+        if (input.wasKeyPressed('MouseWheel')) {
           const dir = input.mouse.wheelDelta > 0 ? 1 : -1;
-          const held = player.selectSlot((player.currentToolIndex + dir + 8) % 8);
-          if (held == null) toast('That slot is empty.');
-          else if (held instanceof Tool) toast(`Holding the ${TOOLS[player.tool]?.name ?? held.name}.`); // audit-ignore-instanceof: host-side slot dispatch on the ported Tool class — tool vs item naming, not cross-port coupling
-          else toast(`Holding ${held.name}.`);
+          // The shared helper carries the `usingTool` gate and the toast — the same
+          // seam the Digit1-8 arm and the DOM strip's slot taps run (Gate-1 Q4).
+          selectHotbarSlot((player.currentToolIndex + dir + 8) % 8);
         }
 
         // Milestone 3: KeyV — browse the counter of a townsfolk standing within a tile. The raw
@@ -2094,14 +2532,12 @@ export function registerGame(engine) {
         // counter's own listener folds first while it is open, and the engine pause keeps this
         // system from running behind it. The dialogue card has no hand-off hook of its own — it
         // closes on Space/Esc first, then V opens the counter: the two presses are the handshake.
-        if (input.wasKeyPressed('KeyV') && !player.usingTool) {
-          // The same tile lookup the press reads ({@link interactPixel}): the cursor tile when the
-          // pointer is inside and in reach, else the facing/grab tile — so the counter opens for
-          // whoever stands at the tile the button actually means.
-          const browse = interactPixel(aim, loc);
-          const npc = npcNearTile(loc, Math.trunc(browse.x / loc.tileSize), Math.trunc(browse.y / loc.tileSize));
-          if (npc != null && npcShopOverlay != null) npcShopOverlay.open(npc.npcId);
-          else toast('No one here will trade with you.');
+        if (input.wasKeyPressed('KeyV')) {
+          // The named helper — the touch strip's browse path runs the same seam (Gate-1
+          // blocker 4), and the `usingTool` gate lives inside it. The tile lookup is the
+          // press's own ({@link interactPixel}): the cursor tile when the pointer is
+          // inside and in reach, else the facing/grab tile.
+          browseShopNearby(aim);
         }
 
         // ------------------------------------------------------------- the craft button
@@ -2129,14 +2565,30 @@ export function registerGame(engine) {
         player.tickToolSwing(dtMs);
 
         if (player.toolActionResult) {
+          // Milestone 6 (Gate-1 Q2): the tool-impact cues read the swing result's own hit fields —
+          // one dispatch point, the result's shape decides the sound. A hoe that turned dirt is
+          // `till`; an axe that met wood is `chop`; a pick that met stone, ore or an object is
+          // `clink`. Seeds, the can and a swing at nothing carry no cue (the vocabulary names
+          // none), and the sword publishes no result — its slash rides the combat driver below.
+          const swingResult = player.toolActionResult;
+          if ((swingResult.tilled?.length ?? 0) > 0 || swingResult.dirtHoed > 0) audio.cue('till');
+          else if (swingResult.hitTree === true || swingResult.treeRemoved === true) audio.cue('chop');
+          else if (
+            swingResult.hitStone === true || swingResult.stoneBroken === true ||
+            swingResult.hitBoulder === true || swingResult.boulderBroken === true ||
+            swingResult.hitObject === true
+          ) audio.cue('clink');
           paintSwing(player.toolActionResult);
           player.toolActionResult = null; // consumed, so a long swing never paints the same hit twice
         }
 
         // Hover highlight, driven straight from the polled pointer. `logicalToWorld` hands back sim px,
         // so the tile math divides by `SIM_TILE` (Phase 11.0).
-        const point = camera.logicalToWorld(input.mouse.x, input.mouse.y);
-        const hovered = input.mouse.inside
+        // Milestone 6 (Gate-1 Q1): the thumb never hovers — touch mode pins the outline
+        // off-map (`tx/ty = -1` answers `state.hover.valid === false` through the
+        // existing formula), so no stale desktop cursor tile lingers under the strip.
+        const point = touch ? null : camera.logicalToWorld(input.mouse.x, input.mouse.y);
+        const hovered = point != null && input.mouse.inside
           ? { tx: Math.floor(point.x / SIM_TILE), ty: Math.floor(point.y / SIM_TILE) }
           : { tx: -1, ty: -1 };
         state.hover.tx = hovered.tx;
@@ -2696,6 +3148,12 @@ export function registerGame(engine) {
       ) {
         return true;
       }
+      // Milestone 6 (Gate-1 Q3): the dialogue card is the one overlay whose root is
+      // `pointerEvents: 'none'` — taps pass through it to whatever is underneath, so the
+      // strip dims and suspends while the card is up. The general resume listener by the
+      // touch block re-enables it on every close path (its own key listener, the title's
+      // close list, SNAPSHOT_IMPORTED all resume the engine, and `paused` is false after).
+      touchControls?.setEnabled(false);
       dialogueOverlay.open(npc.npcId, { lockedDoor: false, nearBeacon: beaconNear() });
       // Milestone 5: the talk persists `met` during `open`, so the beat cursor's met-halves
       // (beats 1 and 3) check right here — the cursor never skips, a stalled beat waits.
@@ -2725,13 +3183,18 @@ export function registerGame(engine) {
           // warp would earn. The knocker is whichever routine parks indoors there at this minute.
           const knocker = lockedDoorNpc(warp.key);
           if (knocker != null && dialogueOverlay != null && doorIsLocked(warp.key)) {
+            touchControls?.setEnabled(false); // Milestone 6: pointer-transparent card — dim the strip under it, same seam as the talk arm
             dialogueOverlay.open(knocker, { lockedDoor: true, nearBeacon: beaconNear() });
             tryBeats(); // Milestone 5: the knock persists `met` too — same cursor check as the talk arm
             return true;
           }
           // Milestone 2: the shared dispatch — a town door locked after 18:00 refuses (`WARP_REFUSED`,
           // the listener toasts once); the farmhouse door is never locked, so it always opens.
-          dispatchWarp(warp);
+          // Milestone 6 (Gate-1 Q2): the creak sounds on the ENTRY only — the knock arm above
+          // (locked + townsfolk behind) returns before here. Gate-2 nit 1: the cue waits for the
+          // dispatch's own answer, so a curfew refusal — which toasts `WARP_REFUSED` — does not
+          // creak a door that never opened.
+          if (dispatchWarp(warp)) audio.cue('doorCreak');
         }
         return true;
       }
@@ -3313,6 +3776,10 @@ export function registerGame(engine) {
         // read the night -> morning jump as a phase change.
         world.clock = DAY_START_MINUTE;
         state.phase = phaseAt(world.clock);
+        // Milestone 6 (Gate-1 Q6): dawn re-arms the bell latch — the new day's 18:00 crossing is
+        // still ahead, and the prev-minute edge starts at the fresh morning minute.
+        state.audioBellRungToday = syncBellLatch(world.clock);
+        state.audioPrevMinute = world.clock;
         // Milestone 4 (Q-154): the raid ends at dawn — every outdoor party leaves with the night.
         // The phase re-sync above means the time system's edge never sees night -> day, so this
         // callback is where the despawn lives (KeyR and SNAPSHOT_IMPORTED carry the same call).
@@ -3402,13 +3869,19 @@ export function registerGame(engine) {
   // -------------------------------------------------------------------------
 
   // Phase 3: the one host-side renderer for every location. Built once with the shell's fixed
-  // scale and the ruleset's theme; the 'world' layer below calls `renderLocation` per frame.
-  const sceneRenderer = new SceneRenderer({ pixelZoom: PIXEL_ZOOM, theme: stardewDemoRuleset.theme });
+  // scale and the ruleset's theme; the 'world' layer below calls `renderLocation` per frame. The
+  // Stage B bundle rides along (null = every painter stays procedural).
+  const sceneRenderer = new SceneRenderer({ pixelZoom: PIXEL_ZOOM, theme: stardewDemoRuleset.theme, atlases });
 
   // Phase 11.5: the debris describer. `describeDebris` is a method on the registry object literal, so
   // a bare reference passed as a callback would lose `this` — the wrapper keeps the binding in one
   // place and `paintDebris` stays a plain function of `(ctx, d, drawBadge, describe)`.
   const describeDebris = (qualified) => stardewDemoRuleset.theme.describeDebris(qualified);
+
+  // Milestone 6 Stage B: binds the sprite bundle into the badge funnel — `paintDebris` stays a
+  // plain function of `(ctx, d, drawBadge, describe)`, and the badge routes through the same one
+  // `drawEntity` every other entity draws through (null bundle = the registry's box badge).
+  const drawBadge = (c, descriptor, rect) => drawEntity(c, descriptor, rect, atlases);
 
   /**
    * The scene. `SceneRenderer` (engine/SceneRenderer.js) owns the order — ground, features, objects,
@@ -3441,7 +3914,7 @@ export function registerGame(engine) {
           paintProp,
           paintStoneObject,
           paintChest,
-          paintShippingBin: (c, bin) => paintShippingBin(c, bin, world.sharedShippingBin),
+          paintShippingBin: (c, bin, atlasesArg) => paintShippingBin(c, bin, world.sharedShippingBin, atlasesArg),
           paintResourceClump,
           paintTree,
           paintGrass,
@@ -3455,7 +3928,9 @@ export function registerGame(engine) {
         if (Array.isArray(loc.debris) && loc.debris.length > 0) {
           ctx.save();
           ctx.translate(-loc.viewport.x, -loc.viewport.y);
-          for (const d of loc.debris) paintDebris(ctx, d, drawEntity, describeDebris);
+          // Stage B: the badge funnel carries the bundle, so a debris chunk paints its item cell
+          // when the sheet is loaded and its registry badge otherwise (null bundle).
+          for (const d of loc.debris) paintDebris(ctx, d, drawBadge, describeDebris);
           ctx.restore();
         }
         ctx.restore();
@@ -3662,11 +4137,33 @@ export function registerGame(engine) {
         errands: session.state.errands,
         hint: 'Tend the hollow until the next bell.',
       }),
+      // Milestone 6 (Gate-1 Q4): the canvas hotbar row stands down in touch mode — the
+      // DOM strip owns the slots there (44px targets), and the HUD's toast rides higher
+      // so it never renders underneath the strip.
+      hideCanvasHotbar: () => touchMode.isTouch,
     }),
     30,
   );
 
-  engine.addDrawLayer(createOverlayLayer({ state }), 40);
+  // Milestone 6 (Gate-1 Q3): the canvas PAUSED card suppresses while ANY DOM overlay is
+  // up — every one of them pauses the engine, and the DOM card is the pause UI there.
+  // Headless: every optional-chain answers `undefined`, nothing suppresses, the old card
+  // stands — the headless fallback for the Escape arm above reads the same card.
+  engine.addDrawLayer(
+    createOverlayLayer({
+      state,
+      isOverlayOpen: () =>
+        pauseOverlay?.isOpen() === true ||
+        dialogueOverlay?.isOpen() === true ||
+        npcShopOverlay?.isOpen() === true ||
+        shopOverlay?.isOpen() === true ||
+        saveOverlay?.isOpen() === true ||
+        noticeBoardOverlay?.isOpen() === true ||
+        minePrompt?.isOpen() === true ||
+        epilogueOverlay?.isOpen() === true,
+    }),
+    40,
+  );
 
   engine.addDrawLayer(createTitleLayer({ world, session, state }), 50);
 
@@ -3681,6 +4178,7 @@ export function registerGame(engine) {
   game.noticeBoardOverlay = noticeBoardOverlay;
   game.epilogueOverlay = epilogueOverlay;
   game.saves = saves;
+  game.audio = audio;
   game.showTitle = showTitle;
   game.startPlaying = startPlaying;
   game.continueFromTitle = continueFromTitle;

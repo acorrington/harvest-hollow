@@ -102,6 +102,15 @@
         flex: 1 1 auto;
       }
 
+      /* Milestone 6 (Gate-1 Q7): on touch devices the keyboard-instruction footer is
+         dead weight — the DOM control strip owns the controls there, and the extra rows
+         steal vertical space from the play area. `touchMode.js` flips `data-input` on
+         <html> at boot and on every mode change; `applyTouchMode` re-syncs the viewport
+         immediately after, since the window metrics change the moment this applies. */
+      html[data-input="touch"] .chrome {
+        display: none;
+      }
+
       /* Shown until main.js sets <html data-booted>. Keeps a module/CORS failure
          explainable instead of a black rectangle. */
       #booting {

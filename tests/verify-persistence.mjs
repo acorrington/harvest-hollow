@@ -849,7 +849,7 @@ function bootGame() {
   const savedGetElementById = doc.getElementById;
   const savedDocumentElement = doc.documentElement;
   doc.getElementById = (id) => (id === 'game' ? canvas : null);
-  doc.documentElement = { setAttribute() {} };
+  doc.documentElement = { setAttribute() {}, dataset: {} };
   const game = mainModule.startGame({ canvas });
   const engine = game.engine;
   // startGame() started the loop before this check could claim it, so restart under this token.

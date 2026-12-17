@@ -10,13 +10,36 @@ import { MINE_TILE_SHEET_ID, LAYER } from '../../../js/constants.js';
 
 /**
  * Draws one entity descriptor (a theme registry entry) into a rect, by shape. The single funnel the
- * skill requires: a sprite pass later rewrites this function only.
+ * skill requires: a sprite pass rewrites this function only — Milestone 6 Stage B added the optional
+ * `atlases` branch, and nothing else about the call surface changed.
+ *
+ * The sprite branch is opt-in twice over: the descriptor must carry a `sprite:` frame AND the
+ * caller must pass the loaded bundle. With `atlases` null (every headless test, and the browser
+ * before the sheets settle) every descriptor draws its Stage A procedural shape — the draw-count
+ * floors the template tests pin stay green. A frame whose sheet failed to load (`atlases[sheet]`
+ * is null) also falls through to the procedural switch: per-sheet degradation, never a blank tile.
  * @param {CanvasRenderingContext2D} ctx
- * @param {{ label?: string, fill: string, stroke?: string, shape?: string }} descriptor
+ * @param {{ label?: string, fill: string, stroke?: string, shape?: string, sprite?: object }} descriptor
  * @param {{ x: number, y: number, width: number, height: number }} rect
+ * @param {Record<string, HTMLImageElement | null> | null} [atlases=null] the loaded sprite bundle
  */
-export function drawEntity(ctx, descriptor, rect) {
+export function drawEntity(ctx, descriptor, rect, atlases = null) {
   const { x, y, width: w, height: h } = rect;
+
+  // Stage B: the painted frame wins when the bundle has its sheet. Nearest-neighbour either way
+  // (the engine runs `imageSmoothing: false`, and the flag is restored here for direct callers).
+  const sprite = descriptor?.sprite;
+  if (sprite && atlases) {
+    const image = atlases[sprite.sheet];
+    if (image) {
+      const smoothing = ctx.imageSmoothingEnabled;
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(image, sprite.sx, sprite.sy, sprite.sw, sprite.sh, x, y, w, h);
+      ctx.imageSmoothingEnabled = smoothing;
+      return;
+    }
+  }
+
   const stroke = descriptor.stroke ?? '#000000';
   ctx.lineWidth = 1;
 
@@ -216,8 +239,10 @@ function tileBounds(map, viewport, size) {
  * @param {object} loc a `GameLocation` with a stub map attached (Mine / MineShaft)
  * @param {object} theme a theme registry (`describeTile` / `fallbackTile` / `wallTile`)
  * @param {{ x: number, y: number, width: number, height: number }} viewport world-pixel window
+ * @param {Record<string, HTMLImageElement | null> | null} [atlases=null] the Stage B bundle —
+ *   threaded to every {@link drawEntity} call; null keeps the whole walk procedural (the tests)
  */
-export function drawMineTiles(ctx, loc, theme, viewport) {
+export function drawMineTiles(ctx, loc, theme, viewport, atlases = null) {
   const map = loc.map;
   if (!map) return;
   const cell = loc.tileSize;
@@ -231,9 +256,9 @@ export function drawMineTiles(ctx, loc, theme, viewport) {
       // carries a sheet-less `block()` tile, void when it carries nothing at all.
       const backIndex = map.getTileIndexAt(x, y, LAYER.BACK, MINE_TILE_SHEET_ID);
       if (backIndex >= 0) {
-        drawEntity(ctx, theme.describeTile(backIndex) ?? theme.fallbackTile, rect);
+        drawEntity(ctx, theme.describeTile(backIndex) ?? theme.fallbackTile, rect, atlases);
       } else if (map.hasTileAt(x, y, LAYER.BACK)) {
-        drawEntity(ctx, theme.wallTile, rect);
+        drawEntity(ctx, theme.wallTile, rect, atlases);
       } else {
         continue; // void: nothing painted, not even floor
       }
@@ -243,7 +268,7 @@ export function drawMineTiles(ctx, loc, theme, viewport) {
       const buildIndex = map.getTileIndexAt(x, y, LAYER.BUILDINGS, MINE_TILE_SHEET_ID);
       if (buildIndex >= 0) {
         const descriptor = theme.describeTile(buildIndex);
-        if (descriptor) drawEntity(ctx, descriptor, rect);
+        if (descriptor) drawEntity(ctx, descriptor, rect, atlases);
       }
 
       // Front layer: over everything (drawMineGrid's layer order, the source's cart-above
@@ -251,7 +276,7 @@ export function drawMineTiles(ctx, loc, theme, viewport) {
       const frontIndex = map.getTileIndexAt(x, y, LAYER.FRONT, MINE_TILE_SHEET_ID);
       if (frontIndex >= 0) {
         const descriptor = theme.describeTile(frontIndex);
-        if (descriptor) drawEntity(ctx, descriptor, rect);
+        if (descriptor) drawEntity(ctx, descriptor, rect, atlases);
       }
     }
   }

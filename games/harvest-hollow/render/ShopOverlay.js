@@ -432,7 +432,10 @@ export function createShopOverlay({ engine, session, player, toast }) {
 
   const card = document.createElement('div');
   Object.assign(card.style, {
-    minWidth: '320px',
+    // Milestone 6 (blocker 3): narrow-portrait width — `min(max, 100vw - 32px)` keeps
+    // the card inside a 320px phone; the old hard minWidth overflowed it.
+    width: 'min(420px, calc(100vw - 32px))',
+    minWidth: '0',
     maxWidth: '420px',
     padding: '16px 18px',
     background: 'rgba(14,18,13,0.96)',
@@ -443,14 +446,41 @@ export function createShopOverlay({ engine, session, player, toast }) {
   });
   root.appendChild(card);
 
+  // Milestone 6 (blocker 3): the title row carries the >= 44 px X close button — the
+  // touch player's way out of the card (the keyboard paths below still work). The row
+  // takes over the title's old bottom margin.
+  const titleRow = document.createElement('div');
+  Object.assign(titleRow.style, {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '8px',
+    marginBottom: '4px',
+  });
   const title = document.createElement('div');
   Object.assign(title.style, {
     fontWeight: 'bold',
     letterSpacing: '1px',
-    marginBottom: '4px',
     color: '#f0e6d6',
   });
-  card.appendChild(title);
+  const closeX = document.createElement('button');
+  Object.assign(closeX.style, {
+    minWidth: '44px',
+    minHeight: '44px',
+    flexShrink: '0',
+    background: 'rgba(240,230,214,0.08)',
+    border: '1px solid rgba(240,230,214,0.25)',
+    borderRadius: '6px',
+    color: '#e8dcc4',
+    font: 'bold 16px ui-monospace, "Cascadia Mono", Consolas, monospace',
+    cursor: 'pointer',
+  });
+  closeX.textContent = 'X';
+  closeX.setAttribute('aria-label', 'Close');
+  closeX.addEventListener('click', close);
+  titleRow.appendChild(title);
+  titleRow.appendChild(closeX);
+  card.appendChild(titleRow);
 
   const purse = document.createElement('div');
   Object.assign(purse.style, {

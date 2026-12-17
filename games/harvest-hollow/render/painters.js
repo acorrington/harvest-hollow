@@ -17,6 +17,29 @@ import { BOULDER_INDEX } from '../../../js/terrain/ResourceClump.js';
 import { Crop } from '../../../js/crops/Crop.js';
 import { LEAFY_TREE, PINE_TREE, BUSH_STAGE, TREE_STAGE } from '../../../js/terrain/Tree.js';
 import { FACING_VECTOR } from '../world/Player.js';
+// Milestone 6 Stage B: the painted 16x16 cells. `spriteFrame` resolves a cell name to its sheet
+// rect straight from the layout table (no registry coupling — the painters name their own cells),
+// and `drawSpriteFrame` paints it nearest-neighbour, answering false when the sheet is missing so
+// the procedural stub below keeps running. Both are Node-safe; `atlases` defaults to null.
+import { spriteFrame } from '../ruleset/spriteLayout.js';
+import { drawSpriteFrame } from './spriteArt.js';
+
+/**
+ * The tool-swing badge: a short arc between the farmer and the worked tile, state in / pixels out
+ * (`farmer.swing` counts down in `Player.tick`). Painted over the body in BOTH the procedural and
+ * the Stage B sprite branch, so the swing feedback never depends on which art is loaded. `top` is
+ * the body's top edge in art px (the sprite branch passes the cell's top, the procedural branch its
+ * `PLAYER_ART_HEIGHT` row).
+ */
+function paintToolSwing(ctx, farmer, dir, top) {
+  if (farmer.swing <= 0) return;
+  const swing = 1 - farmer.swing / 0.18;
+  const reach = 9 + swing * 5;
+  ctx.fillStyle = TOOLS[farmer.tool].color;
+  ctx.fillRect(Math.round(dir.x * reach) - 2, Math.round(top + 7 + dir.y * reach) - 2, 4, 4);
+  ctx.fillStyle = '#8a6a3f';
+  ctx.fillRect(Math.round(dir.x * 4), Math.round(top + 6 + dir.y * 4), 2, 2);
+}
 
 /**
  * The placeholder farmer, painted at ART scale: the wrapper anchors at the feet point in sim px and
@@ -24,9 +47,14 @@ import { FACING_VECTOR } from '../world/Player.js';
  * sprites drawn at `pixelZoom = 4` over sim-scale bounding boxes (`Game1.cs` L101). The feet land on
  * the bounding box's bottom edge, straight from `Character.feetPoint`, so the shadow and the collision
  * box can never disagree.
+ *
+ * Milestone 6 Stage B: with the bundle loaded the farmer's painted cell (registry `characters` map)
+ * replaces the procedural body — the shadow and the tool swing stay, and the walk bob still lifts the
+ * sprite exactly as it lifts the body it replaces. `atlases` null keeps the Stage A stub (the tests).
  * @param {CanvasRenderingContext2D} ctx @param {Player} farmer
+ * @param {Record<string, HTMLImageElement | null> | null} [atlases=null] the Stage B bundle
  */
-function paintPlayerArt(ctx, farmer) {
+function paintPlayerArt(ctx, farmer, atlases = null) {
   const feet = farmer.feetPoint();
   const bob = farmer.isMoving() ? Math.round(Math.sin(farmer.walkPhase) * 1.5) : 0;
   const dir = FACING_VECTOR[farmer.facingDirection];
@@ -41,6 +69,15 @@ function paintPlayerArt(ctx, farmer) {
 
   ctx.fillStyle = 'rgba(0,0,0,0.28)';
   ctx.fillRect(x - 6, y - 2, 12, 3);
+
+  // Stage B: the cell's bottom sits on the feet (y = 0) and the bob lifts it with the body, so the
+  // sprite's top edge — the swing's anchor — is `y - 16 + bob`.
+  const sprite = spriteFrame('characters_npcs', 'farmer');
+  if (sprite && drawSpriteFrame(ctx, sprite, atlases, x - 8, y - 16 + bob)) {
+    paintToolSwing(ctx, farmer, dir, y - 16 + bob);
+    ctx.restore();
+    return;
+  }
 
   const top = y - PLAYER_ART_HEIGHT + bob;
   ctx.fillStyle = COLORS.playerPants;
@@ -65,14 +102,7 @@ function paintPlayerArt(ctx, farmer) {
   }
 
   // Tool swing: a short arc between the farmer and the worked tile.
-  if (farmer.swing > 0) {
-    const swing = 1 - farmer.swing / 0.18;
-    const reach = 9 + swing * 5;
-    ctx.fillStyle = TOOLS[farmer.tool].color;
-    ctx.fillRect(Math.round(x + dir.x * reach) - 2, Math.round(top + 7 + dir.y * reach) - 2, 4, 4);
-    ctx.fillStyle = '#8a6a3f';
-    ctx.fillRect(Math.round(x + dir.x * 4), Math.round(top + 6 + dir.y * 4), 2, 2);
-  }
+  paintToolSwing(ctx, farmer, dir, top);
 
   ctx.restore();
 }
@@ -90,9 +120,15 @@ function paintPlayerArt(ctx, farmer) {
  * palette and silhouette, and the untagged case keeps the Phase 13 slime blob (the seam is gone
  * from generated mines, but test rigs and any future untagged monster still paint). The bar sits
  * just above each silhouette's top so nothing overlaps.
+ *
+ * Milestone 6 Stage B: with the bundle loaded the archetype's painted cell (registry `monsters` map;
+ * an untagged monster maps to the slime) replaces the procedural body — the shadow above and the
+ * health bar below stay, and the bar parks just above the 16-px cell's top edge. `atlases` null
+ * keeps the Stage A stubs (the tests).
  * @param {CanvasRenderingContext2D} ctx @param {import('../../../js/characters/Monster.js').Monster} monster
+ * @param {Record<string, HTMLImageElement | null> | null} [atlases=null] the Stage B bundle
  */
-function paintMonsterArt(ctx, monster) {
+function paintMonsterArt(ctx, monster, atlases = null) {
   if (monster.isMonster !== true) return; // the nominal tag — the base Character answers false
   if (monster.health <= 0) return; // the dead are removed from `characters` by `onMonsterKilled`; never paint one
 
@@ -112,6 +148,20 @@ function paintMonsterArt(ctx, monster) {
   ctx.fillStyle = 'rgba(0,0,0,0.28)';
   if (floating) ctx.fillRect(-4, -2, 8, 3);
   else ctx.fillRect(-6, -2, 12, 3);
+
+  // Stage B: the cell's bottom edge (-2) meets the shadow's top edge, so the monster still stands
+  // on its shadow; the health bar parks 1 px above the cell's top (-18).
+  const sprite = spriteFrame('monsters_items', monster.archetype ?? 'slime');
+  if (sprite && drawSpriteFrame(ctx, sprite, atlases, -8, -18)) {
+    const max = monster.maxHealth > 0 ? monster.maxHealth : 1;
+    const frac = clamp01(monster.health / max);
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.fillRect(-8, -22, 16, 3);
+    ctx.fillStyle = COLORS.healthBar;
+    ctx.fillRect(-8, -22, Math.round(16 * frac), 3);
+    ctx.restore();
+    return;
+  }
 
   // `barTop`: where the health bar sits — just above the silhouette's tallest pixel.
   let barTop;
@@ -202,9 +252,14 @@ function paintMonsterArt(ctx, monster) {
  * as {@link paintMonsterArt}). Gated on the nominal `isNpc` tag, never `isMonster`: the townsfolk are
  * lean plain objects parked at their routine anchors, not ported `Character`s. One palette per portrait
  * id keeps all four townsfolk readable at a glance in the Crossroads crowd.
+ *
+ * Milestone 6 Stage B: with the bundle loaded the portrait's painted cell (registry `npcs` map)
+ * replaces the procedural villager; an unknown portrait answers `null` and keeps the palette stub.
+ * The shadow and the name tag stay either way. `atlases` null keeps the Stage A stub (the tests).
  * @param {CanvasRenderingContext2D} ctx @param {object} npc the shell's NpcActor (`npc.portrait`, `npc.name`)
+ * @param {Record<string, HTMLImageElement | null> | null} [atlases=null] the Stage B bundle
  */
-function paintNpcArt(ctx, npc) {
+function paintNpcArt(ctx, npc, atlases = null) {
   if (npc.isNpc !== true) return; // the nominal tag — only the shell's NpcActors carry it
 
   // Portrait palettes: shirt / hat / skin, one per townsfolk portrait id.
@@ -228,23 +283,30 @@ function paintNpcArt(ctx, npc) {
   // Shadow, then the villager: legs, torso, head, hat — the same ART-scale primitives as the farmer.
   ctx.fillStyle = 'rgba(0,0,0,0.28)';
   ctx.fillRect(-6, -2, 12, 3);
-  ctx.fillStyle = '#2f2a24'; // pants
-  ctx.fillRect(-4, -4, 3, 4);
-  ctx.fillRect(1, -4, 3, 4);
-  ctx.fillStyle = pal.shirt; // torso
-  ctx.fillRect(-5, -11, 10, 7);
-  ctx.fillStyle = pal.skin; // head
-  ctx.fillRect(-4, -16, 8, 5);
-  ctx.fillStyle = pal.hat; // hat brim + crown
-  ctx.fillRect(-6, -16, 12, 2);
-  ctx.fillRect(-4, -19, 8, 3);
 
-  // Eyes — a facing hint if the actor carries one, otherwise both eyes on.
-  ctx.fillStyle = '#2b2018';
-  ctx.fillRect(-3, -14, 2, 2);
-  ctx.fillRect(1, -14, 2, 2);
+  // Stage B: the cell's bottom edge (-2) meets the shadow's top edge, exactly like the monsters.
+  const sprite = spriteFrame('characters_npcs', npc.portrait);
+  if (sprite && drawSpriteFrame(ctx, sprite, atlases, -8, -18)) {
+    ctx.restore();
+  } else {
+    ctx.fillStyle = '#2f2a24'; // pants
+    ctx.fillRect(-4, -4, 3, 4);
+    ctx.fillRect(1, -4, 3, 4);
+    ctx.fillStyle = pal.shirt; // torso
+    ctx.fillRect(-5, -11, 10, 7);
+    ctx.fillStyle = pal.skin; // head
+    ctx.fillRect(-4, -16, 8, 5);
+    ctx.fillStyle = pal.hat; // hat brim + crown
+    ctx.fillRect(-6, -16, 12, 2);
+    ctx.fillRect(-4, -19, 8, 3);
 
-  ctx.restore();
+    // Eyes — a facing hint if the actor carries one, otherwise both eyes on.
+    ctx.fillStyle = '#2b2018';
+    ctx.fillRect(-3, -14, 2, 2);
+    ctx.fillRect(1, -14, 2, 2);
+
+    ctx.restore();
+  }
 
   // Name tag: small, dim, only when the actor is near enough to talk to (the shell sets `nearby`).
   if (npc.nearby === true) {
@@ -272,8 +334,13 @@ function paintNpcArt(ctx, npc) {
 // stand-in for the source drawing 16-px sprites at `pixelZoom = 4` over sim-scale geometry.
 // ---------------------------------------------------------------------------
 
-/** @param {CanvasRenderingContext2D} ctx @param {FarmProp} prop */
-function paintProp(ctx, prop) {
+/**
+ * @param {CanvasRenderingContext2D} ctx @param {FarmProp} prop
+ * @param {Record<string, HTMLImageElement | null> | null} [atlases=null] the Stage B bundle — the
+ *   rock / beacon / ghostCap kinds draw their painted cells when it carries the sheet; the tree and
+ *   the weed stub keep their procedural art (the sheet paints no cell for them)
+ */
+function paintProp(ctx, prop, atlases = null) {
   ctx.save();
   ctx.translate(prop.tx * SIM_TILE, prop.ty * SIM_TILE);
   ctx.scale(PIXEL_ZOOM, PIXEL_ZOOM);
@@ -294,43 +361,57 @@ function paintProp(ctx, prop) {
   } else if (prop.kind === 'rock') {
     ctx.fillStyle = 'rgba(0,0,0,0.2)';
     ctx.fillRect(x + 2, y + 11, 12, 3);
-    ctx.fillStyle = COLORS.rock;
-    ctx.fillRect(x + 3, y + 3, 10, 9);
-    ctx.fillRect(x + 5, y, 6, 4);
-    ctx.fillStyle = COLORS.rockHi;
-    ctx.fillRect(x + 5, y + 1, 4, 2);
+    // Stage B: the painted stone cell replaces the procedural rock when the bundle carries it.
+    const sprite = spriteFrame('props_buildings', 'stone');
+    if (!sprite || !drawSpriteFrame(ctx, sprite, atlases, x, y)) {
+      ctx.fillStyle = COLORS.rock;
+      ctx.fillRect(x + 3, y + 3, 10, 9);
+      ctx.fillRect(x + 5, y, 6, 4);
+      ctx.fillStyle = COLORS.rockHi;
+      ctx.fillRect(x + 5, y + 1, 4, 2);
+    }
   } else if (prop.kind === 'beacon') {
     // Milestone 5: the beacon cairn — a stone stack with a cold crown until `lit` (the shell
     // flips it in `applyBeaconRelight`; the registry light does the darkness carve-out).
     ctx.fillStyle = 'rgba(0,0,0,0.22)';
     ctx.fillRect(x - 1, y + 12, 18, 4);
-    ctx.fillStyle = '#5a5650';
-    ctx.fillRect(x + 2, y + 6, 12, 8);
-    ctx.fillStyle = '#6e6a63';
-    ctx.fillRect(x + 4, y + 1, 8, 6);
-    ctx.fillStyle = '#4a463f';
-    ctx.fillRect(x + 6, y - 3, 4, 5);
-    if (prop.lit === true) {
-      ctx.fillStyle = 'rgba(247,210,79,0.22)';
-      ctx.fillRect(x, y - 14, 16, 16);
-      ctx.fillStyle = '#f2a33c';
-      ctx.fillRect(x + 5, y - 9, 6, 7);
-      ctx.fillStyle = '#f7d24f';
-      ctx.fillRect(x + 6, y - 7, 4, 5);
+    // Stage B: the unlit / lit cairn cell replaces the procedural stack; the lit cell's warm crown
+    // stands in for the procedural glow — the darkness carve-out is the registry light's job either
+    // way, so nothing gameplay-visible rides on which art is loaded.
+    const sprite = spriteFrame('props_buildings', prop.lit === true ? 'beaconLit' : 'beacon');
+    if (!sprite || !drawSpriteFrame(ctx, sprite, atlases, x, y)) {
+      ctx.fillStyle = '#5a5650';
+      ctx.fillRect(x + 2, y + 6, 12, 8);
+      ctx.fillStyle = '#6e6a63';
+      ctx.fillRect(x + 4, y + 1, 8, 6);
+      ctx.fillStyle = '#4a463f';
+      ctx.fillRect(x + 6, y - 3, 4, 5);
+      if (prop.lit === true) {
+        ctx.fillStyle = 'rgba(247,210,79,0.22)';
+        ctx.fillRect(x, y - 14, 16, 16);
+        ctx.fillStyle = '#f2a33c';
+        ctx.fillRect(x + 5, y - 9, 6, 7);
+        ctx.fillStyle = '#f7d24f';
+        ctx.fillRect(x + 6, y - 7, 4, 5);
+      }
     }
   } else if (prop.kind === 'ghostCap') {
     // Milestone 5: the night forage — pale caps with a cold sheen, night-fruiting.
     ctx.fillStyle = 'rgba(0,0,0,0.18)';
     ctx.fillRect(x + 2, y + 12, 12, 3);
-    ctx.fillStyle = '#c9ccd2';
-    ctx.fillRect(x + 4, y + 6, 3, 7);
-    ctx.fillRect(x + 10, y + 8, 3, 5);
-    ctx.fillStyle = '#e9edf2';
-    ctx.fillRect(x + 2, y + 3, 7, 4);
-    ctx.fillRect(x + 8, y + 5, 6, 4);
-    ctx.fillStyle = 'rgba(159,204,255,0.35)';
-    ctx.fillRect(x + 3, y + 2, 5, 1);
-    ctx.fillRect(x + 9, y + 4, 4, 1);
+    // Stage B: the painted cap cluster replaces the procedural caps when the bundle carries it.
+    const sprite = spriteFrame('props_buildings', 'ghostCap');
+    if (!sprite || !drawSpriteFrame(ctx, sprite, atlases, x, y)) {
+      ctx.fillStyle = '#c9ccd2';
+      ctx.fillRect(x + 4, y + 6, 3, 7);
+      ctx.fillRect(x + 10, y + 8, 3, 5);
+      ctx.fillStyle = '#e9edf2';
+      ctx.fillRect(x + 2, y + 3, 7, 4);
+      ctx.fillRect(x + 8, y + 5, 6, 4);
+      ctx.fillStyle = 'rgba(159,204,255,0.35)';
+      ctx.fillRect(x + 3, y + 2, 5, 1);
+      ctx.fillRect(x + 9, y + 4, 4, 1);
+    }
   } else {
     ctx.fillStyle = 'rgba(0,0,0,0.18)';
     ctx.fillRect(x + 2, y + 12, 12, 3);
@@ -390,10 +471,15 @@ function paintResourceClump(ctx, clump) {
  * jittering off `shakeTimer` — the stone arm of `Pickaxe.doFunction` writes 200 (Pickaxe.cs
  * L141) and `Object.performToolAction`'s own arm writes 100 (Object.cs L1135), both counted down
  * by the demo's `updateObjects` tick. Unported in the source too: `Object.draw` is sprite work.
+ *
+ * Milestone 6 Stage B: with the bundle loaded the painted stone cell replaces the procedural rock
+ * (the shake jitter still offsets the sprite with the body it replaces). `atlases` null keeps the
+ * Stage A stub (the tests).
  * @param {CanvasRenderingContext2D} ctx
  * @param {import('../../../js/objects/Object.js').Object} object
+ * @param {Record<string, HTMLImageElement | null> | null} [atlases=null] the Stage B bundle
  */
-function paintStoneObject(ctx, object) {
+function paintStoneObject(ctx, object, atlases = null) {
   ctx.save();
   ctx.translate(object.tx * SIM_TILE, object.ty * SIM_TILE);
   ctx.scale(PIXEL_ZOOM, PIXEL_ZOOM);
@@ -403,11 +489,14 @@ function paintStoneObject(ctx, object) {
 
   ctx.fillStyle = 'rgba(0,0,0,0.2)';
   ctx.fillRect(x + 2, y + 11, 12, 3);
-  ctx.fillStyle = COLORS.rock;
-  ctx.fillRect(x + 3 + jitter, y + 3, 10, 9);
-  ctx.fillRect(x + 5 + jitter, y, 6, 4);
-  ctx.fillStyle = COLORS.rockHi;
-  ctx.fillRect(x + 5 + jitter, y + 1, 4, 2);
+  const sprite = spriteFrame('props_buildings', 'stone');
+  if (!sprite || !drawSpriteFrame(ctx, sprite, atlases, x + jitter, y)) {
+    ctx.fillStyle = COLORS.rock;
+    ctx.fillRect(x + 3 + jitter, y + 3, 10, 9);
+    ctx.fillRect(x + 5 + jitter, y, 6, 4);
+    ctx.fillStyle = COLORS.rockHi;
+    ctx.fillRect(x + 5 + jitter, y + 1, 4, 2);
+  }
 
   ctx.restore();
 }
@@ -418,9 +507,13 @@ function paintStoneObject(ctx, object) {
  * demo's translation of those frames: read `currentLidFrame` and paint a lid accordingly. Everything
  * demo's translation of those frames: read `currentLidFrame` and paint a lid accordingly. Behind the
  * painters' SIM -> ART wrapper, like the rest — no camera maths here.
+ * Milestone 6 Stage B: with the bundle loaded the chest / chest-open cell replaces the procedural
+ * box — `currentLidFrame` still picks which cell paints, and the shadow stays. `atlases` null keeps
+ * the Stage A stub (the tests).
  * @param {CanvasRenderingContext2D} ctx @param {import('../../../js/objects/Chest.js').Chest} chest
+ * @param {Record<string, HTMLImageElement | null> | null} [atlases=null] the Stage B bundle
  */
-function paintChest(ctx, chest) {
+function paintChest(ctx, chest, atlases = null) {
   ctx.save();
   ctx.translate(chest.tx * SIM_TILE, chest.ty * SIM_TILE);
   ctx.scale(PIXEL_ZOOM, PIXEL_ZOOM);
@@ -430,6 +523,12 @@ function paintChest(ctx, chest) {
 
   ctx.fillStyle = 'rgba(0,0,0,0.2)';
   ctx.fillRect(x + 2, y + 12, 12, 3);
+
+  const sprite = spriteFrame('props_buildings', open ? 'chestOpen' : 'chest');
+  if (sprite && drawSpriteFrame(ctx, sprite, atlases, x, y)) {
+    ctx.restore();
+    return;
+  }
 
   // The body: the lower box, always present, with a dark rim where the lid seats.
   ctx.fillStyle = COLORS.chestBody;
@@ -464,10 +563,15 @@ function paintChest(ctx, chest) {
  * frame the port moves, ShippingBin.cs L298-302 draws this same sprite), and the goods inside come
  * from the farm's shared bin inventory. `shouldDrawLid()` is the host's gate for the lid itself
  * (ShippingBin.cs L295, L298).
+ * Milestone 6 Stage B: with the bundle loaded the bin cell replaces the procedural plank box,
+ * stretched across the bin's own footprint (`tilesWide` tiles across — the cell is one 16x16 tile
+ * and the bin is two). The lid animation and the goods read stay with the procedural art; the cell
+ * is the closed look either way. `atlases` null keeps the Stage A stub (the tests).
  * @param {CanvasRenderingContext2D} ctx @param {import('../../../js/buildings/ShippingBin.js').ShippingBin} bin
  * @param {import('../../../js/objects/Inventory.js').Inventory} inventory the farm's `sharedShippingBin`
+ * @param {Record<string, HTMLImageElement | null> | null} [atlases=null] the Stage B bundle
  */
-function paintShippingBin(ctx, bin, inventory) {
+function paintShippingBin(ctx, bin, inventory, atlases = null) {
   ctx.save();
   ctx.translate(bin.tileX * SIM_TILE, bin.tileY * SIM_TILE);
   ctx.scale(PIXEL_ZOOM, PIXEL_ZOOM);
@@ -481,6 +585,14 @@ function paintShippingBin(ctx, bin, inventory) {
 
   ctx.fillStyle = 'rgba(0,0,0,0.2)';
   ctx.fillRect(x + 2, y + ART_TILE - 3, w - 4, 3);
+
+  // Stage B: the cell covers the procedural body's footprint exactly (`bodyTop` down, plank width
+  // across), nearest-neighbour stretched — placeholder art, state in / pixels out either way.
+  const sprite = spriteFrame('props_buildings', 'bin');
+  if (sprite && drawSpriteFrame(ctx, sprite, atlases, x + 1, y - 4, w - 2, ART_TILE + 4)) {
+    ctx.restore();
+    return;
+  }
 
   // The body: a wooden box a little taller than the chest's, with plank seams.
   const bodyTop = y - 4;

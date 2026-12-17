@@ -393,7 +393,7 @@ const COLORS = Object.freeze({
 /** Hotkey codes handled outside the polling path (they must work while paused). */
 // Every code handled in the hotkey switch below must appear here: the listener early-returns on codes
 // that are absent, so a case without an entry here is dead code (this once silently ate `KeyP`).
-const HOTKEY_CODES = ['Escape', 'KeyP', 'F2', 'F3', 'F4', 'F5', 'F6', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Minus', 'Equal', 'Digit0', 'Backquote', 'KeyR', 'KeyB', 'KeyT', 'KeyM', 'KeyF', 'KeyG', 'KeyH', 'KeyO'];
+const HOTKEY_CODES = ['Escape', 'KeyP', 'F2', 'F3', 'F4', 'F5', 'F6', 'F8', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Minus', 'Equal', 'Digit0', 'Backquote', 'KeyR', 'KeyB', 'KeyT', 'KeyM', 'KeyF', 'KeyG', 'KeyH', 'KeyO'];
 
 /** Movement + tool codes, polled through `InputManager`'s action bindings. */
 const POLLED_CODES = [

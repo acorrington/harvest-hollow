@@ -1155,7 +1155,7 @@ check('the demo farm boots, renders and plays a whole day headlessly', () => {
   const savedGetElementById = doc.getElementById;
   const savedDocumentElement = doc.documentElement;
   doc.getElementById = (id) => (id === 'game' ? canvas : null);
-  doc.documentElement = { setAttribute() {} };
+  doc.documentElement = { setAttribute() {}, dataset: {} };
 
   try {
     const game = mainModule.startGame({ canvas });
@@ -1934,7 +1934,7 @@ check('the mine entrance warps both ways and renders its full viewport headlessl
   const savedGetElementById = doc.getElementById;
   const savedDocumentElement = doc.documentElement;
   doc.getElementById = (id) => (id === 'game' ? canvas : null);
-  doc.documentElement = { setAttribute() {} };
+  doc.documentElement = { setAttribute() {}, dataset: {} };
 
   try {
     const game = mainModule.startGame({ canvas });
@@ -2713,7 +2713,7 @@ check('the night session: the 18:00 curfew locks the town doors, bypassCurfew re
   const savedGetElementById = doc.getElementById;
   const savedDocumentElement = doc.documentElement;
   doc.getElementById = (id) => (id === 'game' ? canvas : null);
-  doc.documentElement = { setAttribute() {} };
+  doc.documentElement = { setAttribute() {}, dataset: {} };
 
   try {
     const game = mainModule.startGame({ canvas });

@@ -1,0 +1,183 @@
+/**
+ * PauseOverlay.js — the Milestone 6 pause menu (Gate-1 consult, thread a5402760, Q3). A small
+ * DOM card over the frozen world holding the engine paused under `'menu'`:
+ *
+ *   - **Resume** — `close()`, resuming the `'menu'` pause.
+ *   - **Save & Load** — the shell opens its SaveOverlay (this menu stays up behind it; the
+ *     save overlay holds its own `'prompt'` pause underneath).
+ *   - **Craft Torch** — the shell's torch-craft helper (the same action the keyboard hotkey
+ *     drives), with its own toast feedback.
+ *   - **Mute** — session-only audio mute; the label flips MUTE/SOUND through `setMuted`.
+ *   - **Return to Title** — the shell's `showTitle()` path (which also closes this overlay).
+ *
+ * Touch contract: every row is a >= 44 CSS px tappable target (the consult's minimum), laid out
+ * like the other overlays' cards. DOM-safe: answers `null` without a `document.body` and every
+ * call site optional-chains, exactly like SaveOverlay.
+ *
+ * Pause-card contract: while this overlay is open the canvas must NOT draw its own PAUSED card —
+ * the shell feeds `isOpen()` into the OverlayLayers suppression predicate (consult Q3).
+ *
+ * Key listener: registered once at creation, so the shell creates it AFTER every sub-modal's
+ * listener (mine prompt, shop, save, dialogue, npc shop, notice board, epilogue) and BEFORE the
+ * general hotkey listener — while open it takes Escape and swallows the rest, the hotkeys never
+ * see them.
+ *
+ * @module touch/PauseOverlay
+ */
+
+/**
+ * Builds the pause overlay.
+ *
+ * @param {Object} options
+ * @param {object} options.engine the running `GameEngine` — `pause`/`resume` under `'menu'`, and
+ *   the raw key listener the rows read (Resume closes the overlay directly — no callback needed)
+ * @param {() => void} options.onSaveLoad opens the shell's SaveOverlay
+ * @param {() => void} options.onCraftTorch the torch-craft hotkey's helper
+ * @param {() => void} options.onMuteToggle the session-only mute toggle (the shell calls
+ *   `setMuted` afterwards to flip the label)
+ * @param {() => void} options.onTitle the shell's `showTitle()` — which closes this overlay
+ * @param {(text: string) => void} [options.toast] the shell's toast, for action feedback
+ * @returns {{ root: HTMLElement, open: () => void, close: () => void,
+ *            isOpen: () => boolean, setMuted: (muted: boolean) => void,
+ *            destroy: () => void }|null}
+ */
+export function createPauseOverlay({ engine, onSaveLoad, onCraftTorch, onMuteToggle, onTitle }) {
+  if (typeof document === 'undefined' || !document.body || typeof document.createElement !== 'function') {
+    return null;
+  }
+
+  /** @type {boolean} */
+  let open_ = false;
+
+  // --- DOM -------------------------------------------------------------------------
+  const root = document.createElement('div');
+  Object.assign(root.style, {
+    position: 'fixed',
+    inset: '0',
+    display: 'none',
+    alignItems: 'center',
+    justifyContent: 'center',
+    background: 'rgba(8,10,8,0.65)',
+    // Gate-2 blocker 1: BELOW the 'prompt' overlays (55) and the dialogue card (54) — the
+    // "Save & Load" row keeps this menu up while the SaveOverlay opens ON TOP of it (its own
+    // 'prompt' pause underneath), so a higher z hid the save card behind this backdrop. The
+    // strip (40) stays covered; the epilogue (57) still owns the top.
+    zIndex: '53',
+    userSelect: 'none',
+  });
+
+  // `maxWidth` instead of the family's hardcoded `minWidth: 340-380px`: on a narrow portrait
+  // phone a 360px floor overflows the viewport, so the card takes the width it can get.
+  const card = document.createElement('div');
+  Object.assign(card.style, {
+    width: 'min(320px, calc(100vw - 32px))',
+    padding: '18px',
+    background: 'rgba(14,18,13,0.96)',
+    border: '1px solid rgba(240,230,214,0.25)',
+    borderRadius: '8px',
+    color: '#e8dcc4',
+    font: '13px ui-monospace, "Cascadia Mono", Consolas, monospace',
+  });
+  root.appendChild(card);
+
+  const title = document.createElement('div');
+  title.textContent = 'PAUSED';
+  Object.assign(title.style, {
+    fontWeight: 'bold',
+    letterSpacing: '2px',
+    marginBottom: '14px',
+    textAlign: 'center',
+    color: '#f0e6d6',
+  });
+  card.appendChild(title);
+
+  const body = document.createElement('div');
+  Object.assign(body.style, { display: 'flex', flexDirection: 'column', gap: '8px' });
+  card.appendChild(body);
+
+  /** One tappable row — >= 44 CSS px tall, the consult's touch minimum. */
+  function makeRow(label, run) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    Object.assign(button.style, {
+      minHeight: '44px',
+      padding: '10px 14px',
+      borderRadius: '6px',
+      border: '1px solid rgba(240,230,214,0.25)',
+      background: 'rgba(240,230,214,0.08)',
+      color: '#e8dcc4',
+      font: '13px ui-monospace, "Cascadia Mono", Consolas, monospace',
+      cursor: 'pointer',
+      textAlign: 'left',
+    });
+    button.addEventListener('click', () => run());
+    body.appendChild(button);
+    return button;
+  }
+
+  makeRow('Resume', () => close());
+  makeRow('Save & Load', () => onSaveLoad?.());
+  makeRow('Craft Torch', () => onCraftTorch?.());
+  const muteRow = makeRow('Mute', () => onMuteToggle?.());
+  makeRow('Return to Title', () => onTitle?.());
+
+  document.body.appendChild(root);
+
+  // --- Key listener -------------------------------------------------------------------
+  // Created after the sub-modal overlays and before the general hotkey listener, so while this
+  // menu is up it takes Escape (resume) and swallows everything else — the hotkey fold never
+  // sees these keys and a stray hotkey cannot fire behind the menu.
+  const removeKeyListener = engine.input.addKeyListener((event) => {
+    if (!open_) return false;
+    if (!event.altKey && !event.ctrlKey && !event.shiftKey && !event.metaKey) event.preventDefault?.();
+    if (event.code === 'Escape') {
+      close();
+      return true;
+    }
+    // Gate-2 nit 2: F8 folds HERE while the menu is up — the general hotkey listener sits after
+    // this one and would never see it, so without this arm the mute hotkey died behind the menu.
+    if (event.code === 'F8') {
+      onMuteToggle?.();
+      return true;
+    }
+    return true; // swallow everything else while the menu is up
+  });
+
+  // --- Lifecycle ------------------------------------------------------------------------
+
+  function open() {
+    if (open_) return;
+    open_ = true;
+    root.style.display = 'flex';
+    engine.pause('menu'); // the menu holds the world still, like the shop counter's 'prompt'
+  }
+
+  function close() {
+    if (!open_) return;
+    open_ = false;
+    root.style.display = 'none';
+    engine.resume('menu');
+  }
+
+  function setMuted(muted) {
+    muteRow.textContent = muted === true ? 'Sound: off' : 'Sound: on';
+  }
+
+  function destroy() {
+    close();
+    removeKeyListener(); // InputManager.addKeyListener returns the unsubscribe
+    root.remove();
+  }
+
+  return {
+    root,
+    open,
+    close,
+    isOpen() {
+      return open_;
+    },
+    setMuted,
+    destroy,
+  };
+}

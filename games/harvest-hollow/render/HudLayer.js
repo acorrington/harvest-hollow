@@ -66,9 +66,20 @@ import { ERRANDS } from '../../../js/errands/errandDefs.js';
  *   pinned errand -> hint) over the live progression/errand bags. Its `{ source, id, text }` answers
  *   the line; the errand source renders the errand's human name when the table knows it. Omitted (or
  *   answering nothing) falls back to the Milestone 3 pinned-errand-only line.
+ * @param {() => boolean} [deps.hideCanvasHotbar] Milestone 6: the touch-mode predicate. When it answers
+ *   true the canvas hotbar row is skipped — the shell's DOM hotbar strip (44px tappable slots, the same
+ *   `selectHotbarSlot` helper) replaces it at the bottom of the screen. Omitted (desktop) draws the row.
  * @returns {{ id: string, target: string, order: number, draw: (ctx: CanvasRenderingContext2D, eng: object) => void }}
  */
-function createHudLayer({ world, player, session, state, isDarkLocation, beaconTracker, objectiveTracker }) {
+/**
+ * Milestone 6: how far the bottom-centre toast lifts when the canvas hotbar row is hidden and the
+ * shell's DOM hotbar strip owns the bottom of the screen instead. The strip is 44px of slots plus
+ * ~8px of margin (52px, plus safe-area on notched phones); the toast panel is 28px tall and its
+ * desktop top sits at `hud.h - 64`, so lifting 48px clears the strip with room to spare.
+ */
+const TOUCH_STRIP_TOAST_LIFT = 48;
+
+function createHudLayer({ world, player, session, state, isDarkLocation, beaconTracker, objectiveTracker, hideCanvasHotbar }) {
   return {
     id: 'hud',
     target: 'ui',
@@ -313,23 +324,43 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
         const pinnedId = session.state.errands != null ? pinnedObjective(session.state.errands) : null;
         if (pinnedId != null && ERRANDS[pinnedId] != null) objectiveText = `objective: ${ERRANDS[pinnedId].name}`;
       }
+      // Milestone 6 (portrait verification): the beacon label is read BEFORE the objective line so
+      // the objective can reserve its room — on a 390px phone the old unclipped line ran off the
+      // right edge (and under the beacon text). `fitText` ellipsizes to the reserved width; wide
+      // screens are untouched (the measure fits and the string passes through whole).
+      const beacon = typeof beaconTracker === 'function' ? beaconTracker() : null;
+      const beaconLabel = beacon != null ? (beacon.near === true ? 'beacon: near' : `beacons ${beacon.total}`) : null;
+      const fitText = (text, maxW) => {
+        if (ctx.measureText(text).width <= maxW) return text;
+        let t = text;
+        while (t.length > 1 && ctx.measureText(`${t}…`).width > maxW) t = t.slice(0, -1);
+        return `${t}…`;
+      };
       if (objectiveText != null) {
         ctx.fillStyle = '#e8c56a';
-        ctx.fillText(objectiveText, 12, 178 + offset);
+        const room = hud.w - 24 - (beaconLabel != null ? ctx.measureText(beaconLabel).width + 20 : 0);
+        ctx.fillText(fitText(objectiveText, room), 12, 178 + offset);
       }
 
       // Milestone 3: the beacon tracker, right-aligned on the same row. The shell counts the seeded
       // beacons (the always-lit statics) and answers whether the farmer stands near one — the same
       // proximity that flips the townsfolk's beacon-reactions dialogue pool.
-      if (typeof beaconTracker === 'function') {
-        const beacon = beaconTracker();
-        if (beacon != null) {
-          ctx.textAlign = 'right';
-          ctx.fillStyle = beacon.near === true ? '#7fc44f' : '#8d8375';
-          ctx.fillText(beacon.near === true ? 'beacon: near' : `beacons ${beacon.total}`, hud.w - 14, 178 + offset);
-          ctx.textAlign = 'left';
-        }
+      if (beaconLabel != null) {
+        ctx.textAlign = 'right';
+        ctx.fillStyle = beacon.near === true ? '#7fc44f' : '#8d8375';
+        ctx.fillText(beaconLabel, hud.w - 14, 178 + offset);
+        ctx.textAlign = 'left';
       }
+
+      // Milestone 6 (Gate-1 Q4): touch mode swaps this row for the shell's DOM hotbar strip —
+      // the injected predicate answers true while the touch overlay owns slot selection, so the
+      // canvas row stays clean underneath the 44px tappable slots.
+      const canvasHotbarHidden = typeof hideCanvasHotbar === 'function' && hideCanvasHotbar() === true;
+      // Milestone 6 (portrait verification): the DOM hotbar strip owns `TOUCH_STRIP_TOAST_LIFT` px
+      // at the bottom of the screen in touch mode, so EVERY bottom-anchored line lifts together —
+      // the toast panel AND its text baseline (the text used to stay behind under the strip), and
+      // the bottom hint/hover lines the same.
+      const stripLift = canvasHotbarHidden ? TOUCH_STRIP_TOAST_LIFT : 0;
 
       // Milestone 3: the hotbar row — bottom-centre, the 8 hotbar slots (`items.items[0..7]`), the
       // selected slot (`player.currentToolIndex`) outlined and its name printed above. Tools carry
@@ -340,46 +371,50 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
       const slotGap = 4;
       const rowWidth = 8 * slotSize + 7 * slotGap;
       const rowX = Math.round(hud.w / 2 - rowWidth / 2);
+      // `rowY` stays defined even when the row hides: the `[E]` prompt below anchors to it, and a
+      // hidden row must not move the prompt around.
       const rowY = hud.h - 100;
       const selected = player.currentToolIndex;
-      for (let i = 0; i < 8; i++) {
-        const x = rowX + i * (slotSize + slotGap);
-        ctx.fillStyle = i === selected ? 'rgba(240,230,214,0.18)' : 'rgba(8,10,8,0.55)';
-        ctx.fillRect(x, rowY, slotSize, slotSize);
-        ctx.strokeStyle = i === selected ? '#f0e6d6' : 'rgba(240,230,214,0.22)';
-        ctx.lineWidth = 1;
-        ctx.strokeRect(x + 0.5, rowY + 0.5, slotSize - 1, slotSize - 1);
-        const slot = slots[i];
-        if (slot == null) continue;
-        // A Tool: its chip colour from {@link TOOLS}, keyed by the slot's OWN name — the six tool
-        // slots are `TOOL_ORDER[i]` (the same id the panel chip and the tests read), and the
-        // table carries the colour. A tool parked outside the six tool slots (a corrupt payload)
-        // falls through to the item letter below, never a blank swatch.
-        const toolChip = i < TOOL_ORDER.length ? TOOLS[TOOL_ORDER[i]] : null;
-        if (slot instanceof Tool && toolChip != null) { // audit-ignore-instanceof: host-side HUD rendering on the ported Tool class — swatch vs item letter, not cross-port coupling
-          ctx.fillStyle = toolChip.color;
-          ctx.fillRect(x + 5, rowY + 5, slotSize - 10, slotSize - 10);
-        } else {
-          // An item: first letter + stack count, bottom-right.
-          ctx.fillStyle = '#efe6d8';
-          ctx.font = 'bold 12px ui-monospace, "Cascadia Mono", Consolas, monospace';
-          ctx.fillText(String(slot.name ?? '?').charAt(0).toUpperCase(), x + 4, rowY + 4);
-          if ((slot.stack ?? 1) > 1) {
-            ctx.font = '10px ui-monospace, "Cascadia Mono", Consolas, monospace';
-            ctx.fillStyle = '#e8c56a';
-            ctx.textAlign = 'right';
-            ctx.fillText(String(slot.stack), x + slotSize - 3, rowY + slotSize - 13);
-            ctx.textAlign = 'left';
+      if (!canvasHotbarHidden) {
+        for (let i = 0; i < 8; i++) {
+          const x = rowX + i * (slotSize + slotGap);
+          ctx.fillStyle = i === selected ? 'rgba(240,230,214,0.18)' : 'rgba(8,10,8,0.55)';
+          ctx.fillRect(x, rowY, slotSize, slotSize);
+          ctx.strokeStyle = i === selected ? '#f0e6d6' : 'rgba(240,230,214,0.22)';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(x + 0.5, rowY + 0.5, slotSize - 1, slotSize - 1);
+          const slot = slots[i];
+          if (slot == null) continue;
+          // A Tool: its chip colour from {@link TOOLS}, keyed by the slot's OWN name — the six tool
+          // slots are `TOOL_ORDER[i]` (the same id the panel chip and the tests read), and the
+          // table carries the colour. A tool parked outside the six tool slots (a corrupt payload)
+          // falls through to the item letter below, never a blank swatch.
+          const toolChip = i < TOOL_ORDER.length ? TOOLS[TOOL_ORDER[i]] : null;
+          if (slot instanceof Tool && toolChip != null) { // audit-ignore-instanceof: host-side HUD rendering on the ported Tool class — swatch vs item letter, not cross-port coupling
+            ctx.fillStyle = toolChip.color;
+            ctx.fillRect(x + 5, rowY + 5, slotSize - 10, slotSize - 10);
+          } else {
+            // An item: first letter + stack count, bottom-right.
+            ctx.fillStyle = '#efe6d8';
+            ctx.font = 'bold 12px ui-monospace, "Cascadia Mono", Consolas, monospace';
+            ctx.fillText(String(slot.name ?? '?').charAt(0).toUpperCase(), x + 4, rowY + 4);
+            if ((slot.stack ?? 1) > 1) {
+              ctx.font = '10px ui-monospace, "Cascadia Mono", Consolas, monospace';
+              ctx.fillStyle = '#e8c56a';
+              ctx.textAlign = 'right';
+              ctx.fillText(String(slot.stack), x + slotSize - 3, rowY + slotSize - 13);
+              ctx.textAlign = 'left';
+            }
           }
         }
-      }
-      const held = slots[selected] ?? null;
-      if (held != null) {
-        ctx.font = '11px ui-monospace, "Cascadia Mono", Consolas, monospace';
-        ctx.fillStyle = '#cbbfae';
-        ctx.textAlign = 'center';
-        ctx.fillText(held.name ?? '', hud.w / 2, rowY - 14);
-        ctx.textAlign = 'left';
+        const held = slots[selected] ?? null;
+        if (held != null) {
+          ctx.font = '11px ui-monospace, "Cascadia Mono", Consolas, monospace';
+          ctx.fillStyle = '#cbbfae';
+          ctx.textAlign = 'center';
+          ctx.fillText(held.name ?? '', hud.w / 2, rowY - 14);
+          ctx.textAlign = 'left';
+        }
       }
 
       // Milestone 3: the `[E]` prompt — whatever the shell's per-tick scan says is reachable
@@ -393,32 +428,40 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
         ctx.textAlign = 'left';
       }
 
-      // Toast, bottom-centre.
+      // Toast, bottom-centre. Milestone 6: with the canvas hotbar hidden, the shell's DOM hotbar
+      // strip owns the bottom of the screen (44px slots + margin ≈ 52px, plus safe-area) — the toast
+      // rides TOUCH_STRIP_TOAST_LIFT higher so it never renders underneath the strip.
       if (state.toastLife > 0 && state.toast) {
         const alpha = clamp01(state.toastLife / 0.6);
         ctx.globalAlpha = alpha;
         ctx.font = '13px ui-monospace, "Cascadia Mono", Consolas, monospace';
         const w = Math.max(160, ctx.measureText(state.toast).width + 28);
-        panel(ctx, (hud.w - w) / 2, hud.h - 64, w, 28, 0.6);
+        const toastY = hud.h - 64 - stripLift;
+        panel(ctx, (hud.w - w) / 2, toastY, w, 28, 0.6);
         ctx.fillStyle = '#f4ecdd';
         ctx.textAlign = 'center';
-        ctx.fillText(state.toast, hud.w / 2, hud.h - 57);
+        ctx.fillText(state.toast, hud.w / 2, hud.h - 57 - stripLift);
         ctx.textAlign = 'left';
         ctx.globalAlpha = 1;
       }
 
-      // Hint line.
+      // Hint line. Touch mode: lifted over the DOM hotbar strip (see `stripLift`), ellipsized to
+      // the viewport, and the right-hand hover readout is skipped entirely — it is a mouse-cursor
+      // debug line, and on a phone its fallback text collided with the message on the shared
+      // baseline (portrait verification).
       ctx.font = '11px ui-monospace, "Cascadia Mono", Consolas, monospace';
       ctx.fillStyle = player.flash > 0 ? '#ff7a6b' : '#8d8375';
-      ctx.fillText(player.message, 14, hud.h - 22);
+      ctx.fillText(canvasHotbarHidden ? fitText(player.message, hud.w - 28) : player.message, 14, hud.h - 22 - stripLift);
 
-      const hover = state.hover.valid
-        ? `tile ${state.hover.tx},${state.hover.ty}  ${tileName(world, state.hover.tx, state.hover.ty)}`
-        : `${player.running ? 'run' : 'walk'} x${player.speed}  facing ${FACING_NAME[player.facingDirection]}  tile ${player.tilePoint.x},${player.tilePoint.y}`;
-      ctx.textAlign = 'right';
-      ctx.fillStyle = '#8d8375';
-      ctx.fillText(hover, hud.w - 14, hud.h - 22);
-      ctx.textAlign = 'left';
+      if (!canvasHotbarHidden) {
+        const hover = state.hover.valid
+          ? `tile ${state.hover.tx},${state.hover.ty}  ${tileName(world, state.hover.tx, state.hover.ty)}`
+          : `${player.running ? 'run' : 'walk'} x${player.speed}  facing ${FACING_NAME[player.facingDirection]}  tile ${player.tilePoint.x},${player.tilePoint.y}`;
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#8d8375';
+        ctx.fillText(hover, hud.w - 14, hud.h - 22 - stripLift);
+        ctx.textAlign = 'left';
+      }
       hud.restore();
     },
   };

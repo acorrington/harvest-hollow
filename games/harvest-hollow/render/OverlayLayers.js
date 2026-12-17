@@ -20,9 +20,13 @@ import { cap, formatClock, SEASON_DISPLAY } from '../constants.js';
  *
  * @param {object} deps
  * @param {object} deps.state the runtime state (`screen`, `fade`)
+ * @param {() => boolean} [deps.isOverlayOpen] Milestone 6: whether a DOM overlay (the touch
+ *   pause menu, a dialogue, a shop counter, the save menu, a prompt, the epilogue) is open.
+ *   Every DOM overlay pauses the engine too, so without this the canvas PAUSED card draws
+ *   behind them and peeks out around their edges. Omitted (headless): the old behavior stands.
  * @returns {{ id: string, target: string, order: number, draw: (ctx: CanvasRenderingContext2D, eng: object) => void }}
  */
-function createOverlayLayer({ state }) {
+function createOverlayLayer({ state, isOverlayOpen }) {
   return {
     id: 'overlay',
     target: 'ui',
@@ -38,7 +42,11 @@ function createOverlayLayer({ state }) {
         ctx.fillRect(0, 0, hud.w, hud.h);
       }
 
-      if (!eng.paused || state.screen === 'title') {
+      // Milestone 6 (Gate-1 Q3): the DOM card IS the pause UI when a DOM overlay is up —
+      // the canvas card would draw behind it and peek out around its edges (the Mine
+      // prompt's 260px card is narrower than this panel's 300px). Headless: nothing is
+      // open, and the card draws as before.
+      if (!eng.paused || state.screen === 'title' || isOverlayOpen?.() === true) {
         // The title card holds the engine paused under its own reason, so `paused` alone is not enough to
         // mean "the player asked for the pause menu" — and the loading screen this project boots on is
         // exactly that pause state with a card of its own already covering the window.

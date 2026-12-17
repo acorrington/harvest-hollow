@@ -863,8 +863,12 @@ export const stardewCommands = {
     //    inside an ephemeral mine shaft go with the shafts (step 2 deleted them; the regex prune
     //    here mirrors {@link clearActiveMineShafts} — the serializer imports the same helper).
     const night = w.night ?? null;
+    // Milestone 6 (Gate-1 Q2): the burn count rides the event so the shell's AudioManager can sound
+    // the dawn burnout cue — the rules module counts, the event carries, the shell renders. Zero is
+    // the common case (no torches placed, or none due); the shell only cues on > 0.
+    let torchesBurned = 0;
     if (night) {
-      tickPlacedLights(night.lightRegistry);
+      torchesBurned = tickPlacedLights(night.lightRegistry);
       if (night.lantern) {
         night.lantern.isOn = false;
         night.lantern.autoOnFiredToday = false;
@@ -872,7 +876,7 @@ export const stardewCommands = {
       pruneMineShaftLights(night.lightRegistry);
     }
 
-    session.emit({ type: 'DAY_ADVANCED', day: w.day, date: { season: date.seasonKey, day: date.dayOfMonth, year: date.year } });
+    session.emit({ type: 'DAY_ADVANCED', day: w.day, date: { season: date.seasonKey, day: date.dayOfMonth, year: date.year }, torchesBurned });
     return { day: w.day, farmSummary };
   },
 

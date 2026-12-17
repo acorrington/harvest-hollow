@@ -1,0 +1,388 @@
+/**
+ * AudioManager.js — Milestone 6's Web Audio half (Gate-1 consult Q2, thread a5402760): the shell-side
+ * graph that RENDERS the rules `js/audio/cueRules.js` owns. The split is the same one the lighting
+ * layer keeps — the headless module decides WHAT may play (the cricket window, the 8-tile silence,
+ * the once-a-day bell edge), this module decides HOW it sounds and never re-decides a rule.
+ *
+ * The manager is Node-safe by contract: it touches `globalThis` only inside `unlock()`, and the
+ * backend is injectable — the tests pass a recording fake that stands in for the real AudioContext,
+ * so the whole dispatch surface (every cue, the sustained cricket loop, the mute ramps) is exercised
+ * headless. Outside a browser with no injected backend, `unlock()` flips `silent` and every call
+ * no-ops instead of throwing — a headless harness must never crash on audio.
+ *
+ * The unlock path (Q2/Q7):
+ *   - The shell calls `unlock()` from the title card's keydown AND pointerdown handlers (both are
+ *     user gestures; iOS Safari only lets a context start inside one).
+ *   - As an iOS/capturing fallback, the manager ALSO installs capture-phase `keydown`/`pointerdown`
+ *     listeners on `window` the moment it is constructed — capture runs before any game listener,
+ *     so a swallowed event still reaches us. They detach themselves after the first unlock.
+ *
+ * Mute is SESSION-ONLY (Q3): `setMuted` ramps the master gain, never touches the serializer.
+ */
+
+import { AUDIO_CUES, CURFEW_BELL_TOLLS } from '../../../js/audio/cueRules.js';
+
+// ---------------------------------------------------------------------------
+// Tuning — the manager's own sound design; the RULES live in cueRules.js
+// ---------------------------------------------------------------------------
+
+/** Master bus level: every cue is synthesized well below this, so nothing clips. */
+const MASTER_LEVEL = 0.5;
+/** The mute/unmute ramp length in seconds — a short smooth fade, never a click. */
+const MUTE_RAMP_SECONDS = 0.08;
+/** The cricket loop's ceiling gain — crickets are atmosphere, not a feature. */
+const CRICKET_LEVEL = 0.045;
+/** The cricket target-gain ramp (seconds). CueRules' docs ask the shell to add its own short
+ *  ramp on top so a spawned Hollowed does not snap the loop. */
+const CRICKET_RAMP_SECONDS = 0.35;
+/** Spacing between the three curfew tolls, in seconds — slow, heavy, bronze. */
+const BELL_TOLL_SPACING = 1.15;
+
+/** The cue names that take no arguments and are one-shot synths. */
+const ONE_SHOT_CUES = new Set(AUDIO_CUES);
+
+/**
+ * Resolve the browser's AudioContext constructor (the webkit-prefixed one first-class, because
+ * iOS Safari only exposes it there and only starts inside a gesture). Null outside a browser.
+ * @returns {(new () => object)|null}
+ */
+function audioContextConstructor() {
+  const g = typeof globalThis !== 'undefined' ? globalThis : {};
+  if (typeof g.webkitAudioContext === 'function') return g.webkitAudioContext;
+  if (typeof g.AudioContext === 'function') return g.AudioContext;
+  return null;
+}
+
+/**
+ * Build one short-lived tone: an oscillator through its own gain envelope (5 ms attack, exponential
+ * decay), detached from the graph when it ends. The workhorse for every pitched cue.
+ * @param {object} ctx the backend context
+ * @param {object} master the master gain node every voice connects to
+ * @param {object} spec
+ * @param {number} spec.t0 the start time (context seconds)
+ * @param {number} spec.freq the start frequency (Hz)
+ * @param {string} [spec.type='sine'] the oscillator type
+ * @param {number} spec.dur the total audible length (seconds)
+ * @param {number} spec.peak the envelope peak (post-master)
+ * @param {number} [spec.glideTo] where `freq` glides to by `t0 + dur`
+ * @param {number} [spec.partial] an optional detuned overtone at `freq * partial` at half gain
+ */
+function tone(ctx, master, { t0, freq, type = 'sine', dur, peak, glideTo, partial }) {
+  const osc = ctx.createOscillator();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, t0);
+  if (glideTo != null) osc.frequency.linearRampToValueAtTime(glideTo, t0 + dur);
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0.0001, t0);
+  env.gain.linearRampToValueAtTime(peak, t0 + 0.005);
+  env.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  osc.connect(env);
+  env.connect(master);
+  osc.start(t0);
+  osc.stop(t0 + dur + 0.02);
+
+  if (partial != null) {
+    const over = ctx.createOscillator();
+    over.type = type;
+    over.frequency.setValueAtTime(freq * partial, t0);
+    const overEnv = ctx.createGain();
+    overEnv.gain.setValueAtTime(0.0001, t0);
+    overEnv.gain.linearRampToValueAtTime(peak * 0.4, t0 + 0.005);
+    overEnv.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    over.connect(overEnv);
+    overEnv.connect(master);
+    over.start(t0);
+    over.stop(t0 + dur + 0.02);
+  }
+}
+
+/**
+ * Build one filtered-noise voice: the shared noise buffer through a biquad into a decaying envelope.
+ * The workhorse for the hiss/whoosh/clink family.
+ * @param {object} ctx the backend context
+ * @param {object} master the master gain node
+ * @param {object} noise the shared looping-free noise buffer (from {@link makeNoiseBuffer})
+ * @param {object} spec
+ * @param {number} spec.t0 the start time
+ * @param {number} spec.dur the audible length
+ * @param {number} spec.peak the envelope peak
+ * @param {string} [spec.filter='lowpass'] the biquad type
+ * @param {number} spec.filterFreq the biquad cutoff (Hz)
+ * @param {number} [spec.filterEnd] where `filterFreq` sweeps to by `t0 + dur`
+ * @param {number} [spec.Q=1] the biquad Q
+ */
+function noiseVoice(ctx, master, noise, { t0, dur, peak, filter = 'lowpass', filterFreq, filterEnd, Q = 1 }) {
+  const src = ctx.createBufferSource();
+  src.buffer = noise;
+  src.loop = true;
+  const bq = ctx.createBiquadFilter();
+  bq.type = filter;
+  bq.frequency.setValueAtTime(filterFreq, t0);
+  if (filterEnd != null) bq.frequency.linearRampToValueAtTime(filterEnd, t0 + dur);
+  bq.Q.setValueAtTime(Q, t0);
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0.0001, t0);
+  env.gain.linearRampToValueAtTime(peak, t0 + Math.min(0.03, dur * 0.3));
+  env.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  src.connect(bq);
+  bq.connect(env);
+  env.connect(master);
+  src.start(t0);
+  src.stop(t0 + dur + 0.02);
+}
+
+/**
+ * One second of mono white noise, shared by every noise voice (created once per context).
+ * @param {object} ctx
+ * @returns {object} the AudioBuffer
+ */
+function makeNoiseBuffer(ctx) {
+  const buf = ctx.createBuffer(1, ctx.sampleRate ?? 44100, ctx.sampleRate ?? 44100);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  return buf;
+}
+
+// ---------------------------------------------------------------------------
+// The manager
+// ---------------------------------------------------------------------------
+
+/**
+ * Create the shell's audio manager. Nothing is created until `unlock()` — construction is cheap and
+ * side-effect-free outside the optional capture listeners (browser only).
+ *
+ * @param {object} [options]
+ * @param {object|null} [options.backend=null] an injected AudioContext stand-in (the Node tests'
+ *   recording fake). Null means "use the real `AudioContext` at unlock, or go silent".
+ * @param {(cue: string) => void} [options.onUnknownCue=null] called for a `cue()` name outside
+ *   `AUDIO_CUES` — a shell bug the manager reports, never a crash (cueRules' contract).
+ * @returns {object} the manager
+ */
+export function createAudioManager({ backend = null, onUnknownCue = null } = {}) {
+  /** @type {object|null} the backend context (real or injected); null until unlock in silent mode */
+  let ctx = null;
+  /** @type {object|null} the master gain node — every voice and the cricket loop hangs off it */
+  let master = null;
+  /** @type {object|null} the shared noise buffer for the hiss/whoosh family */
+  let noise = null;
+  /** @type {object|null} the sustained cricket loop: { source, target } once first activated */
+  let crickets = null;
+
+  const manager = {
+    /** True once `unlock()` has run — even in silent mode (the gesture was honored). */
+    unlocked: false,
+    /** True when no backend and no AudioContext exist: every cue no-ops. */
+    silent: false,
+    /** The session-only mute flag (Q3): the serializer never sees it. */
+    muted: false,
+
+    /**
+     * Honor a first gesture: build the graph (real AudioContext or the injected backend), resume a
+     * suspended context, and detach the capture fallback listeners. Safe to call any number of
+     * times — later calls are no-ops. In silent mode (no backend, no AudioContext) this only flips
+     * the flags; the shell's calls stay harmless.
+     */
+    unlock() {
+      if (manager.unlocked) return;
+      manager.unlocked = true;
+      detachGestureListeners();
+
+      const Ctor = audioContextConstructor();
+      const made = backend ?? (Ctor ? new Ctor() : null);
+      if (!made) {
+        manager.silent = true;
+        return;
+      }
+      ctx = made;
+      master = ctx.createGain();
+      master.gain.value = manager.muted ? 0.0001 : MASTER_LEVEL;
+      master.connect(ctx.destination);
+      noise = makeNoiseBuffer(ctx);
+      if (ctx.state === 'suspended' && typeof ctx.resume === 'function') ctx.resume();
+    },
+
+    /**
+     * Session-only mute (Q3): ramp the master gain down/up, never a hard cut — a click on a toll
+     * is worse than the toll. The flag is remembered even before unlock so a mute pressed on the
+     * title card applies the instant the graph appears.
+     * @param {boolean} muted
+     */
+    setMuted(muted) {
+      manager.muted = muted === true;
+      if (!ctx || !master) return;
+      const t = ctx.currentTime;
+      const g = master.gain;
+      g.cancelScheduledValues?.(t);
+      g.setValueAtTime(g.value ?? MASTER_LEVEL, t);
+      g.linearRampToValueAtTime(manager.muted ? 0.0001 : MASTER_LEVEL, t + MUTE_RAMP_SECONDS);
+    },
+
+    /**
+     * Dispatch one one-shot cue by name. Unknown names never throw (cueRules' contract): the
+     * `onUnknownCue` hook gets the shell bug, the graph stays untouched. The curfew bell schedules
+     * {@link CURFEW_BELL_TOLLS} slow tolls from `CURFEW_BELL_TOLLS`'s count — the manager owns the
+     * spacing, the rules own the count.
+     * @param {string} name a name from `AUDIO_CUES`
+     */
+    cue(name) {
+      if (!ONE_SHOT_CUES.has(name)) {
+        if (onUnknownCue) onUnknownCue(name);
+        return;
+      }
+      if (manager.silent || !ctx || !master) return;
+      const t0 = ctx.currentTime + 0.005;
+      switch (name) {
+        // 6:00 PM: three slow bronze tolls — a low fundamental with a bronze partial, long decay.
+        case 'curfewBell': {
+          for (let i = 0; i < CURFEW_BELL_TOLLS; i++) {
+            tone(ctx, master, { t0: t0 + i * BELL_TOLL_SPACING, freq: 196, type: 'sine', dur: 2.4, peak: 0.55, partial: 2.76 });
+          }
+          return;
+        }
+        // A snuffed or burned-out torch: a muffled hiss over a low settling thud.
+        case 'torchSnuff':
+        case 'torchBurnout': {
+          noiseVoice(ctx, master, noise, { t0, dur: 0.3, peak: 0.22, filter: 'lowpass', filterFreq: 1100 });
+          tone(ctx, master, { t0: t0 + 0.02, freq: 95, type: 'sine', dur: 0.35, peak: 0.3, glideTo: 52 });
+          return;
+        }
+        // Hoe on soil: a dull thud with a scrape of dirt.
+        case 'till': {
+          tone(ctx, master, { t0, freq: 120, type: 'sine', dur: 0.14, peak: 0.3, glideTo: 70 });
+          noiseVoice(ctx, master, noise, { t0, dur: 0.12, peak: 0.12, filter: 'lowpass', filterFreq: 500 });
+          return;
+        }
+        // Axe on wood: a mid knock with a chip of noise.
+        case 'chop': {
+          tone(ctx, master, { t0, freq: 210, type: 'triangle', dur: 0.11, peak: 0.32, glideTo: 130 });
+          noiseVoice(ctx, master, noise, { t0, dur: 0.05, peak: 0.1, filter: 'highpass', filterFreq: 1800 });
+          return;
+        }
+        // Pickaxe on stone/ore: a bright metallic ping.
+        case 'clink': {
+          tone(ctx, master, { t0, freq: 1900, type: 'sine', dur: 0.13, peak: 0.18, partial: 1.42 });
+          noiseVoice(ctx, master, noise, { t0, dur: 0.04, peak: 0.06, filter: 'highpass', filterFreq: 3200 });
+          return;
+        }
+        // Sword swing: a short upward noise sweep.
+        case 'slash': {
+          noiseVoice(ctx, master, noise, { t0, dur: 0.18, peak: 0.16, filter: 'bandpass', filterFreq: 700, filterEnd: 3000, Q: 2 });
+          return;
+        }
+        // Pickup: a small bright rising blip.
+        case 'pickup': {
+          tone(ctx, master, { t0, freq: 520, type: 'sine', dur: 0.09, peak: 0.2, glideTo: 780 });
+          return;
+        }
+        // A door/building entry: a slow creaking glide down.
+        case 'doorCreak': {
+          tone(ctx, master, { t0, freq: 260, type: 'sawtooth', dur: 0.5, peak: 0.08, glideTo: 140 });
+          return;
+        }
+        // The Highway Loop Warp's soft wind swell.
+        case 'warpWhoosh': {
+          noiseVoice(ctx, master, noise, { t0, dur: 0.6, peak: 0.18, filter: 'bandpass', filterFreq: 380, filterEnd: 900, Q: 1.4 });
+          return;
+        }
+        // Unreachable: ONE_SHOT_CUES guards the switch.
+        default:
+          return;
+      }
+    },
+
+    /**
+     * Steer the sustained dusk-cricket loop — the ONE cue that is state, not an event. The shell
+     * computes {@link cricketAmbient}'s `{ active, gain }` every tick and calls this with it; the
+     * manager ramps toward the target so the loop never snaps. The loop stays alive once started and
+     * simply rides at gain 0 when a Hollowed closes to the silence radius (dead silence, Q6) — no
+     * restart click, no timer to leak.
+     * @param {{ active: boolean, gain: number }} state from `cricketAmbient`
+     */
+    setCricket(state) {
+      if (manager.silent || !ctx || !master) return;
+      const target = state.active === true ? Math.max(0, Math.min(1, state.gain ?? 0)) * CRICKET_LEVEL : 0;
+      if (!crickets) {
+        if (target <= 0) return; // nothing to steer yet — the first active tick builds the loop
+        // Noise through a high-Q band around the cricket band, gated by two LFOs: a fast chirp
+        // texture and a slow burst envelope.
+        const src = ctx.createBufferSource();
+        src.buffer = noise;
+        src.loop = true;
+        const band = ctx.createBiquadFilter();
+        band.type = 'bandpass';
+        band.frequency.value = 4400;
+        band.Q.value = 9;
+        const gate = ctx.createGain();
+        gate.gain.value = 0.5;
+        const chirp = ctx.createOscillator();
+        chirp.type = 'square';
+        chirp.frequency.value = 27;
+        const chirpDepth = ctx.createGain();
+        chirpDepth.gain.value = 0.5;
+        const burst = ctx.createOscillator();
+        burst.type = 'square';
+        burst.frequency.value = 2.6;
+        const burstDepth = ctx.createGain();
+        burstDepth.gain.value = 0.5;
+        const targetGain = ctx.createGain();
+        targetGain.gain.value = 0.0001;
+        chirp.connect(chirpDepth);
+        chirpDepth.connect(gate.gain);
+        burst.connect(burstDepth);
+        burstDepth.connect(gate.gain);
+        src.connect(band);
+        band.connect(gate);
+        gate.connect(targetGain);
+        targetGain.connect(master);
+        src.start();
+        chirp.start();
+        burst.start();
+        crickets = { source: src, target: targetGain };
+      }
+      const t = ctx.currentTime;
+      const g = crickets.target.gain;
+      g.cancelScheduledValues?.(t);
+      g.setValueAtTime(g.value, t);
+      g.linearRampToValueAtTime(Math.max(target, 0.0001), t + CRICKET_RAMP_SECONDS);
+    },
+
+    /** Tear down: remove the capture listeners, stop the loop, close the context (browser only). */
+    dispose() {
+      detachGestureListeners();
+      if (crickets && ctx) {
+        try {
+          crickets.source.stop();
+        } catch { /* an already-stopped source is fine */ }
+        crickets = null;
+      }
+      if (ctx && typeof ctx.close === 'function') ctx.close();
+      ctx = null;
+      master = null;
+      noise = null;
+      manager.unlocked = false;
+      manager.silent = false;
+    },
+  };
+
+  // The iOS/capturing fallback (Q2): capture-phase window listeners installed at construction, so a
+  // first gesture unlocks audio even if the game's own listeners swallow it. They detach after the
+  // first unlock. Browser-only — the Node tests never see them.
+  let gestureCleanup = null;
+  function detachGestureListeners() {
+    if (gestureCleanup) {
+      gestureCleanup();
+      gestureCleanup = null;
+    }
+  }
+  if (typeof globalThis !== 'undefined' && globalThis.window && typeof globalThis.window.addEventListener === 'function') {
+    const onGesture = () => manager.unlock();
+    globalThis.window.addEventListener('keydown', onGesture, true);
+    globalThis.window.addEventListener('pointerdown', onGesture, true);
+    gestureCleanup = () => {
+      globalThis.window.removeEventListener('keydown', onGesture, true);
+      globalThis.window.removeEventListener('pointerdown', onGesture, true);
+    };
+  }
+
+  return manager;
+}

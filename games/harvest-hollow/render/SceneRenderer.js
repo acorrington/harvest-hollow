@@ -141,10 +141,14 @@ export class SceneRenderer {
    *   divides the view by this to sample the cache and multiplies back to place it (Game1.cs L101).
    * @param {object|null} [options.theme=null] the ruleset's theme registry (`describeTile` /
    *   `describeObject` / `dirt` palette); per-frame `options.theme` overrides it.
+   * @param {Record<string, HTMLImageElement | null> | null} [options.atlases=null] Milestone 6
+   *   Stage B: the loaded sprite-sheet bundle. Threaded to every `drawEntity` call and the object /
+   *   character painters; null keeps the whole render procedural (every headless test).
    */
   constructor(options = {}) {
     this.pixelZoom = options.pixelZoom ?? 1;
     this.theme = options.theme ?? null;
+    this.atlases = options.atlases ?? null;
     /** Depth-sorted queue rebuilt every frame: `{ depth, paint(ctx) }`. */
     this._paintQueue = [];
   }
@@ -273,7 +277,7 @@ export class SceneRenderer {
       ctx.imageSmoothingEnabled = smoothing;
       return;
     }
-    drawMineTiles(ctx, location, theme, viewport);
+    drawMineTiles(ctx, location, theme, viewport, this.atlases);
   }
 
   // -------------------------------------------------------------------------
@@ -476,17 +480,18 @@ export class SceneRenderer {
   _queueObjects(ctx, location, viewport, theme, options) {
     const tileSize = location.tileSize ?? SOURCE_TILE_SIZE;
 
-    // The chest: only via `location.chest`, with the identity guard that re-reads the tile.
+    // The chest: only via `location.chest`, with the identity guard that re-reads the tile. The
+    // Stage B bundle rides along as the painters' third argument (null = procedural, the tests).
     const chest = location.chest ?? null;
     if (chest && location.getObjectAt?.(chest.tx, chest.ty) === chest && this._isVisible(chest, viewport)) {
-      this.queuePaint(chest.ty * tileSize + tileSize, (c) => options.paintChest?.(c, chest));
+      this.queuePaint(chest.ty * tileSize + tileSize, (c) => options.paintChest?.(c, chest, this.atlases));
     }
 
     // The shipping bin: only via `location.shippingBin`, sorted at the bottom edge of its footprint
     // tile — the same depth a chest or a tree sorts at.
     const bin = location.shippingBin ?? null;
     if (bin && this._isVisible(bin, viewport)) {
-      this.queuePaint(bin.tileY * tileSize + tileSize, (c) => options.paintShippingBin?.(c, bin));
+      this.queuePaint(bin.tileY * tileSize + tileSize, (c) => options.paintShippingBin?.(c, bin, this.atlases));
     }
 
     // Resource clumps, depth-sorted by the bottom of their box (the source's clump loop).
@@ -506,7 +511,7 @@ export class SceneRenderer {
       // FarmProp (host demo class): a string `kind` plus numeric `tx`/`ty`, sorted by its own
       // `sortDepth` getter so a tree's canopy sorts from its trunk.
       if (typeof object.kind === 'string' && typeof object.tx === 'number' && typeof object.ty === 'number') {
-        this.queuePaint(sortDepthFor(object), (c) => options.paintProp?.(c, object));
+        this.queuePaint(sortDepthFor(object), (c) => options.paintProp?.(c, object, this.atlases));
         continue;
       }
 
@@ -517,7 +522,7 @@ export class SceneRenderer {
         (object.isBreakableStone?.() === true || object._name === 'Boulder') &&
         typeof options.paintStoneObject === 'function'
       ) {
-        this.queuePaint(object.ty * tileSize + tileSize, (c) => options.paintStoneObject(c, object));
+        this.queuePaint(object.ty * tileSize + tileSize, (c) => options.paintStoneObject(c, object, this.atlases));
         continue;
       }
 
@@ -525,7 +530,7 @@ export class SceneRenderer {
       const descriptor = theme?.describeObject?.(object) ?? theme?.fallbackObject;
       if (!descriptor) continue;
       const rect = { x: object.tx * tileSize, y: object.ty * tileSize, width: tileSize, height: tileSize };
-      this.queuePaint(object.ty * tileSize + tileSize, (c) => drawEntity(c, descriptor, rect));
+      this.queuePaint(object.ty * tileSize + tileSize, (c) => drawEntity(c, descriptor, rect, this.atlases));
     }
   }
 
@@ -552,15 +557,15 @@ export class SceneRenderer {
       if (!this._isVisible(character, viewport)) continue;
       this.queuePaint(sortDepthFor(character), (c) => {
         if (character === options.farmer && typeof options.paintPlayerArt === 'function') {
-          options.paintPlayerArt(c, character);
+          options.paintPlayerArt(c, character, this.atlases);
         } else if (character.isNpc === true && typeof options.paintNpcArt === 'function') {
           // Milestone 3: the townsfolk — a nominal tag branch BEFORE the monster painter, which gates
           // on `isMonster` and would answer nothing for them. Self-anchoring, same contract.
-          options.paintNpcArt(c, character);
+          options.paintNpcArt(c, character, this.atlases);
         } else if (typeof options.paintMonsterArt === 'function') {
           // The monster painter gates on the nominal tag itself (Rule 4 — no cross-port `instanceof`);
           // a character with no monster art simply paints nothing here.
-          options.paintMonsterArt(c, character);
+          options.paintMonsterArt(c, character, this.atlases);
         }
         if (debugBoxes) this._paintDebugBox(c, character);
       });

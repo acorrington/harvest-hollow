@@ -20,7 +20,10 @@
  *     flag the menu click sets before the warp, MineElevatorMenu.cs L94-95); Esc cancels. Rows are
  *     ≥ 44 px tall — the M4 spec's touch target.
  *   - **shaft** — the fall question. `Y`/Enter jumps (`FALL_DOWN_SHAFT`, the dialogue's confirmation,
- *     MineShaft.cs L3104-3109); `N`/Esc declines.
+ *     MineShaft.cs L3104-3109); `N`/Esc declines. Milestone 6 (Gate-1 blocker 3): the question
+ *     also carries >= 44 px Jump / Stay buttons — the touch player's answer to both — and the
+ *     title row carries the >= 44 px X close button both modes share (elevator: the Esc cancel;
+ *     shaft: the "Do nothing" decline — neither dispatches).
  *
  * While open the overlay holds the engine paused under the `'prompt'` reason and swallows every key,
  * so a stray `T` cannot sleep the day out from under the menu and Escape cancels here rather than
@@ -79,7 +82,10 @@ export function createMinePromptOverlay({ engine, session }) {
 
   const card = document.createElement('div');
   Object.assign(card.style, {
-    minWidth: '260px',
+    // Milestone 6 (Gate-1 blocker 3): narrow-portrait width — `min(max, 100vw - 32px)`
+    // keeps the card inside a 320px phone; the old hard minWidth overflowed it.
+    width: 'min(360px, calc(100vw - 32px))',
+    minWidth: '0',
     maxWidth: '360px',
     padding: '16px 18px',
     background: 'rgba(14,18,13,0.96)',
@@ -90,14 +96,41 @@ export function createMinePromptOverlay({ engine, session }) {
   });
   root.appendChild(card);
 
+  // Milestone 6 (Gate-1 blocker 3): the title row carries the >= 44 px X close button —
+  // the touch player's way out of the card in both modes. The row takes over the title's
+  // old bottom margin.
+  const titleRow = document.createElement('div');
+  Object.assign(titleRow.style, {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '8px',
+    marginBottom: '10px',
+  });
   const title = document.createElement('div');
   Object.assign(title.style, {
     fontWeight: 'bold',
     letterSpacing: '1px',
-    marginBottom: '10px',
     color: '#f0e6d6',
   });
-  card.appendChild(title);
+  const closeX = document.createElement('button');
+  Object.assign(closeX.style, {
+    minWidth: '44px',
+    minHeight: '44px',
+    flexShrink: '0',
+    background: 'rgba(240,230,214,0.08)',
+    border: '1px solid rgba(240,230,214,0.25)',
+    borderRadius: '6px',
+    color: '#e8dcc4',
+    font: 'bold 16px ui-monospace, "Cascadia Mono", Consolas, monospace',
+    cursor: 'pointer',
+  });
+  closeX.textContent = 'X';
+  closeX.setAttribute('aria-label', 'Close');
+  closeX.addEventListener('click', close);
+  titleRow.appendChild(title);
+  titleRow.appendChild(closeX);
+  card.appendChild(titleRow);
 
   const body = document.createElement('div');
   Object.assign(body.style, {
@@ -258,7 +291,51 @@ export function createMinePromptOverlay({ engine, session }) {
     question.textContent = 'Jump down the shaft?';
     Object.assign(question.style, { color: '#f0e6d6' });
     body.appendChild(question);
-    hint.textContent = 'Y / Enter jumps · N / Esc stays';
+    // Milestone 6 (Gate-1 blocker 3): the >= 44 px answer buttons — the touch player's
+    // path to both answers. Jump mirrors the KeyY/Enter arm exactly (close FIRST, then the
+    // dispatch's synchronous listeners — the camera snap — observe the closed prompt);
+    // Stay mirrors N/Esc ("Do nothing", no dispatch).
+    const answerRow = document.createElement('div');
+    Object.assign(answerRow.style, {
+      display: 'flex',
+      gap: '8px',
+      marginTop: '10px',
+    });
+    const jumpBtn = document.createElement('button');
+    Object.assign(jumpBtn.style, {
+      flex: '1',
+      minHeight: '44px',
+      background: 'rgba(232,197,106,0.12)',
+      border: '1px solid rgba(232,197,106,0.45)',
+      borderRadius: '6px',
+      color: '#e8c56a',
+      font: 'bold 13px ui-monospace, "Cascadia Mono", Consolas, monospace',
+      letterSpacing: '1px',
+      cursor: 'pointer',
+    });
+    jumpBtn.textContent = 'Jump';
+    jumpBtn.addEventListener('click', () => {
+      close(); // close FIRST, exactly like the key arm above
+      session.dispatch({ type: 'FALL_DOWN_SHAFT' });
+    });
+    const stayBtn = document.createElement('button');
+    Object.assign(stayBtn.style, {
+      flex: '1',
+      minHeight: '44px',
+      background: 'rgba(240,230,214,0.08)',
+      border: '1px solid rgba(240,230,214,0.25)',
+      borderRadius: '6px',
+      color: '#e8dcc4',
+      font: 'bold 13px ui-monospace, "Cascadia Mono", Consolas, monospace',
+      letterSpacing: '1px',
+      cursor: 'pointer',
+    });
+    stayBtn.textContent = 'Stay';
+    stayBtn.addEventListener('click', close); // "Do nothing" — no dispatch
+    answerRow.appendChild(jumpBtn);
+    answerRow.appendChild(stayBtn);
+    body.appendChild(answerRow);
+    hint.textContent = 'Tap Jump / Stay · keys: Y jumps · N stays · X closes';
   }
 
   // --- Public interface ----------------------------------------------------------------

@@ -24,6 +24,7 @@ import { Camera } from '../../engine/Camera.js';
 import { Particles } from '../../engine/Particles.js';
 import { beginHud } from '../../engine/ui/hudHelpers.js';
 import { registerGame } from './game.js';
+import { loadSpriteAtlases } from './render/spriteArt.js';
 import {
   SIM_TILE,
   ART_TILE,
@@ -66,6 +67,9 @@ import { Character, FACING } from '../../js/characters/Character.js';
  * @param {Object} [options]
  * @param {HTMLCanvasElement|null} [options.canvas] Defaults to `#game`.
  * @param {Partial<import('../../engine/GameEngine.js').GameEngineOptions>} [options.engineOptions]
+ * @param {Record<string, HTMLImageElement | null>} [options.atlases] Milestone 6 Stage B: the
+ *   preloaded sprite-sheet bundle (the browser auto-boot below awaits it before calling this);
+ *   omitted or empty keeps every painter on its procedural Stage A art.
  * @returns {object} the game handle from `registerGame` (carries `engine`, `world`, `player`,
  *   `camera`, `particles`, `session`, `debugPanel`, `minePrompt`, `showTitle`, `startPlaying`)
  */
@@ -116,7 +120,7 @@ export function startGame(options = {}) {
     ...options.engineOptions,
   });
 
-  const game = registerGame(engine);
+  const game = registerGame(engine, { atlases: options.atlases ?? null });
 
   // Engine diagnostics -> the footer, instead of a debugger.
   const status = typeof document !== 'undefined' ? document.getElementById('status') : null;
@@ -231,11 +235,15 @@ export {
 // ---------------------------------------------------------------------------
 
 // Auto-boot in a browser. Tests import `startGame` and pass their own canvas, so the guard below
-// must stay a no-op outside a real page. Verbatim from the old `main.js` (L3595-3609).
+// must stay a no-op outside a real page. Milestone 6 Stage B changed the one word: the boot is now
+// async — the sprite sheets are preloaded BEFORE `startGame`, so the first painted frame already
+// carries the painted art. A sheet that fails to load resolves `null` for itself alone (its cells
+// fall back to the procedural stubs), so a missing PNG can never fail the boot.
 if (typeof document !== 'undefined' && typeof document.getElementById === 'function') {
-  const boot = () => {
+  const boot = async () => {
     try {
-      startGame();
+      const atlases = await loadSpriteAtlases();
+      startGame({ atlases });
     } catch (error) {
       console.error('[Harvest Hollow] boot failed:', error);
       const note = document.getElementById('booting');

@@ -19,6 +19,13 @@
  *     Escape closes at any point. Every other key is swallowed while the card is up, exactly like
  *     the shop overlay: its raw listener is registered at creation (folding BEFORE the hotkey
  *     listener) and holds the engine paused under `'dialogue'`.
+ *   - Milestone 6 (Gate-1 blockers 3 + 4) makes the card touch-playable: the card itself takes
+ *     `pointerEvents: 'auto'` (the root stays `'none'`, so taps outside it still reach the world)
+ *     and a tap on it mirrors the reveal/close key exactly; the title row carries the >= 44 px X
+ *     close button, and a "Browse shop" button — shown only for a face-to-face conversation, never
+ *     the locked-door knock — closes the card and hands the NPC id to `onBrowseShop`, the shell's
+ *     path to the townsfolk counters (KeyV's twin). Lantern oil, tool upgrades and the Warded
+ *     sword are therefore reachable without a keyboard.
  *
  * DOM-safe like the rest of the shell's overlays: with no `document` — or a partial stub without
  * a `body`, as the headless engine test installs — it answers `null`.
@@ -33,6 +40,14 @@ import { selectDialoguePool } from '../../../js/npcs/selectDialoguePool.js';
 const CHARS_PER_SECOND = 40;
 
 /**
+ * Gate-2 blocker 3: the one townsfolk whose conversation opens the blacksmith's counter —
+ * Gideon, the Blacksmith, and the sole source of tool upgrades and the Warded Sword (the F15
+ * Guardian's key). The gate lives HERE, not in `js/npcs`: the headless data layer carries no UI
+ * metadata, and this module is already the shell's card.
+ */
+const FORGE_NPC_ID = 'gideon';
+
+/**
  * Builds the dialogue overlay. Call {@link open} (the shell, on talking to a townsfolk) to show it.
  *
  * @param {Object} options
@@ -40,10 +55,18 @@ const CHARS_PER_SECOND = 40;
  *   the raw key listener the card reads
  * @param {import('../../../engine/GameSession.js').GameSession} options.session the session — carries
  *   the `npcs` state bag (`met`/`rotation`) and the clock the selector reads
+ * @param {(npcId: string) => void} [options.onBrowseShop] the shell's browse handler — the
+ *   "Browse shop" button closes the card and calls it with the townsfolk id (Gate-1 blocker 4:
+ *   the touch player's path to the NPC counters). Omit it and the button never shows.
+ * @param {() => void} [options.onOpenForge] the shell's forge handler — the "Open Forge" button
+ *   closes the card and calls it (Gate-2 blocker 3: the blacksmith's counter is the ONLY place
+ *   tool upgrades and the Warded Sword are forged, and KeyB is a keyboard-only door — this is
+ *   the touch player's path to it). Shown for {@link FORGE_NPC_ID} only, never on a knock.
+ *   Omit it and the button never shows.
  * @returns {{ root: HTMLElement, open: (npcId: string, context?: object) => boolean,
  *            close: () => void, isOpen: () => boolean, destroy: () => void }|null}
  */
-export function createDialogueOverlay({ engine, session }) {
+export function createDialogueOverlay({ engine, session, onBrowseShop = null, onOpenForge = null }) {
   // DOM-safe: a real browser has `document.body`; the headless engine test installs a stub
   // document without one, and the overlay must not throw there (the shop overlay's pattern).
   if (typeof document === 'undefined' || !document.body || typeof document.createElement !== 'function') {
@@ -60,6 +83,8 @@ export function createDialogueOverlay({ engine, session }) {
   let lastStamp = 0;
   /** @type {boolean} */
   let open_ = false;
+  /** @type {string|null} the NPC the Browse shop button would hand to the shell (null while hidden) */
+  let browseNpcId = null;
 
   // --- DOM -------------------------------------------------------------------------
   const root = document.createElement('div');
@@ -77,8 +102,14 @@ export function createDialogueOverlay({ engine, session }) {
   const card = document.createElement('div');
   Object.assign(card.style, {
     marginBottom: '12vh',
-    minWidth: '380px',
+    // Milestone 6 (Gate-1 blocker 3): narrow-portrait width — `min(max, 100vw - 32px)`
+    // keeps the card inside a 320px phone; the old hard minWidth overflowed it. The card
+    // also takes pointer events (the root stays 'none' so taps outside it still reach the
+    // world): its tap handler mirrors the reveal/close keys for touch players.
+    width: 'min(560px, calc(100vw - 32px))',
+    minWidth: '0',
     maxWidth: '560px',
+    pointerEvents: 'auto',
     padding: '14px 18px',
     background: 'rgba(14,18,13,0.96)',
     border: '1px solid rgba(240,230,214,0.25)',
@@ -88,14 +119,44 @@ export function createDialogueOverlay({ engine, session }) {
   });
   root.appendChild(card);
 
+  // Milestone 6 (Gate-1 blocker 3): the title row carries the name and the >= 44 px X
+  // close button — the touch player's way out of the card (the key paths below still
+  // work). The row takes over the name's old bottom margin.
+  const titleRow = document.createElement('div');
+  Object.assign(titleRow.style, {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '8px',
+    marginBottom: '6px',
+  });
   const name = document.createElement('div');
   Object.assign(name.style, {
     fontWeight: 'bold',
     letterSpacing: '1px',
-    marginBottom: '6px',
     color: '#f0e6d6',
   });
-  card.appendChild(name);
+  const closeX = document.createElement('button');
+  Object.assign(closeX.style, {
+    minWidth: '44px',
+    minHeight: '44px',
+    flexShrink: '0',
+    background: 'rgba(240,230,214,0.08)',
+    border: '1px solid rgba(240,230,214,0.25)',
+    borderRadius: '6px',
+    color: '#e8dcc4',
+    font: 'bold 16px ui-monospace, "Cascadia Mono", Consolas, monospace',
+    cursor: 'pointer',
+  });
+  closeX.textContent = 'X';
+  closeX.setAttribute('aria-label', 'Close');
+  closeX.addEventListener('click', (event) => {
+    event.stopPropagation(); // the card's tap handler must not also fire behind it
+    close();
+  });
+  titleRow.appendChild(name);
+  titleRow.appendChild(closeX);
+  card.appendChild(titleRow);
 
   const text = document.createElement('div');
   Object.assign(text.style, {
@@ -105,14 +166,82 @@ export function createDialogueOverlay({ engine, session }) {
   });
   card.appendChild(text);
 
+  // Milestone 6 (Gate-1 blocker 4): the "Browse shop" button — the touch player's path to
+  // the townsfolk counters (KeyV's twin). It is only shown for a face-to-face conversation:
+  // the locked-door knock (a shopkeeper indoors) must not offer trade through a closed
+  // door, so `open()` leaves it hidden when the knock context wins. The click closes the
+  // card FIRST (resuming `'dialogue'`) and then hands the id to the shell, which opens the
+  // counter under `'prompt'` — the two pauses never overlap.
+  const browseBtn = document.createElement('button');
+  Object.assign(browseBtn.style, {
+    display: 'none',
+    width: '100%',
+    minHeight: '44px',
+    marginTop: '8px',
+    background: 'rgba(232,197,106,0.12)',
+    border: '1px solid rgba(232,197,106,0.45)',
+    borderRadius: '6px',
+    color: '#e8c56a',
+    font: 'bold 13px ui-monospace, "Cascadia Mono", Consolas, monospace',
+    letterSpacing: '1px',
+    cursor: 'pointer',
+  });
+  browseBtn.textContent = 'Browse shop';
+  browseBtn.addEventListener('click', (event) => {
+    event.stopPropagation(); // the card's tap handler must not also fire behind it
+    if (onBrowseShop == null || browseNpcId == null) return;
+    const id = browseNpcId;
+    close(); // resume 'dialogue' before the counter takes the 'prompt' pause
+    onBrowseShop(id);
+  });
+  card.appendChild(browseBtn);
+
+  // Gate-2 blocker 3: the "Open the Forge" button — the touch player's path to the
+  // blacksmith's counter (KeyB's twin): the ONLY place tool upgrades and the Steel/Warded
+  // Sword are forged, and the Warded Sword is the F15 Guardian's key. Shown for
+  // {@link FORGE_NPC_ID} only, face-to-face only (never on a knock), and only when the
+  // shell supplied a handler. Same seam as Browse: close FIRST (resuming 'dialogue'),
+  // then let the shell open ShopOverlay under its own 'prompt' pause.
+  const forgeBtn = document.createElement('button');
+  Object.assign(forgeBtn.style, {
+    display: 'none',
+    width: '100%',
+    minHeight: '44px',
+    marginTop: '8px',
+    background: 'rgba(214,122,74,0.14)',
+    border: '1px solid rgba(214,122,74,0.5)',
+    borderRadius: '6px',
+    color: '#e08a5a',
+    font: 'bold 13px ui-monospace, "Cascadia Mono", Consolas, monospace',
+    letterSpacing: '1px',
+    cursor: 'pointer',
+  });
+  forgeBtn.textContent = 'Open the Forge';
+  forgeBtn.addEventListener('click', (event) => {
+    event.stopPropagation(); // the card's tap handler must not also fire behind it
+    if (onOpenForge == null) return;
+    close(); // resume 'dialogue' before the counter takes the 'prompt' pause
+    onOpenForge();
+  });
+  card.appendChild(forgeBtn);
+
   const hint = document.createElement('div');
   Object.assign(hint.style, {
     marginTop: '8px',
     color: '#9c8f7d',
     fontSize: '11px',
   });
-  hint.textContent = 'Space reveals · Space again closes · Esc closes';
+  hint.textContent = 'Tap or Space reveals · again closes · Esc closes';
   card.appendChild(hint);
+
+  // Milestone 6 (Gate-1 blocker 3): the card's tap handler — a tap mirrors the reveal/close
+  // key exactly: while the line is still typing it reveals the rest, otherwise it closes.
+  // The buttons stop their own clicks, so only taps on bare card area reach this handler.
+  card.addEventListener('click', () => {
+    if (!open_) return;
+    if (isTyping()) revealAll();
+    else close();
+  });
 
   document.body.appendChild(root);
 
@@ -215,6 +344,15 @@ export function createDialogueOverlay({ engine, session }) {
 
     line = picked.line ?? '';
     name.textContent = `${npc.name} — ${npc.role}`;
+    // The Browse shop button is the shell's touch path to the counter (Gate-1 blocker 4):
+    // shown only for a face-to-face conversation — the locked-door knock must not offer
+    // trade through a closed door — and only when the shell supplied a browse handler.
+    browseNpcId = context.lockedDoor === true ? null : id;
+    browseBtn.style.display = browseNpcId != null && onBrowseShop != null ? 'block' : 'none';
+    // Gate-2 blocker 3: the Forge button rides the same rule — Gideon only, face-to-face
+    // only, handler present only.
+    forgeBtn.style.display =
+      id === FORGE_NPC_ID && context.lockedDoor !== true && onOpenForge != null ? 'block' : 'none';
     open_ = true;
     root.style.display = 'flex';
     engine.pause('dialogue');
@@ -225,6 +363,7 @@ export function createDialogueOverlay({ engine, session }) {
   function close() {
     if (!open_) return;
     open_ = false;
+    browseNpcId = null; // the button is hidden with the card — no stale id survives
     stopTypewriter();
     root.style.display = 'none';
     engine.resume('dialogue');
