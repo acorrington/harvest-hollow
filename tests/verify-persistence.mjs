@@ -896,10 +896,10 @@ check('SAVE_GAME -> mutate -> LOAD_GAME restores money, position, tool and stami
     assert.deepEqual(receipt.summary, {
       date: `Y${session.state.date.year} S${session.state.date.season} D${session.state.date.dayOfMonth}`,
       money: moneyAtSave,
-      // Milestone 1: the session boots on the Homestead and the farmer never leaves it here, so the
-      // slot records the location he actually stands in at save time — `captureLocation` reads
-      // `farmer.currentLocation`, not the farm the world object belongs to.
-      location: 'Homestead',
+      // Milestone 5 (Q-1): a fresh run boots at the Crossroads east edge (CROSSROADS_START) and the
+      // farmer never leaves it here, so the slot records the location he actually stands in at save
+      // time — `captureLocation` reads `farmer.currentLocation`, not the farm the world owns.
+      location: 'Crossroads',
     });
 
     const envelope = saves.load('slot1');
@@ -979,8 +979,9 @@ check('the night rides the save: the lantern bag and placed lights round-trip, s
     session.dispatch({ type: 'SAVE_GAME', slot: 'night' });
     const payload = saves.load('night').payload;
 
-    // The payload carries the bag as-is and the placed rows only — the four static lights are
-    // world furniture (re-seeded by the shell at boot), so they never ride the save.
+    // The payload carries the bag as-is and the placed rows only — the two static lights are
+    // world furniture (re-seeded by the shell at boot), so they never ride the save. The M5 zone
+    // Beacons boot dark on a fresh run, so no beacon light rides this save either.
     assert.deepEqual(payload.state.night.lantern, { fuel: 63.5, isOn: true, autoOnFiredToday: true });
     assert.deepEqual(
       payload.state.night.placedLights.map((r) => `${r.locationKey}|${r.kind}`).sort(),
@@ -1014,10 +1015,11 @@ check('the night rides the save: the lantern bag and placed lights round-trip, s
     const homesteadTorch = lights.find((l) => l.locationKey === 'Homestead' && l.kind === 'torch');
     assert.equal(homesteadTorch?.nightsLeft, 2, 'the torch keeps its two nights');
 
-    // The four static lights re-seeded by the shell are untouched — never duplicated by the import.
+    // The two static lights re-seeded by the shell are untouched — never duplicated by the import
+    // (the M5 Beacons boot dark, so they add no static row to this fresh-run save).
     const statics = lights.filter((l) => l.placed === false);
-    assert.equal(statics.length, 4, 'the static lights ride no save and stay seeded');
-    assert.equal(new Set(statics.map((l) => l.id)).size, 4, 'no static duplicated');
+    assert.equal(statics.length, 2, 'the static lights ride no save and stay seeded');
+    assert.equal(new Set(statics.map((l) => l.id)).size, 2, 'no static duplicated');
 
     // ---- v1: no `night` key, version 1 — imports clean, leaves the bag alone ----
     // A deep copy: the shallow spread would share the nested `state` object with `payload`.
@@ -1041,11 +1043,14 @@ check('the held slot index rides the save: an item hold restores exactly, and a 
     const { session, saves } = game;
     const { player } = game;
 
-    // Park an item in the first free pack slot and hold it: an item slot carries no tool name, so
-    // the chip stays stale-but-safe — the saved INDEX is the only record of where the hand was.
+    // A fresh M5 run boots empty-handed, so claim the porch chest first to restore the tool slots —
+    // the scenario this save check has always assumed (tools in 0-5, a free pack beyond). Park an
+    // item in the first free pack slot and hold it: an item slot carries no tool name, so the chip
+    // stays stale-but-safe — the saved INDEX is the only record of where the hand was.
+    player.grantStarterChestGear();
     player.addItemToInventory(createDebrisItem('(O)950', 1));
     const heldIndex = player.items.items.findIndex((it) => it != null && it.qualifiedItemId === '(O)950');
-    assert.ok(heldIndex >= 6, 'the turnip must land in the pack (slots 0-5 are the tools)');
+    assert.ok(heldIndex >= 6, 'the turnip must land in the pack (slots 0-5 are the chest tools)');
     player.selectSlot(heldIndex);
     assert.equal(player.currentToolIndex, heldIndex);
     assert.equal(player.currentTool, null, 'an item hold carries no tool');
@@ -1077,20 +1082,20 @@ check('perk lamps rebuild off the restored errand bag: a load re-seeds exactly w
     const { session, saves } = game;
     const registry = session.state.night.lightRegistry;
     const furniture = () => registry.lights.filter((l) => l.placed !== true);
-    assert.equal(furniture().length, 4, 'boot seeds the four statics and nothing else');
+    assert.equal(furniture().length, 2, 'boot seeds the two statics and nothing else');
 
     // Earn the Roadside Lamps perk in the bag, save, strip the live bag, load it back: the
-    // SNAPSHOT_IMPORTED listener re-seeds off the RESTORED bag — 4 statics + the 3 lamps.
+    // SNAPSHOT_IMPORTED listener re-seeds off the RESTORED bag — 2 statics + the 3 lamps.
     session.state.errands.completed = ['roadsideLamps'];
     session.dispatch({ type: 'SAVE_GAME', slot: 'perk' });
     session.state.errands.completed = [];
     session.state.errands.pinnedId = null;
     session.dispatch({ type: 'LOAD_GAME', slot: 'perk' });
     assert.deepEqual(session.state.errands.completed, ['roadsideLamps'], 'the bag rides the save');
-    assert.equal(furniture().length, 7, 'the load re-seeds 4 statics + the 3 roadside lamps');
-    assert.equal(new Set(furniture().map((l) => l.id)).size, 7, 'no lamp duplicated');
-    // The perk lamps land at their pinned spots — a kind count would not do: one of the four
-    // statics is itself the Crossroads streetlamp, so streetlamps total four.
+    assert.equal(furniture().length, 5, 'the load re-seeds 2 statics + the 3 roadside lamps');
+    assert.equal(new Set(furniture().map((l) => l.id)).size, 5, 'no lamp duplicated');
+    // The perk lamps land at their pinned spots — a kind count would not do: one of the two
+    // statics is itself the Crossroads streetlamp, so streetlamps total four (1 static + 3 perk).
     const ids = new Set(furniture().map((l) => l.id));
     assert.ok(
       ids.has('Homestead|streetlamp|42|18') && ids.has('Homestead|streetlamp|46|16') && ids.has('Crossroads|streetlamp|3|17'),
@@ -1105,7 +1110,7 @@ check('perk lamps rebuild off the restored errand bag: a load re-seeds exactly w
     delete v1.state.npcs;
     session.importSnapshot(v1);
     assert.deepEqual(session.state.errands, { completed: [], pinnedId: null }, 'a v1 load re-seeds the bag');
-    assert.equal(furniture().length, 4, 'a v1 load strips the stale run\'s streetlamps');
+    assert.equal(furniture().length, 2, 'a v1 load strips the stale run\'s streetlamps');
 
     engine.destroy();
   } finally {
@@ -1124,7 +1129,7 @@ check('KeyR strips the perk lamps and resets the townsfolk: the fresh run re-see
     session.state.errands.completed = ['roadsideLamps'];
     session.dispatch({ type: 'SAVE_GAME', slot: 'perk' });
     session.dispatch({ type: 'LOAD_GAME', slot: 'perk' });
-    assert.equal(furniture().length, 7, 'the load re-seeds 4 statics + the 3 lamps');
+    assert.equal(furniture().length, 5, 'the load re-seeds 2 statics + the 3 lamps');
     session.state.npcs.vance = { met: true, rotation: 1, taught: ['torch'] };
 
     keys.down('KeyR');
@@ -1133,7 +1138,7 @@ check('KeyR strips the perk lamps and resets the townsfolk: the fresh run re-see
 
     assert.deepEqual(session.state.errands, { completed: [], pinnedId: null }, 'KeyR must reset the errand bag');
     assert.deepEqual(session.state.npcs.vance, { met: false, rotation: 0 }, 'KeyR must reset the townsfolk');
-    assert.equal(furniture().length, 4, 'KeyR must strip the lamps and keep the four statics');
+    assert.equal(furniture().length, 2, 'KeyR must strip the lamps and keep the two statics');
 
     engine.destroy();
   } finally {
@@ -1141,12 +1146,13 @@ check('KeyR strips the perk lamps and resets the townsfolk: the fresh run re-see
   }
 });
 
-check('KeyR restocks the tools and empties the pack: slots 6-25 nulled, starter tools 0-5 stay (round-2 fix)', () => {
+check('KeyR starts a fresh run empty-handed: every slot nulled, hand parked on the empty hoe slot (M5)', () => {
   const { game, engine, restore } = bootGame();
   try {
     const { player } = game;
-    // Stuff every non-tool slot with carried goods — bought items, held drops — so a fresh run
-    // that only re-stocked the tools would leak them into the new run.
+    // Grant the porch-chest loot plus a stuffed pack, so the reset has something to strip: a fresh
+    // run must forget BOTH the tools and anything carried.
+    player.grantStarterChestGear();
     for (let i = 6; i < player.maxItems; i++) {
       player.items.items[i] = createDebrisItem('(O)388', 1);
     }
@@ -1156,16 +1162,15 @@ check('KeyR restocks the tools and empties the pack: slots 6-25 nulled, starter 
     keys.up('KeyR');
     drive(engine, 2);
 
-    // Slots 0-5 keep the starter gear (tools and the seed stack); 6-25 are nulled — the KeyR
-    // comment's "slots 6-25 emptied" promise now holds.
-    for (let i = 0; i <= 5; i++) {
-      assert.ok(player.items.items[i] != null, `slot ${i} must keep its starter gear`);
-    }
-    for (let i = 6; i < player.maxItems; i++) {
+    // Milestone 5: the starter tools are the porch chest's beat-2 loot, not birthright — the KeyR
+    // fresh run strips EVERY slot (tools, seeds, backpack alike); `player.reset()` below still
+    // re-centres, refills and clears the swing, null-safe on the empty hand.
+    for (let i = 0; i < player.maxItems; i++) {
       assert.equal(player.items.items[i], null, `slot ${i} must be emptied by the fresh run`);
     }
-    assert.equal(player.currentToolIndex, 0, 'the fresh run holds slot 0');
-    assert.equal(player.tool, 'hoe');
+    assert.equal(player.currentToolIndex, 0, 'the fresh run parks the hand on slot 0');
+    assert.equal(player.currentTool, null, 'the empty hoe slot hands nothing');
+    assert.equal(player.tool, 'hoe', 'the stale-but-safe chip name stays until the chest lands');
 
     engine.destroy();
   } finally {
@@ -1235,8 +1240,9 @@ check('the validate gate through the game: a foreign payload is refused before a
     expectSaveCode(() => session.importSnapshot({ ...envelope.payload, version: NaN }), 'VALIDATION_FAILED');
     expectSaveCode(() => session.importSnapshot({ ...envelope.payload, version: 1.5 }), 'VALIDATION_FAILED');
     assert.equal(player.money, moneyBefore, 'a rejected load must not touch the wallet');
-    // Milestone 1 boot is the Homestead, so "no warp" means the active key is still where it booted.
-    assert.equal(session.activeLocationKey, 'Homestead', 'a rejected load must not warp anyone');
+    // Milestone 5 boot is the Crossroads (CROSSROADS_START), so "no warp" means the active key is
+    // still where it booted.
+    assert.equal(session.activeLocationKey, 'Crossroads', 'a rejected load must not warp anyone');
 
     engine.destroy();
   } finally {
@@ -1570,6 +1576,9 @@ check('a v3 save loads into v4 end to end: tierless sword, 270 tank, no blightCo
   const { game, engine, restore } = bootGame();
   try {
     const { session, player } = game;
+    // A fresh M5 run boots empty-handed; claim the porch chest so slot 5 carries the sword the
+    // v3 migration reshapes (the slot this check reads and the serializer rebuilds).
+    player.grantStarterChestGear();
     const payload = session.exportSnapshot();
 
     // The schema this build still reads (validate accepts 1..VERSION), shaped as v3 wrote it:

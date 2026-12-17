@@ -22,6 +22,9 @@ import { createSword } from '../../../js/tools/swordTiers.js';
 import { createDebrisItem } from '../ruleset/itemCatalog.js';
 import { consumableEffect, applyFood, fuelGain } from '../../../js/items/Consumables.js';
 import { createFarmerInput } from './farmerInput.js';
+// Milestone 5: the porch chest's Sun-Flax stack names the shared catalog id (the same qualified
+// id `js/npcs/townsfolkData.js`'s shop/brew tables and `constants.js`' CROP_DATA row key on).
+import { ITEM_SUN_FLAX_SEEDS } from '../../../js/npcs/townsfolkData.js';
 import { CROP_DATA, SIM_TILE, SPAWN, SEED_FOR_TOOL, TOOL_ORDER } from '../constants.js';
 
 /** Direction vectors keyed by the facing constants from `Character.js`. */
@@ -133,6 +136,69 @@ class Player extends Farmer {
     this.currentToolIndex = 0;
     this.currentTool = slots[0];
     this.tool = 'hoe';
+  }
+
+  /**
+   * Milestone 5: the fresh run starts EMPTY-HANDED — the tools are the porch chest's beat-2 loot,
+   * not the farmer's birthright. {@link Player#grantStarterChestGear} is the only path that puts
+   * them back. Every slot goes null (tools, seeds, backpack alike) and the hand parks on the empty
+   * hoe slot: `pressUseTool` answers false on a null hold, the Digit keys toast "That slot is
+   * empty.", and the HUD's water-bar read is already null-guarded (reset's `can != null` guard), so
+   * an empty farmer never throws. The stale `'hoe'` chip name is safe-by-convention — `selectSlot`
+   * only refreshes `player.tool` off real slots.
+   */
+  stripStartGear() {
+    const slots = this.items.items;
+    for (let i = 0; i < slots.length; i++) slots[i] = null;
+    this.currentToolIndex = 0;
+    this.currentTool = null;
+    this.tool = 'hoe'; // stale-but-safe chip (see doc); no slot backs it until the chest lands
+  }
+
+  /**
+   * Milestone 5: the porch chest's one-time loot (beat 2) — the five stone-tier starter tools in
+   * their {@link TOOL_ORDER} slots, the turnip-seed stack (6) in the sowing slot, and the
+   * Sun-Flax stack (4) in the first free slot after the hotbar. Gate-2: "additive" means ADDITIVE —
+   * a fresh run boots empty-handed right beside the shops, so a Day-1 purchase can land in slots
+   * 0-5 before the chest is claimed; those items are RELOCATED to free slots (backpack first)
+   * before the starter gear is written, never overwritten. A second call merely overwrites the
+   * tool slots with fresh stone tier — the shell gates the call behind `claimStarterChest`, so it
+   * runs once per run either way.
+   */
+  grantStarterChestGear() {
+    const slots = this.items.items;
+    // Gate-2: relocate anything the farmer already carries in the six gear slots into free pack
+    // slots (scanning from the top down keeps the hotbar-adjacent item slots 6-7 for real items).
+    for (let i = 0; i < TOOL_ORDER.length; i++) {
+      const carried = slots[i];
+      if (carried == null) continue;
+      let spot = -1;
+      for (let j = slots.length - 1; j >= TOOL_ORDER.length; j--) {
+        if (slots[j] == null) { spot = j; break; }
+      }
+      if (spot >= 0) {
+        slots[spot] = carried;
+        slots[i] = null; // the gear slot opens for the starter tool
+      }
+      // else: the pack is completely full — no free slot to relocate into, and the gear below
+      // overwrites this slot anyway; a fully-stocked pack (unreachable in Day-1 pre-chest play:
+      // empty-handed with a 50g purse) is the one edge where the carried item is the loss.
+    }
+    slots[0] = new Hoe(UPGRADE_TIER.stone);
+    slots[1] = new WateringCan(UPGRADE_TIER.stone);
+    slots[2] = createDebrisItem(`(O)${SEED_FOR_TOOL.seeds}`, 6); // 6 Turnip Seeds
+    slots[3] = new Pickaxe(UPGRADE_TIER.stone);
+    slots[4] = new Axe(UPGRADE_TIER.stone);
+    slots[5] = createSword('rusty');
+    // 4 Sun-Flax Seeds: the first slot at/after the hotbar that is still null.
+    const flax = createDebrisItem(ITEM_SUN_FLAX_SEEDS, 4);
+    for (let i = TOOL_ORDER.length; i < slots.length; i++) {
+      if (slots[i] == null) {
+        slots[i] = flax;
+        break;
+      }
+    }
+    this.selectTool('hoe'); // the hand lands on the fresh hoe, the reset's own default
   }
 
   /**

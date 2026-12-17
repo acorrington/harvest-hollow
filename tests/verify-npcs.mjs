@@ -75,6 +75,7 @@ import {
   ITEM_STONE,
   ITEM_PARSNIP,
   ITEM_DINER_STEW,
+  ITEM_SUN_FLAX,
 } from '../js/npcs/townsfolkData.js';
 import {
   routineAt,
@@ -208,9 +209,14 @@ check('shop tables: Gideon smelts (4 recipes), Vance teaches, Clara brews, Marge
   assert.equal(TOWNSFOLK.vance.shop.special.id, 'teach');
   assert.deepEqual(Object.keys(TOWNSFOLK.vance.shop.sell), [], 'Vance buys nothing');
 
-  // Clara — three brews.
+  // Clara — the three Milestone-3 brews plus the two Milestone-5 presses (sun-flax and raw amber
+  // each feed the oil economy a second way; the golden-squash amber arm stays as M3 pinned it).
   assert.equal(TOWNSFOLK.clara.shop.special.id, 'brew');
-  assert.equal(TOWNSFOLK.clara.shop.special.recipes.length, 3);
+  assert.equal(TOWNSFOLK.clara.shop.special.recipes.length, 5, 'Clara brews and presses five ways');
+  const sunFlaxPress = TOWNSFOLK.clara.shop.special.recipes.find((r) => r.id === 'sun-flax-press');
+  assert.ok(sunFlaxPress, 'Clara has the sun-flax pressing');
+  assert.equal(sunFlaxPress.inputs[ITEM_SUN_FLAX], 2);
+  assert.equal(sunFlaxPress.output[ITEM_LANTERN_OIL], 1);
 
   // Marge — two cooks.
   assert.equal(TOWNSFOLK.marge.shop.special.id, 'cook');
@@ -377,7 +383,7 @@ check('createStardewState seeds four townsfolk flags and a fresh errand bag', ()
 });
 
 check('the serializer round-trips npcs and errands through a farmer-less session', () => {
-  assert.equal(SAVE_GAME_VERSION, 4, 'the save schema must be at v4');
+  assert.equal(SAVE_GAME_VERSION, 5, 'the save schema must be at v5 (M5: beacons, lantern, progression)');
   assert.equal(SAVE_GAME_TAG, 'harvest-hollow');
 
   const source = new GameSession({ ruleset: stardewDemoRuleset });

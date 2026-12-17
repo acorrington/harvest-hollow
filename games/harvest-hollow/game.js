@@ -22,7 +22,10 @@ import { clamp, smoothing } from '../../engine/math.js';
 import { FarmWorld } from './world/FarmWorld.js';
 import { Player } from './world/Player.js';
 import { Tool } from '../../js/tools/Tool.js';
-import { buildHollowWorld, HOLLOW_START, PORCH_LANDING, HOLLOW_STATIC_LIGHTS } from './world/hollowWorld.js';
+import {
+  buildHollowWorld, HOLLOW_START, PORCH_LANDING, HOLLOW_STATIC_LIGHTS, HOLLOW_BEACON_LIGHTS,
+  CROSSROADS_START, isHighwayExitTile, applyBeaconRelight, applyBeaconUnlight, applyHighwayState,
+} from './world/hollowWorld.js';
 import {
   SIM_TILE, ART_TILE, PIXEL_ZOOM, VIEW_SCALE, MAP_TILES_X, MAP_TILES_Y,
   ZOOM_STEP, ZOOM_MIN, ZOOM_MAX,
@@ -49,6 +52,10 @@ import { createSaveOverlay } from './render/SaveOverlay.js';
 import { createDialogueOverlay } from './render/DialogueOverlay.js';
 import { createNpcShopOverlay } from './render/NpcShopOverlay.js';
 import { createNoticeBoardOverlay } from './render/NoticeBoardOverlay.js';
+// Milestone 5: the Highway Exit's epilogue/credits card — the win's presentation layer, modelled on
+// DialogueOverlay (DOM-safe factory, own engine-pause reason, raw key listener). The headless half
+// (`chooseEpilogue`, the auto-save) stays in game.js's callbacks; the card only presents.
+import { createEpilogueOverlay } from './render/EpilogueOverlay.js';
 import { createPrecipitationLayer } from './render/PrecipitationLayer.js';
 import { GameSession } from '../../engine/GameSession.js';
 import { SaveManager, createBrowserStorage } from '../../engine/SaveManager.js';
@@ -81,6 +88,14 @@ import { resolveMonsterSwing } from '../../js/combat/combatResolver.js';
 import { resolveCozyFail } from '../../js/monsters/cozyFail.js';
 import { BlightCrawler } from '../../js/characters/BlightCrawler.js';
 import { WispLure } from '../../js/characters/WispLure.js';
+// Milestone 5: the Night-1 rail watcher — a scripted, dormant Hollowed that never joins the
+// `tickMonsters` feed; it stands 8 tiles beyond the porch light and melts on approach or swing.
+import { Hollowed } from '../../js/characters/Hollowed.js';
+// Milestone 5: the finale chamber's two constants — the floor number the guardian kill path
+// checks and the fixed guardian plan whose length is the gate's kill count. The band module's
+// own suite pins the two floor constants equal (Q-155), so the shell reads the layout file's.
+import { FINALE_MINE_LEVEL } from './ruleset/mineLayouts.js';
+import { FINALE_MONSTER_PLAN } from '../../js/monsters/mineMonsterBands.js';
 import { WEAPON_TYPE } from '../../js/tools/MeleeWeapon.js';
 // Milestone 3: the Autumn boot date — `new WorldDate(1, 2, 1)` is Fall 1, Year 1 (season index 2).
 import { WorldDate } from '../../js/calendar/WorldDate.js';
@@ -93,6 +108,21 @@ import { WorldDate } from '../../js/calendar/WorldDate.js';
 import { TOWNSFOLK, TOWNSFOLK_IDS, doorLockMinute } from '../../js/npcs/townsfolkData.js';
 import { routineAt } from '../../js/npcs/NpcRoutine.js';
 import { createErrandState, hasPerk, perkLights } from '../../js/errands/ErrandManager.js';
+// Milestone 5: the four headless story/light/spawn/harvest leaves — the Day-1 beat bag and the
+// win/endless pair (`js/progression/hollowProgression.js`), the three Beacon recipes and their
+// atomic in-person relight (`js/lighting/beacons.js`), the pure night-spawn plan and the night-1
+// safety rail (`js/monsters/nightSpawnPlan.js`), and the Moon-Bloom night-harvest gate
+// (`js/crops/harvestGates.js`). All four are import-free leaves the shell feeds; none reads the
+// engine or the world builder.
+import {
+  createProgressionState, advanceBeat, endDay1, claimStarterChest,
+  objective as progressionObjective, chooseEpilogue,
+} from '../../js/progression/hollowProgression.js';
+import { checkBeaconRecipe, relightBeacon, isBeaconLit } from '../../js/lighting/beacons.js';
+// Gate-2: `NIGHT1_RAIL` rides with the plan — Q-163 keeps the rail's distances (standoff, melt)
+// in the plan's own table, and the shell's watcher tile and melt radius read them from there.
+import { getNightSpawnPlan, NIGHT1_RAIL } from '../../js/monsters/nightSpawnPlan.js';
+import { canHarvestCrop, harvestBlockReason } from '../../js/crops/harvestGates.js';
 
 // The Mine lobby's landing tile: the open tile under the entrance's U ladder, facing DOWN toward
 // the hall. Both warp legs use it — `KeyM` walking in and `tryInteract`'s entrance branch — so a
@@ -122,6 +152,11 @@ export function registerGame(engine) {
     defaultBounds: { width: MAP_TILES_X * SIM_TILE, height: MAP_TILES_Y * SIM_TILE },
   });
   const player = new Player(world, camera);
+  // Milestone 5: a fresh run starts EMPTY-HANDED — the five starter tools and the seed stacks are
+  // the porch chest's beat-2 loot (`grantStarterChestGear`), not the farmer's birthright. The
+  // constructor stocks the M1-M4 gear; the strip empties it here, before the title card, so a
+  // loaded save (which overwrites the whole inventory surface) is unaffected.
+  player.stripStartGear();
   // Phase 14: the farmer is the canonical wallet (`Farmer.money`, Farmer.cs L1989-2013). Attaching
   // him to the world adopts its 50g seed (Milestone 3's fresh-run purse) through `addUnearnedMoney`
   // (L2036-2039 — the unearned bypass, so the seed never counts toward `totalMoneyEarned`), and
@@ -230,6 +265,29 @@ export function registerGame(engine) {
     for (const light of HOLLOW_STATIC_LIGHTS) {
       seedStaticLight(registry, light.key, light.x, light.y, light.kind, light.radius);
     }
+    // Milestone 5: the zone Beacons join the statics ONLY while their `state.beacons` flag is lit
+    // (Q-3) — a fresh run's two Beacons are dark world furniture, and a loaded save re-seeds the
+    // lights its own beacons bag earned. `seedStaticLight` is idempotent per key, so re-running the
+    // rebuild after a relight simply lands the newly-lit entry.
+    for (const light of HOLLOW_BEACON_LIGHTS) {
+      if (isBeaconLit(session.state.beacons, light.beaconId)) {
+        seedStaticLight(registry, light.key, light.x, light.y, light.kind, light.radius);
+      }
+    }
+    // Milestone 5 (Gate-2): Beacon #3's brazier — the F15 chamber's light. It lives on the shaft,
+    // so `commands.js`' per-entry seed alone leaves it dark after an in-chamber relight (the
+    // rebuild below strips the entry-seeded light and nothing re-plants it until the next entry)
+    // and after a load that lands a won run inside F15. Re-seed it here off the live/restored
+    // bag: the shaft only exists once the level has been entered or restored, and
+    // `seedStaticLight` is idempotent per key, so the entry seed and this one cannot duplicate.
+    if (isBeaconLit(session.state.beacons, 'mine')) {
+      const shaft = session.state.mineLevels?.get(FINALE_MINE_LEVEL) ?? null;
+      const spot = shaft?.ElevatorLightSpot ?? null;
+      if (shaft != null && spot != null) {
+        const key = shaft.constructor.GetLevelName?.(FINALE_MINE_LEVEL) ?? `UndergroundMine${FINALE_MINE_LEVEL}`;
+        seedStaticLight(registry, key, spot.x, spot.y, 'beacon', 7.5);
+      }
+    }
     for (const lamp of perkLights(session.state.errands)) {
       seedStaticLight(registry, lamp.key, lamp.x, lamp.y, lamp.kind, lamp.radius);
     }
@@ -281,7 +339,18 @@ export function registerGame(engine) {
     const pty = player.tilePoint.y;
     for (const id of TOWNSFOLK_IDS) {
       const actor = npcActors[id];
-      const spot = routineAt(TOWNSFOLK[id], minute);
+      // Milestone 5: the win's pending window — Beacon #3 lit and the run not yet endless —
+      // parks Vance at the Highway Exit (40,16, the walkable PATH tile beside the open road)
+      // around the clock: the win's meeting point, reachable any hour. `endlessMode` is the
+      // serializer's own normalization target (a gameWon save loads as endless), so the one flag
+      // covers both the live Stay choice and every reload of a won run.
+      let spot;
+      if (id === 'vance' && session.state.beacons?.mine === true
+        && session.state.progression?.endlessMode !== true) {
+        spot = { location: 'Crossroads', tile: { x: 40, y: 16 } };
+      } else {
+        spot = routineAt(TOWNSFOLK[id], minute);
+      }
       const loc = session.locations.get(spot.location);
       if (loc == null) continue; // an unregistered anchor would orphan the actor — skip it
       if (actor._parkedAt !== spot.location) {
@@ -302,18 +371,22 @@ export function registerGame(engine) {
 
   parkTownsfolk(); // seed the morning anchors once; the `time` system re-parks every tick
 
-  // Milestone 3: the beacon tracker — the seeded beacons (the statics of kind `'beacon'`) and the
-  // proximity answer both the HUD tracker and the dialogue selector's `nearBeacon` context read.
-  // Radius units are tiles — the same `Math.hypot(light.x - x, light.y - y)` vs `light.radius`
-  // comparison `getSafetyState` runs (LightRegistry.js L241-242).
-  const BEACON_LIGHTS = HOLLOW_STATIC_LIGHTS.filter((light) => light.kind === 'beacon');
+  // Milestone 3+5: the beacon tracker — the proximity answer both the HUD tracker and the dialogue
+  // selector's `nearBeacon` context read. Milestone 5 rebased it on `HOLLOW_BEACON_LIGHTS` (the
+  // beacon statics carry their `beaconId` now) and filters by the LIVE lit bag: a dark Beacon's
+  // warmth is not a thing, so the tracker only counts lit Beacons (Q-3). Radius units are tiles —
+  // the same `Math.hypot(light.x - x, light.y - y)` vs `light.radius` comparison `getSafetyState`
+  // runs (LightRegistry.js).
+  function litBeaconLights() {
+    return HOLLOW_BEACON_LIGHTS.filter((light) => isBeaconLit(session.state.beacons, light.beaconId));
+  }
 
-  /** @returns {boolean} true when the farmer stands within a beacon's radius on its own location */
+  /** @returns {boolean} true when the farmer stands within a LIT beacon's radius on its own location */
   function beaconNear() {
     const key = session.activeLocationKey;
     const tx = player.tilePoint.x;
     const ty = player.tilePoint.y;
-    for (const b of BEACON_LIGHTS) {
+    for (const b of litBeaconLights()) {
       if (b.key !== key) continue;
       if (Math.hypot(b.x - tx, b.y - ty) <= b.radius) return true;
     }
@@ -422,6 +495,10 @@ export function registerGame(engine) {
       dialogueOverlay?.close();
       npcShopOverlay?.close();
       noticeBoardOverlay?.close();
+      // Milestone 5: the epilogue card closes like the rest — a load can never land under it, and
+      // its `close()` releases the `'epilogue'` pause reason. The `epilogueOpen` transient clears
+      // with the other shell flags below.
+      epilogueOverlay?.close();
       if (state.screen === 'title') {
         state.screen = 'playing';
         state.swallowUsePress = true;
@@ -456,6 +533,32 @@ export function registerGame(engine) {
       // cooldown must not outlive the session that set it.
       state.pendingFail = null;
       state.resistToastCd = 0;
+      // Milestone 5: the story transients reset the same way — a load never restores the tree
+      // latch, an open epilogue card or a half-counted guardian gate (the persisted
+      // `mineGuardiansCleared` flag rides the bag; the counter restarts at zero).
+      state.fallenTreeInspected = false;
+      state.epilogueOpen = false;
+      state.f15GuardiansDown = 0;
+      // Milestone 5: the zone topology rebuilds IN PLACE off the RESTORED beacon bag — the
+      // relight/unlight/highway flips are all idempotent (Q-7), so a load lands a world identical
+      // to the one the save describes, whether the save was taken mid-run or across a beacon
+      // change. The deep forage patches re-seed inside the woods relight (`applyBeaconRelight`),
+      // and the light rebuild above already re-seeded off the same restored bag — including
+      // Beacon #3's F15 brazier when the shaft was restored with it — so the world and the light
+      // layer agree on the restored bag.
+      const homesteadLoc = session.locations.get('Homestead');
+      const woodsLoc = session.locations.get('DeepWoods');
+      const crossroadsLoc = session.locations.get('Crossroads');
+      const restoredBeacons = session.state.beacons;
+      if (homesteadLoc != null) {
+        if (restoredBeacons?.homestead === true) applyBeaconRelight(homesteadLoc, 'homestead');
+        else applyBeaconUnlight(homesteadLoc, 'homestead');
+      }
+      if (woodsLoc != null) {
+        if (restoredBeacons?.woods === true) applyBeaconRelight(woodsLoc, 'woods');
+        else applyBeaconUnlight(woodsLoc, 'woods');
+      }
+      if (crossroadsLoc != null) applyHighwayState(crossroadsLoc, restoredBeacons?.mine === true);
       // Milestone 4: monsters are never serialized, but the live locations keep whatever the
       // pre-load session held — a load into a night that still had a raid party would keep the
       // stale monsters. The raid tag clears them; the mine's band monsters carry no tag.
@@ -554,6 +657,26 @@ export function registerGame(engine) {
     // tile of the farmer, or the Diner's notice board under the faced tile. The HUD prints nothing
     // while it is empty, and every frame clears it first, so a stale line never lingers.
     promptText: '',
+    // Milestone 5: beat 1's tree-inspected half. The progression bag has no field for it (the beat
+    // is "Vance met AND the tree inspected" and the met half lives in `session.state.npcs.vance`),
+    // so the shell keeps the other half here — runtime-only, like `phase`. A save taken between the
+    // inspect and the greeting drops the flag and the beat simply re-arms on the next inspect.
+    fallenTreeInspected: false,
+    // Milestone 5: the Night-1 rail watcher — the one scripted dormant Hollowed of the first night,
+    // or null. Tagged `railWatcher: true` so the monsters system excludes it from the `tickMonsters`
+    // feed (its dormant pose is scripted, never AI-driven) and the melt check finds it in O(1).
+    // Never serialized; dawn (despawn), KeyR and a load all clear it.
+    railWatcher: null,
+    // Milestone 5: the epilogue card's open flag — `true` while the Highway Exit's credits card is
+    // up (Drive Out / Stay / Return to Title). Runtime-only; a load always lands post-choice
+    // (the `gameWon` save resumes endless), so it never restores open.
+    epilogueOpen: false,
+    // Milestone 5: Beacon #3's guardian gate counter — how many of the finale chamber's
+    // FINALE_MONSTER_PLAN guardians have fallen this session. At the plan's length the persisted
+    // `session.state.progression.mineGuardiansCleared` flips (the brazier's relight gate). The
+    // counter itself is runtime-only: KeyR and a load reset it (the shaft cache rebuilds and the
+    // guardians stand alive again; a save that already won keeps the persisted flag regardless).
+    f15GuardiansDown: 0,
   };
 
   camera.snapTo(player, engine.view);
@@ -614,17 +737,29 @@ export function registerGame(engine) {
   world.onDebrisCollected = onDebrisCollected;
   mine.onDebrisCollected = onDebrisCollected; // `createDebrisItem` already came from the factory
 
-  // Milestone 1 boot: the session starts on `activeLocationKey: 'Homestead'`, but the farmer was
-  // built on the farm and added to `world.characters` above — the key alone does not re-member him,
-  // and without membership the Homestead tick never drives him. One atomic `WARP_LOCATION` to
-  // `HOLLOW_START` moves the character map (the `WARPED` listener above snaps the camera and
-  // re-syncs the viewport), then the stale farm membership is spliced out *directly* — not via
-  // `removeCharacter`, which would null `currentLocation` — so he belongs to exactly one location's
-  // character list. Without the splice, a later Homestead -> Farm warp would hit `addCharacter`'s
-  // already-present skip (GameLocation.js L1984) and leave `currentLocation` null.
-  session.dispatch({ type: 'WARP_LOCATION', ...HOLLOW_START });
+  // Milestone 1 boot + Milestone 5's fresh-run spawn: the session starts on `activeLocationKey:
+  // 'Homestead'`, but the farmer was built on the farm and added to `world.characters` above — the
+  // key alone does not re-member him, and without membership the destination's tick never drives
+  // him. One atomic `WARP_LOCATION` moves the character map (the `WARPED` listener above snaps the
+  // camera and re-syncs the viewport), then the stale farm membership is spliced out *directly* —
+  // not via `removeCharacter`, which would null `currentLocation` — so he belongs to exactly one
+  // location's character list. Without the splice, a later Homestead -> Farm warp would hit
+  // `addCharacter`'s already-present skip (GameLocation.js L1984) and leave `currentLocation` null.
+  // Milestone 5 (Q-1): a FRESH run boots at the Crossroads east edge — 6:00 AM, beside the Fallen
+  // Tree, where Vance finds the farmer (beat 1) — not the Homestead porch. Only this boot warp and
+  // the KeyR reset land here; a loaded save always lands where its own state says, because the
+  // SNAPSHOT_IMPORTED listener restores the saved placement and never re-runs this line.
+  session.dispatch({ type: 'WARP_LOCATION', ...CROSSROADS_START });
   const bootFarmAt = world.characters.indexOf(player);
   if (bootFarmAt >= 0) world.characters.splice(bootFarmAt, 1);
+
+  // Milestone 5: a fresh run starts EMPTY-HANDED and with an EMPTY lantern — the Personal Lantern
+  // is Vance's beat-1 gift (`tryBeats` lands `LANTERN_MAX_FUEL` the moment both halves exist). The
+  // M2 state seed fills the bag (`createLantern` starts at full), so the boot path zeroes it here,
+  // mirroring the KeyR reset's line; a loaded save never passes through this line (the
+  // SNAPSHOT_IMPORTED listener restores the persisted bag), so a mid-run save keeps its fuel.
+  const bootLantern = session.state.night?.lantern;
+  if (bootLantern != null) bootLantern.fuel = 0;
 
   // Where a chest's items go — the world's `onItemTaken` hook, which `generate()` wires every chest
   // through. The source's hand-off is `addItemByMenuIfNecessaryElseHoldUp` (Chest.cs L698, L816):
@@ -739,6 +874,10 @@ export function registerGame(engine) {
     dialogueOverlay?.close();
     npcShopOverlay?.close();
     noticeBoardOverlay?.close();
+    // Milestone 5: the epilogue card closes too — it holds `'epilogue'`, and a title screen under
+    // an open card would swallow the title's keys. Its own `close()` is the idempotent no-op if
+    // the card was never up.
+    epilogueOverlay?.close();
     engine.pause('title');
     return true;
   };
@@ -749,6 +888,14 @@ export function registerGame(engine) {
    */
   const startPlaying = () => {
     if (state.screen !== 'title') return false;
+    // Milestone 5 (Gate-2): resuming lifts the LIVE session — no deserialize runs on this path,
+    // so the serializer's load invariant (`gameWon` implies `endlessMode`) has to be applied
+    // here too. Without it, Drive Out -> Return to Title -> Space resumes a won run stuck
+    // non-endless: the epilogue trigger stays latched shut (`gameWon !== true` gate), Vance
+    // parks at the Highway Exit forever, and nothing can ever flip `endlessMode`. A fresh boot
+    // (gameWon false) and every pre-win resume pass through untouched.
+    const resumed = session.state.progression;
+    if (resumed?.gameWon === true) resumed.endlessMode = true;
     state.screen = 'playing';
     state.swallowUsePress = true;
     engine.resume('title');
@@ -860,6 +1007,36 @@ export function registerGame(engine) {
   const dialogueOverlay = createDialogueOverlay({ engine, session });
   const npcShopOverlay = createNpcShopOverlay({ engine, session, toast });
   const noticeBoardOverlay = createNoticeBoardOverlay({ engine, session, toast, onPerk });
+  // Milestone 5: the win's epilogue/credits card — created BEFORE the hotkey listener like the rest,
+  // so its raw key listener folds first while the card is up. The headless half lives in the three
+  // callbacks below: Drive Out flips `gameWon` (the non-destructive win — the auto-save right after
+  // means loading the run resumes endless, per the serializer's load invariant) and stays paused
+  // through the credits; Stay flips `gameWon` + `endlessMode` and returns to the live hollow;
+  // Return-to-title routes through `showTitle`, which closes this card in its own close list.
+  const epilogueOverlay = createEpilogueOverlay({
+    engine,
+    session,
+    state,
+    onDriveOut: () => {
+      const progression = session.state.progression;
+      if (progression == null) return;
+      chooseEpilogue(progression, 'driveOut');
+      // The win's save point: the same `'auto'` slot the sleep writes. A failed write toasts and
+      // leaves the credits up — the choice already landed in memory, and the card is the point.
+      try {
+        session.dispatch({ type: 'SAVE_GAME', slot: 'auto' });
+      } catch (err) {
+        toast(`Auto-save failed: ${err?.message ?? 'storage refused the write.'}`);
+      }
+    },
+    onStay: () => {
+      const progression = session.state.progression;
+      if (progression == null) return;
+      chooseEpilogue(progression, 'stay');
+      toast('The road stays open. The hollow is yours as long as you like.');
+    },
+    onReturnToTitle: () => showTitle(),
+  });
 
   if (engine.canvas && typeof engine.canvas.addEventListener === 'function') {
     // `pointerdown`, not `click`: the click event arrives after the pointerup, which the engine has
@@ -971,6 +1148,27 @@ export function registerGame(engine) {
           toast('The Hollowed falls — the warded blade was the only key.');
         }
       }
+      // Milestone 5: Beacon #3's guardian gate. The finale chamber is the one floor whose monsters
+      // are exactly FINALE_MONSTER_PLAN (the band plan is fixed there and the GreenSlime seam is
+      // silenced), so every kill on F15 is a guardian kill. Tag each distinct monster down and,
+      // once all three are — the persisted flag the brazier's in-person relight checks — flip it.
+      if (location.mineLevel === FINALE_MINE_LEVEL && report.killed.length > 0 && session.state.progression) {
+        for (const monster of report.killed) {
+          if (monster._finaleGuardianDown !== true) {
+            monster._finaleGuardianDown = true;
+            state.f15GuardiansDown += 1;
+          }
+        }
+        if (state.f15GuardiansDown >= FINALE_MONSTER_PLAN.length && session.state.progression.mineGuardiansCleared !== true) {
+          session.state.progression.mineGuardiansCleared = true;
+          toast('The chamber guardians are down — the brazier will answer your flame.');
+        }
+      }
+      // Milestone 5 (Q-6): a swing at the watcher melts it — the hit log carries the resisted
+      // arm too (dealt 0, stunned/knockedBack), so `hits` is the scan, not `killed` alone.
+      if (state.railWatcher != null && report.hits.some((hit) => hit.monster === state.railWatcher)) {
+        meltRailWatcher();
+      }
       if (report.dealt === 0 && report.resisted.length > 0 && state.resistToastCd <= 0) {
         toast('Your blade glances off — only a Warded sword can end the Hollowed.');
         state.resistToastCd = 4;
@@ -979,20 +1177,23 @@ export function registerGame(engine) {
   }
 
   /**
-   * M4 (Q-154): the outdoor night raid. On the phase edge INTO nightfall the shell spawns a raid
-   * party — 2 Blight-Crawlers + 1 Wisp-Lure — into the ACTIVE location when it is a surface one
-   * (`isOutdoors === true`: the farm and the hollow zones; the interiors and the mine answer
-   * false/undefined and keep their own monster plans). The farm is the raid's point — unlit crops
-   * and lone torches — but the zones carry placeable torches too, so the seam is location-agnostic
-   * above the surface line.
-   *
-   * Every spawn tile is drawn from the location's seeded rng (never `Math.random` — the raid is
-   * sim-adjacent state) and gated: in-bounds, at least 8 tiles from the farmer, on a tile under NO
-   * light cover (the safe zones the raid must never spawn inside), and clear of solid ground. Up
-   * to 40 draws per monster; a monster that finds no tile simply does not spawn. The raid is
+   * M4 (Q-154) / M5: the outdoor night spawn. On the phase edge INTO nightfall the shell asks the
+   * pure {@link getNightSpawnPlan} ONE question and draws its answer: the plan decides WHAT spawns
+   * tonight (the roster), WHERE the night-1 rail pieces stand, and the surge answer; the shell keeps
+   * only the drawing — tile picks and the crawler-count roll come from the location's seeded bag
+   * (never `Math.random` — the spawn is sim-adjacent state) and gated: in-bounds, on a tile under
+   * NO light cover (the safe zones the raid must never spawn inside), and clear of solid ground.
+   * Up to 40 draws per monster; a monster that finds no tile simply does not spawn. A raid is
    * capped at three alive per location, and {@link despawnNightThreats} clears every raid monster
    * at dawn, on a fresh run (KeyR) and on a load — the `outdoorRaid` tag is shell-owned and marks
    * exactly these spawns, so the mine's band monsters are never touched.
+   *
+   * Milestone 5: Night 1's Homestead carries the SAFETY RAIL instead of a raid — the plan's
+   * `rail` answer replaces the roster entirely (no accumulation): one dormant watcher at the
+   * pinned treeline tile ({@link RAIL_WATCHER_TILE}, exactly 8.00 tiles south of the porch light,
+   * verified walkable) facing UP into it, plus the plan's seeded 1-2 crawler roll on the field's
+   * south rows. The watcher melts on approach (< 2.5 tiles) or on a swing
+   * ({@link meltRailWatcher}); it never joins the `tickMonsters` feed (Q-153).
    */
   function spawnNightThreats() {
     const loc = session.activeLocation ?? world;
@@ -1000,11 +1201,27 @@ export function registerGame(engine) {
     const night = session.state.night;
     if (!night?.lightRegistry) return;
     const key = session.activeLocationKey;
+    // Milestone 5: the plan is the whole decision. `isMidnightSurge` rides the clock (the plan's
+    // surge fields are API-only — the shell has no surge spawner, so nothing else consumes them).
+    const plan = getNightSpawnPlan({
+      daysPlayed: session.state.daysPlayed,
+      locationKey: key,
+      beacons: session.state.beacons,
+      day1IntroDone: session.state.progression?.day1IntroDone === true,
+      isMidnightSurge: world.clock >= MIDNIGHT_MINUTE,
+    });
+    // Night 1: the rail REPLACES the raid — one scripted scare, no party, no accumulation.
+    if (plan.rail != null) {
+      spawnNight1Rail(loc, plan.rail, night, key);
+      return;
+    }
+    if (!plan.allowRaid) return; // quiet: every other night-1 location, or Beacon #3's lifted fog
     const alive = loc.characters.filter((c) => c.isMonster === true && c.outdoorRaid === true).length;
     if (alive >= 3) return; // the raid's cap: one party per night, no accumulation
     const rng = world.game1Random; // the location's seeded bag — the raid is deterministic per save
     const picked = new Set();
-    for (const monster of [new BlightCrawler(), new BlightCrawler(), new WispLure()]) {
+    const roster = plan.roster.map((id) => (id === 'wispLure' ? new WispLure() : new BlightCrawler()));
+    for (const monster of roster) {
       for (let attempt = 0; attempt < 40; attempt++) {
         const tx = rng.Next(loc.width);
         const ty = rng.Next(loc.height);
@@ -1034,6 +1251,86 @@ export function registerGame(engine) {
   }
 
   /**
+   * The Night-1 rail's pinned geometry (M5, Q-163 band). Neither rail distance is re-declared
+   * here: the watcher tile derives from the porch light's own registry entry plus the plan's
+   * `standoffTiles` (8 tiles due south), and the melt radius reads `meltDistance` (2.5) —
+   * `NIGHT1_RAIL` stays the rail's only source. The crawler band remains a literal by design:
+   * it is the field's south rows (the field is SOIL (8,20)-(17,27); its southern edge is the far
+   * edge the spec puts the crawlers on), world geometry rather than a rail distance.
+   */
+  const RAIL_PORCH_LIGHT = HOLLOW_STATIC_LIGHTS.find((light) => light.key === 'Homestead' && light.kind === 'porch');
+  const RAIL_WATCHER_TILE = Object.freeze({
+    tx: RAIL_PORCH_LIGHT.x,
+    ty: RAIL_PORCH_LIGHT.y + NIGHT1_RAIL.dormantStare.standoffTiles,
+  });
+  const RAIL_MELT_DISTANCE_SQ = NIGHT1_RAIL.dormantStare.meltDistance ** 2;
+  const RAIL_CRAWLER_BAND = Object.freeze({ x0: 8, x1: 17, y0: 26, y1: 27 });
+
+  /**
+   * Milestone 5: the Night-1 scripted scare — the watcher plus the plan's crawler roll. The
+   * watcher is a dormant Hollowed at the pinned tile, facing UP into the porch light; it carries
+   * the `outdoorRaid` tag (the dawn/KeyR/load despawn removes it like any raid monster) AND the
+   * `state.railWatcher` handle (the O(1) melt checks + the feed exclusion). The crawlers roll over
+   * the plan's range from the seeded bag and draw onto the band under the raid's own gates.
+   */
+  function spawnNight1Rail(loc, rail, night, key) {
+    const rng = world.game1Random;
+    if (state.railWatcher == null) {
+      const { tx, ty } = RAIL_WATCHER_TILE;
+      const box = { x: tx * loc.tileSize + 8, y: ty * loc.tileSize + 16, width: 48, height: 32 };
+      // The tile is verified walkable; a body standing there at the spawn edge would still block.
+      if (!loc.isCollidingPosition(box, player)) {
+        const watcher = new Hollowed({ facing: FACING.UP }); // UP = 0: staring north into the porch light
+        watcher.setTilePosition(tx, ty);
+        watcher.outdoorRaid = true;
+        loc.addCharacter(watcher);
+        watcher._refreshCache(); // Q-158: refresh the lazily cached tilePoint/standingPixel
+        state.railWatcher = watcher;
+      }
+    }
+    const [lo, hi] = rail.crawlerCountRange;
+    const count = lo + rng.Next(hi - lo + 1); // the seeded roll: 1 or 2 crawlers tonight
+    const picked = new Set();
+    for (let n = 0; n < count; n++) {
+      for (let attempt = 0; attempt < 40; attempt++) {
+        const tx = RAIL_CRAWLER_BAND.x0 + rng.Next(RAIL_CRAWLER_BAND.x1 - RAIL_CRAWLER_BAND.x0 + 1);
+        const ty = RAIL_CRAWLER_BAND.y0 + rng.Next(RAIL_CRAWLER_BAND.y1 - RAIL_CRAWLER_BAND.y0 + 1);
+        const mark = `${tx},${ty}`;
+        if (picked.has(mark)) continue;
+        const dx = tx - player.tilePoint.x;
+        const dy = ty - player.tilePoint.y;
+        if (dx * dx + dy * dy < 64) continue; // 8 tiles, squared — the raid's own distance gate
+        if (getSafetyState(night.lightRegistry, key, tx, ty, {}).tier !== 'none') continue;
+        const box = { x: tx * loc.tileSize + 8, y: ty * loc.tileSize + 16, width: 48, height: 32 };
+        if (loc.isCollidingPosition(box, player)) continue;
+        const crawler = new BlightCrawler();
+        crawler.setTilePosition(tx, ty);
+        crawler.outdoorRaid = true;
+        loc.addCharacter(crawler);
+        crawler._refreshCache();
+        picked.add(mark);
+        break;
+      }
+    }
+  }
+
+  /**
+   * Milestone 5 (Q-6): the watcher melts. Approach (< 2.5 tiles, checked each frame by the monster
+   * system) and a landed swing (the sword driver scans `report.hits`) both route here — the
+   * watcher leaves every location's character map, the handle clears, and the atmospheric line
+   * stands in for the fade. Idempotent: a second call is a no-op.
+   */
+  function meltRailWatcher() {
+    const watcher = state.railWatcher;
+    if (watcher == null) return;
+    state.railWatcher = null;
+    for (const loc of session.locations.values()) {
+      if (loc.characters.indexOf(watcher) >= 0) loc.removeCharacter(watcher);
+    }
+    toast('The watcher slips back into the pines.');
+  }
+
+  /**
    * M4 (Q-154): clear every outdoor raid monster from every registered location. Called on the
    * morning callback (the raid ends at dawn), on KeyR (a fresh run has no raid) and on
    * SNAPSHOT_IMPORTED (monsters are never serialized — a load into a session that still holds a
@@ -1049,6 +1346,10 @@ export function registerGame(engine) {
         }
       }
     }
+    // Milestone 5: the Night-1 rail watcher carries the same `outdoorRaid` tag (the loop above
+    // removes it), but the shell's O(1) handle goes too — dawn, KeyR and a load are exactly the
+    // three points the plan pins for nulling it, and this is the one function all three call.
+    state.railWatcher = null;
   }
 
   /**
@@ -1221,10 +1522,12 @@ export function registerGame(engine) {
         player.combatLevel = 0;
         player.luckLevel = 0;
         player.newLevels = []; // Farmer.cs L203
-        // Milestone 3: the unified inventory's starter gear — stone tier again, the seed stack
-        // refilled, slots 6-25 emptied (the old `makeHotbar` rebuilt a whole frozen hotbar object;
-        // the restock writes the live slots, and the compat view reads them through getters).
-        player.restockStartGear();
+        // Milestone 5: a fresh run starts EMPTY-HANDED — the five starter tools and the seed
+        // stacks are the porch chest's beat-2 loot (`grantStarterChestGear`), not birthright.
+        // `stripStartGear` nulls every slot (tools, seeds, backpack alike) and parks the hand on
+        // the empty hoe slot; `player.reset()` below still re-centres, refills and clears the
+        // swing, and its hoe selection lands on the (now empty) slot 0 — null-safe by contract.
+        player.stripStartGear();
         player.reset();
         // The session reset goes through the commands, not around them: `world.day = 1` alone used to
         // leave `session.state.day` at the rolled value (the next ADVANCE_DAY jumped the farm's day
@@ -1264,14 +1567,16 @@ export function registerGame(engine) {
         w.deepestMineLevel = 0;
         world.day = 1;
         world.clock = DAY_START_MINUTE;
-        // Milestone 2: a fresh run forgets the night too. The ADVANCE_DAY rollover above snuffed the
-        // lantern and aged the torches, but a new run starts with a full bag and no placed lights —
-        // the statics (porch/streetlamp/beacon) are world furniture and stay. `state.phase` re-syncs
-        // to the fresh dawn so the HUD badge and the time system's bell edge never read a stale night.
+        // Milestone 2+5: a fresh run forgets the night too. The ADVANCE_DAY rollover above snuffed the
+        // lantern and aged the torches, but a new run starts with NO lantern fuel — the Personal
+        // Lantern is Vance's beat-1 gift (`LANTERN_MAX_FUEL` lands when the beat fires), and there
+        // are no placed lights. The statics (porch/streetlamp) are world furniture and stay; the
+        // Beacon statics re-seed off the dark beacons bag below. `state.phase` re-syncs to the
+        // fresh dawn so the HUD badge and the time system's bell edge never read a stale night.
         const night = w.night;
         if (night) {
           if (night.lantern) {
-            night.lantern.fuel = LANTERN_MAX_FUEL;
+            night.lantern.fuel = 0; // Milestone 5: empty until Vance hands over the Personal Lantern
             night.lantern.isOn = false;
             night.lantern.autoOnFiredToday = false;
           }
@@ -1285,6 +1590,27 @@ export function registerGame(engine) {
         // fresh clock after the warp home below.
         w.npcs = Object.fromEntries(TOWNSFOLK_IDS.map((id) => [id, { met: false, rotation: 0 }]));
         w.errands = createErrandState();
+        // Milestone 5: the Beacons go dark again and the Day-1 story bag rolls back to beat 0 —
+        // both IN PLACE, so the bag identities the closures and the serializer hold survive the
+        // reset. The fresh `foragedToday` empties with the rest (commands.js's ADVANCE_DAY clears
+        // it on the next rollover too, but a reset must not inherit yesterday's forage marks).
+        const beacons = w.beacons;
+        if (beacons != null) {
+          beacons.homestead = false;
+          beacons.woods = false;
+          beacons.mine = false;
+        }
+        if (w.progression != null) Object.assign(w.progression, createProgressionState());
+        // Milestone 5: the zone topology rolls back IN PLACE with the bag — the beacon crowns go
+        // cold, the glade fog returns and the highway closes behind the tree again (Q-7: a reset
+        // run's zones end up identical to a fresh boot's, town characters and all). The mine
+        // beacon needs no world flip: its brazier seed light is gated off the bag in commands.js.
+        const homesteadLoc = session.locations.get('Homestead');
+        const woodsLoc = session.locations.get('DeepWoods');
+        const crossroadsLoc = session.locations.get('Crossroads');
+        if (homesteadLoc != null) applyBeaconUnlight(homesteadLoc, 'homestead');
+        if (woodsLoc != null) applyBeaconUnlight(woodsLoc, 'woods');
+        if (crossroadsLoc != null) applyHighwayState(crossroadsLoc, false);
         // The light rebuild runs AFTER the errand reset above, not at the placed-light filter higher
         // up: the fresh bag earns no perk lamps, so the helper strips the old run's streetlamps and
         // re-seeds the four statics the filter above kept. Running it before the reset would re-seed
@@ -1314,11 +1640,12 @@ export function registerGame(engine) {
         world.sharedShippingBin.clear();
         world.lastItemShipped = null;
         world.generate();
-        // Warp home unconditionally: Milestone 1 moved the run's home to the Homestead, so this is
-        // the `HOLLOW_START` landing (the character map move, Game1.cs L9694-9721); from a mine,
-        // shaft or zone it detaches him from the location the rollover just deleted. `player.reset`
-        // above re-centres the tile but touches no camera, so the `WARPED` listener snaps it.
-        session.dispatch({ type: 'WARP_LOCATION', ...HOLLOW_START });
+        // Warp to the fresh-run spawn unconditionally: Milestone 5 (Q-1) moved a new run's landing
+        // to the Crossroads east edge — `CROSSROADS_START`, beside the Fallen Tree where Vance finds
+        // the farmer at 6:00 AM (beat 1). From a mine, shaft or zone this detaches him from the
+        // location the rollover just deleted. `player.reset` above re-centres the tile but touches
+        // no camera, so the `WARPED` listener snaps it.
+        session.dispatch({ type: 'WARP_LOCATION', ...CROSSROADS_START });
         parkTownsfolk(); // the fresh dawn re-parks every townsfolk at their morning anchor
         particles.clear();
         state.readyToHarvest = 0;
@@ -1328,6 +1655,12 @@ export function registerGame(engine) {
         // latch would block the next real fail, and the resist-toast cooldown must not outlive it.
         state.pendingFail = null;
         state.resistToastCd = 0;
+        // Milestone 5: the story transients die with the old run too — the tree-inspect latch, the
+        // epilogue card's flag and the guardian-gate counter roll back to boot values (the rail
+        // watcher's reference went with `despawnNightThreats` above).
+        state.fallenTreeInspected = false;
+        state.epilogueOpen = false;
+        state.f15GuardiansDown = 0;
         engine.resume('menu');
         toast('Fresh farm, same seed.');
         return true;
@@ -1533,7 +1866,17 @@ export function registerGame(engine) {
         if (phase !== state.phase) {
           state.phase = phase;
           if (phase === 'amber') toast('Golden hour — the light turns amber.');
-          else if (phase === 'dusk') toast('The curfew bell rings — the town doors are locked.');
+          else if (phase === 'dusk') {
+            toast('The curfew bell rings — the town doors are locked.');
+            // Milestone 5 beat 4: the curfew bell is the one CLOCK-GATED beat edge — on day 1 it
+            // puts the last beat on deck regardless of the cursor (beats 1-3 are event/location-
+            // driven; the bell is their pacing backstop). Idempotent: a cursor already at 3 stays,
+            // and `endDay1` closes the intro for good at the sleep or the 2:00 AM pass-out.
+            const p = session.state.progression;
+            if (p != null && p.day1IntroDone !== true && session.state.daysPlayed === 1 && (p.beatIndex ?? 0) < 3) {
+              p.beatIndex = 3;
+            }
+          }
           else if (phase === 'night') {
             toast('Nightfall — the dark rolls in, and the fog with it.');
             // Milestone 4 (Q-154): the outdoor raid spawns on the night edge — surface locations
@@ -1579,6 +1922,25 @@ export function registerGame(engine) {
         // location — the farm until the first warp, then wherever the farmer stands. The farm stands
         // in while nothing is active, so a probe can never read null.
         const loc = session.activeLocation ?? world;
+
+        // Milestone 5: the Highway Exit's epilogue trigger — the win's step-on card. Beacon #3 lit
+        // (the highway open) and the run not yet won, standing on the Crossroads main street's east
+        // tiles ({@link isHighwayExitTile}: row 16, x >= 41) opens the epilogue card ONCE: the
+        // `gameWon` flag is the latch (Drive Out and Stay both set it, so neither choice — nor any
+        // later reload of the won run — re-triggers), and `epilogueOpen` covers the card being up.
+        // The open highway unwires the loop warps here, so the warp block below never competes.
+        // Gate-2: the tile test alone is not a location — row 16 at x >= 41 exists on the larger
+        // Homestead (48x36) and DeepWoods (52x40) maps too, so the trigger is Crossroads-only.
+        if (
+          !state.sleeping && state.fadeTarget === 0 && !state.epilogueOpen
+          && session.activeLocationKey === 'Crossroads'
+          && session.state.beacons?.mine === true
+          && session.state.progression?.gameWon !== true
+          && epilogueOverlay != null
+          && isHighwayExitTile(player.tilePoint.x, player.tilePoint.y)
+        ) {
+          epilogueOverlay.open();
+        }
 
         // Milestone 1: step-on warps. The hollow zones carry their transitions in a warp table keyed
         // by tile (doors, zone edges, the highway mist); standing on one runs the same atomic
@@ -1843,8 +2205,21 @@ export function registerGame(engine) {
           state.resistToastCd = Math.max(0, state.resistToastCd - dt);
         }
         const loc = session.activeLocation ?? world;
+        // Milestone 5 (Q-6): the rail watcher melts on approach — under the plan's `meltDistance`
+        // it slips back into the pines. Checked BEFORE the feed gate: on a quiet night the watcher
+        // is the only monster on the map and the feed would be empty. Gate-2: the watcher's own
+        // `currentLocation` (the seam `addCharacter` maintains) must be THIS location — tile
+        // coordinates overlap between maps, and the rail only ever spawns on the Homestead porch.
+        if (state.railWatcher != null && state.railWatcher.currentLocation === loc) {
+          const dx = player.tilePoint.x - state.railWatcher.tilePoint.x;
+          const dy = player.tilePoint.y - state.railWatcher.tilePoint.y;
+          if (dx * dx + dy * dy < RAIL_MELT_DISTANCE_SQ) meltRailWatcher();
+        }
         const monsters = [];
         for (const character of loc.characters) {
+          // Milestone 5 (Q-153): the rail watcher never joins the AI feed — it stands its
+          // scripted dormant pose outside the tick loop; the melt checks own its exit.
+          if (character === state.railWatcher) continue;
           if (character.isMonster === true && character.archetype != null) monsters.push(character);
         }
         if (monsters.length === 0) return;
@@ -2045,6 +2420,18 @@ export function registerGame(engine) {
     if (!dirt?.readyForHarvest?.()) return false;
 
     const data = Crop.tryGetData(dirt.crop?.seedIndex);
+    // Milestone 5: the night-harvest gate — the pure predicate (`js/crops/harvestGates.js`) runs
+    // BEFORE the engine's harvest arm (Q-148 discipline: Crop.js and the engine are never touched
+    // for this). A `nightHarvestOnly` crop (Moon-Bloom) refuses the pick before nightfall with its
+    // own reason; the plant stays in the dirt. Gate-2: the refused press is SWALLOWED — the crop
+    // already passed the `readyForHarvest()` check above, so a fall-through tool swing would let
+    // the Pickaxe/Axe heavy hitters (`HoeDirt.isHeavyHitter`) destroy the mature bloom the toast
+    // just promised is protected until dark. Uprooting an UNripe crop is untouched: those answer
+    // false at the `readyForHarvest` check and still fall through to the Hoe's own sweep.
+    if (!canHarvestCrop(data, world.clock)) {
+      toast(harvestBlockReason(data, world.clock) ?? 'The crop is not ready.');
+      return true; // the press was spent on the bloom — no tool swing may start behind the toast
+    }
     // L11627 is the entire pick: `terrainFeature.performUseAction(tile)`. The crop leaves the dirt inside that
     // call (`Crop.performUseAction` → `destroyCrop(false)` for a `Grab` crop), which is why there is no
     // `destroyCrop` here.
@@ -2119,6 +2506,119 @@ export function registerGame(engine) {
   }
 
   /**
+   * Milestone 5: the in-person Beacon relight — one shared pair for the two zone beacons and the
+   * finale brazier. The LIT answer stays Milestone 2's free lantern top-up; the DARK answer is the
+   * atomic {@link relightBeacon}: recipe check against the farmer's stacks, consumption on success
+   * only (a half-relit beacon is not a thing), then the in-place world flip (Q-7) and the light
+   * rebuild. Beacon #3 adds the guardians gate — the chamber's three must be down before the
+   * brazier takes a flame — and its flip is the Highway Exit (the mine beacon has no zone light;
+   * the F15 brazier seed is gated off the same flag in commands.js `enterMineLevel`).
+   * @param {'homestead'|'woods'|'mine'} beaconId the bag member to flip
+   * @param {object} loc the pressed location — the zone for #1/#2, the shaft for #3 (unused there)
+   */
+  function tryRelightBeacon(beaconId, loc) {
+    const beacons = session.state.beacons;
+    if (beacons == null) return;
+    // Lit: Milestone 2's free top-up — the same `OIL_REFILL` a flask carries, no gold spent.
+    if (isBeaconLit(beacons, beaconId)) {
+      const lantern = session.state.night?.lantern;
+      if (lantern == null) return;
+      const result = refillLantern(lantern);
+      toast(
+        result.ok
+          ? `The beacon's warmth refills your lantern — +${Math.round(result.added)}% fuel.`
+          : result.reason ?? 'The flame here is quiet.',
+      );
+      return;
+    }
+    // Dark: the guardians gate rides on Beacon #3 only — the chamber's three stand between the
+    // farmer and the brazier's flame.
+    if (beaconId === 'mine' && session.state.progression?.mineGuardiansCleared !== true) {
+      toast('The brazier will not take a flame while the chamber guardians still stand.');
+      return;
+    }
+    const countOf = (itemId) => countStacks(player.items, itemId);
+    const take = (itemId, count) => { consumeStacks(player.items, itemId, count); };
+    // The missing-materials answer first — the recipe check's own `have`/`need` lists the gap,
+    // named through the drop catalog (Lantern Oil sits outside it by design, Q-143, so the supply
+    // row carries the name).
+    const check = checkBeaconRecipe(beacons, beaconId, countOf);
+    if (!check.ok) {
+      if (check.reason === 'missing-materials') {
+        const missing = Object.entries(check.need)
+          .filter(([itemId, count]) => (check.have[itemId] ?? 0) < count)
+          .map(([itemId, count]) => `${count - (check.have[itemId] ?? 0)}x ${itemNameFor(itemId)}`);
+        toast(`The beacon still wants ${missing.join(', ')}.`);
+      } else {
+        toast('The beacon is cold — there is nothing here to relight.');
+      }
+      return;
+    }
+    const report = relightBeacon(beacons, beaconId, countOf, take);
+    if (!report.ok) {
+      toast('The flame refuses — the beacon stays cold.');
+      return;
+    }
+    // The world flips, in place and idempotent (Q-7): the zone crowns light through the builder's
+    // own applier; Beacon #3's flip is the Highway Exit (the tree comes down, the road opens east).
+    if (beaconId === 'homestead' || beaconId === 'woods') applyBeaconRelight(loc, beaconId);
+    if (beaconId === 'mine') {
+      const crossroads = session.locations.get('Crossroads');
+      if (crossroads != null) applyHighwayState(crossroads, true);
+    }
+    rebuildWorldLights(); // the beacon statics re-seed off the lit bag
+    toast(
+      beaconId === 'homestead'
+        ? 'Beacon #1 takes the flame — its crown burns steady, and the yard is safe tonight.'
+        : beaconId === 'woods'
+          ? 'Beacon #2 takes the flame — the glade mist pulls back, and the deep woods open.'
+          : 'Beacon #3 takes the flame — the valley fog lifts, and the Highway Exit stands open.',
+    );
+  }
+
+  /** The drop catalog's name for a recipe input, with the two outside-it exceptions (Q-143). */
+  function itemNameFor(itemId) {
+    if (itemId === LANTERN_OIL.qualifiedItemId) return LANTERN_OIL.name;
+    return DROP_CATALOG[itemId]?.name ?? itemId;
+  }
+
+  /**
+   * Milestone 5: the Day-1 beat cursor's shell driver. Each beat's completion is an event the shell
+   * owns (a talk, a chest claim, the curfew bell forces beat 4 in the time system); this helper
+   * reads the live progression bag and the shell-owned flags and advances the cursor while the
+   * CURRENT beat's conditions hold — the cursor never skips (beats complete in order), and the
+   * intro closes only at `endDay1` (the sleep or the pass-out), so a stalled beat simply stays on
+   * deck. Call sites: any dialogue open (the met halves of beats 1 and 3), the porch chest claim
+   * (beat 2). Beat 1's completion hands over the Personal Lantern at full fuel — the spec's 100%;
+   * the Homestead key is narrative (the porch chest is Vance's), so no item rides with it.
+   */
+  function tryBeats() {
+    const p = session.state.progression;
+    if (p == null || p.day1IntroDone === true) return;
+    // Beat 1 — Vance met AND the fallen tree inspected. The met half lives in the npc bag (the
+    // dialogue overlay persists it on open); the inspect half is the shell's runtime flag.
+    if ((p.beatIndex ?? 0) === 0) {
+      const vanceMet = session.state.npcs?.vance?.met === true;
+      if (vanceMet === true && state.fallenTreeInspected === true) {
+        advanceBeat(p);
+        const lantern = session.state.night?.lantern;
+        if (lantern != null) lantern.fuel = LANTERN_MAX_FUEL; // the Personal Lantern: full fuel, one gift
+        toast('Vance presses a Personal Lantern into your hand — it burns full, and the Hollow is yours to keep.');
+      }
+    }
+    // Beat 2 — the porch chest claimed. The chest branch grants the gear; the cursor follows.
+    if ((p.beatIndex ?? 0) === 1 && p.starterChestClaimed === true) advanceBeat(p);
+    // Beat 3 — Clara, Gideon and Marge all met. The Crossroads knows your face.
+    if ((p.beatIndex ?? 0) === 2) {
+      const npcs = session.state.npcs;
+      if (npcs?.clara?.met === true && npcs?.gideon?.met === true && npcs?.marge?.met === true) {
+        advanceBeat(p);
+        toast('The Crossroads counts you a neighbor now — Clara, Gideon and Marge all know your face.');
+      }
+    }
+  }
+
+  /**
    * The object branch of `Game1.pressActionButton` (Game1.cs L11280-11317): what the action button —
    * `Keys.X`, the default binding of `Options.actionButton` (Options.cs L728-732) — does on a press.
    * The work system gates the call on `!player.usingTool`, which is L11280's `!player.UsingTool`.
@@ -2184,7 +2684,22 @@ export function registerGame(engine) {
     // the door arm's business below. Consumed: the press never falls through to a tile or tool arm.
     const npc = npcNearTile(loc, tx, ty);
     if (npc != null && dialogueOverlay != null) {
+      // Milestone 5: the win's meeting — talking to Vance while the highway is open (Beacon #3
+      // lit, the run not yet won) opens the epilogue card INSTEAD of his routine dialogue: the
+      // card is the meeting at the Highway Exit, and Vance is parked at the cleared edge (40,16)
+      // for exactly this window. `gameWon` latches both exits, so the routine lines resume once
+      // the choice lands (endless mode keeps him there too — the park override reads the same bag).
+      if (
+        npc.npcId === 'vance' && session.state.beacons?.mine === true
+        && session.state.progression?.gameWon !== true
+        && epilogueOverlay != null && epilogueOverlay.open()
+      ) {
+        return true;
+      }
       dialogueOverlay.open(npc.npcId, { lockedDoor: false, nearBeacon: beaconNear() });
+      // Milestone 5: the talk persists `met` during `open`, so the beat cursor's met-halves
+      // (beats 1 and 3) check right here — the cursor never skips, a stalled beat waits.
+      tryBeats();
       return true;
     }
 
@@ -2211,6 +2726,7 @@ export function registerGame(engine) {
           const knocker = lockedDoorNpc(warp.key);
           if (knocker != null && dialogueOverlay != null && doorIsLocked(warp.key)) {
             dialogueOverlay.open(knocker, { lockedDoor: true, nearBeacon: beaconNear() });
+            tryBeats(); // Milestone 5: the knock persists `met` too — same cursor check as the talk arm
             return true;
           }
           // Milestone 2: the shared dispatch — a town door locked after 18:00 refuses (`WARP_REFUSED`,
@@ -2224,21 +2740,64 @@ export function registerGame(engine) {
         return true;
       }
       if (info.kind === 'beacon') {
-        // Milestone 2: the lit Beacons are the free top-up — their flame refills the lantern's tank
-        // (the same `OIL_REFILL` a flask carries) with no gold spent. The full-tank refusal is the
-        // beacon's own answer; the time system's 19:30 auto-light latch retries while the night lasts,
-        // so a beacon top-up in the dark lights the lantern on the next frame.
-        const lantern = session.state.night?.lantern;
-        if (!lantern) {
+        // Milestone 5: the beacon pair — a LIT beacon stays Milestone 2's free top-up; a DARK one
+        // answers the in-person relight (recipe check, atomic consumption, world flip, light
+        // rebuild — {@link tryRelightBeacon}). The tile pins the id: Homestead 12,31 is #1,
+        // DeepWoods 41,33 is #2. (Beacon #3's brazier lives on the shaft and carries no
+        // interactable — see the mine-brazier arm below.)
+        tryRelightBeacon(loc.key === 'Homestead' ? 'homestead' : 'woods', loc);
+        return true;
+      }
+      if (info.kind === 'fallenTree') {
+        // Milestone 5 beat 1's inspect half — the other half is Vance's greeting (the npc bag's
+        // `met`). The flag is runtime-only: a save taken between the two re-arms the beat, and
+        // {@link tryBeats} runs right here so the lantern lands the moment both halves exist.
+        state.fallenTreeInspected = true;
+        toast(info.message);
+        tryBeats();
+        return true;
+      }
+      if (info.kind === 'chest') {
+        // Milestone 5 beat 2 — the porch chest (Homestead 22,12) is the ONLY chest that claims:
+        // the Farmhouse interior's storage chest is a different location and stays an inspect
+        // stub. The claim is idempotent in the bag; a second open is the empty line.
+        if (loc.key === 'Homestead' && tx === 22 && ty === 12 && session.state.progression != null
+          && claimStarterChest(session.state.progression)) {
+          player.grantStarterChestGear(); // the five stone-tier tools + the seed stacks
+          toast('The porch chest opens — five trusted tools, turnip and sun-flax seeds, and a key to the Hollow.');
+          tryBeats();
+        } else {
           toast(info.message);
+        }
+        return true;
+      }
+      if (info.kind === 'moonBloom' || info.kind === 'ghostCap') {
+        // Milestone 5's night forage — both fruit only after dark, and the anti-exploit bag
+        // (`progression.foragedToday`, cleared by ADVANCE_DAY) allows one pick per kind per day.
+        if (!isNight(world.clock)) {
+          toast(info.kind === 'moonBloom'
+            ? 'The Moon-Bloom is closed — it only opens after dark.'
+            : 'The Ghost-Caps are pale and dormant — they only fruit after dark.');
           return true;
         }
-        const result = refillLantern(lantern);
-        toast(
-          result.ok
-            ? `The beacon's warmth refills your lantern — +${Math.round(result.added)}% fuel.`
-            : result.reason ?? info.message,
-        );
+        const p = session.state.progression;
+        if (p != null && Array.isArray(p.foragedToday) && p.foragedToday.includes(info.kind)) {
+          toast(info.kind === 'moonBloom'
+            ? 'You have already picked the Moon-Blooms today — they will open again by dawn.'
+            : 'This Ghost-Cap patch will not fruit again until dawn.');
+          return true;
+        }
+        const qid = info.kind === 'moonBloom' ? '(O)959' : '(O)965';
+        // Gate-2: the grant answers whether at least part landed — a full pack refuses, and the
+        // daily `foragedToday` latch must not spend the day's pick on a bloom never carried.
+        if (!player.addItemToInventoryBool(createDebrisItem(qid, 1))) {
+          toast('Your pack is full — the bloom stays where it grows.');
+          return true;
+        }
+        if (p != null && Array.isArray(p.foragedToday)) p.foragedToday.push(info.kind);
+        toast(info.kind === 'moonBloom'
+          ? 'You pick a Moon-Bloom — it hums with night-light.'
+          : 'You pick a Ghost-Cap — cold to the touch, and quietly alive.');
         return true;
       }
       if (info.kind === 'board') {
@@ -2283,6 +2842,14 @@ export function registerGame(engine) {
     // source's refusal below floor 5 (GameLocation.cs L9806-9815), `coalCart` the opened cart's own
     // bookkeeping (MineShaft.cs L3112-3119).
     if (loc !== world) {
+      // Milestone 5: Beacon #3's brazier — the F15 chamber's `L` tile. The shaft carries no
+      // interactable table, so the arm reads the compiled light spot directly: a press on the
+      // brazier tile is the in-person relight (the guardians gate rides inside the helper).
+      if (loc.mineLevel === FINALE_MINE_LEVEL && loc.ElevatorLightSpot != null
+        && tx === loc.ElevatorLightSpot.x && ty === loc.ElevatorLightSpot.y) {
+        tryRelightBeacon('mine', loc);
+        return true;
+      }
       const result = session.dispatch({ type: 'CHECK_ACTION', tileX: tx, tileY: ty });
       if (result == null) return false; // nothing consumed at this tile
       if (result.kind === 'elevator' || result.kind === 'shaft') {
@@ -2750,6 +3317,18 @@ export function registerGame(engine) {
         // The phase re-sync above means the time system's edge never sees night -> day, so this
         // callback is where the despawn lives (KeyR and SNAPSHOT_IMPORTED carry the same call).
         despawnNightThreats();
+        // Milestone 5 (Gate-2): the F15 guardian kill-count is per descent. The ADVANCE_DAY above
+        // cleared the active mine shafts, so tomorrow's F15 brings all three guardians back —
+        // the same-day count restarts at dawn like the raid party does (KeyR and
+        // SNAPSHOT_IMPORTED already reset it). The persisted `mineGuardiansCleared` flag rides
+        // the bag; only the counter resets here, so two kills on one day plus one on the next
+        // can never reach the relight gate without The Hollowed falling.
+        state.f15GuardiansDown = 0;
+        // Milestone 5: the tutorial ends the moment the first night ends — `endDay1` is idempotent
+        // and covers BOTH exits through this callback (the bed, the 2:00 AM pass-out and the KeyT
+        // debug rollover all roll `ADVANCE_DAY` here), so day 1's beat ladder closes on the first
+        // wake however it was earned. `day1IntroDone` rides the persisted bag (serializer v5).
+        endDay1(session.state.progression);
 
         // Milestone 2: every end-of-day — the 2:00 AM pass-out and the bed alike — wakes the farmer at
         // home's door. The warp lands him on the farmhouse porch (`PORCH_LANDING`, the tile under the
@@ -3068,10 +3647,21 @@ export function registerGame(engine) {
 
   // Milestone 3: the HUD's beacon tracker — the two seeded beacons and whether the farmer stands
   // near one right now (`beaconNear`, the same proximity the dialogue selector's beacon pool reads).
+  // Milestone 5: the HUD's objective line — the headless {@link progressionObjective} precedence
+  // (win -> epilogue -> live day-1 beat -> pinned errand -> hint) over the live bags. The shell
+  // feeds the deps and reads the answer; the beat and errand channels stay separate (Q-4: a story
+  // beat never writes `errands.pinnedId`). The resting hint is the shell's own line for the quiet
+  // stretch after the tutorial closes and before an errand pins.
   engine.addDrawLayer(
     createHudLayer({
       world, player, session, state, isDarkLocation,
-      beaconTracker: () => ({ total: BEACON_LIGHTS.length, near: beaconNear() }),
+      beaconTracker: () => ({ total: litBeaconLights().length, near: beaconNear() }),
+      objectiveTracker: () => progressionObjective(session.state.progression ?? {}, {
+        daysPlayed: session.state.daysPlayed,
+        beacons: session.state.beacons,
+        errands: session.state.errands,
+        hint: 'Tend the hollow until the next bell.',
+      }),
     }),
     30,
   );
@@ -3089,6 +3679,7 @@ export function registerGame(engine) {
   game.dialogueOverlay = dialogueOverlay;
   game.npcShopOverlay = npcShopOverlay;
   game.noticeBoardOverlay = noticeBoardOverlay;
+  game.epilogueOverlay = epilogueOverlay;
   game.saves = saves;
   game.showTitle = showTitle;
   game.startPlaying = startPlaying;

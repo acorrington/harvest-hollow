@@ -9,13 +9,22 @@
  *
  * The payload is plain JSON (no Maps, no classes, no `undefined`), shaped as:
  *
- *   { game: 'harvest-hollow', version: 4,
- *     state:   { ...scalar state-bag fields, date, defaultWeather, location, night, npcs, errands },
+ *   { game: 'harvest-hollow', version: 5,
+ *     state:   { ...scalar state-bag fields, date, defaultWeather, location, night, npcs, errands,
+ *                beacons, progression },
  *     farmer:  { wallet, skills, inventory, forge, position, recipes },
  *     world:   { seed, harvested, shipping, chest, objects, terrainFeatures, resourceClumps },
  *     locations: { Mine: { objects } },
  *     mine:    { permanentMineChanges, numberOfCraftedStairsUsedThisRun, mushroomLevelsGeneratedToday } }
  *
+ * v5 is the Milestone-5 bump: two new genuinely-new state keys — `beacons` (the three relight
+ * flags) and `progression` (the Day-1 beat bag + the win/endless pair + the forage marks) — and
+ * nothing else changes. The v5 spec's other "fields" are DERIVED and never stored: metNpcs rides
+ * the v3 `npcs` bag, completedErrands/townPerks ride the v3 `errands` bag, and
+ * mineElevatorMaxFloor derives from `deepestMineLevel` via ELEVATOR_CHECKPOINTS — so a v4 save
+ * migrates by simply lacking both new keys: {@link deserialize} seeds fresh (all-dark) beacons and
+ * the CLOSED progression shape ({@link legacyProgressionState}) — an old save is never hijacked
+ * back into the Day-1 tutorial (Q-5).
  * v4 is the Milestone-4 bump: a sword rides its forge tier (the `__type: 'tool'` spec gains
  * `tierId`/`minDamage`/`maxDamage`/`isWarded`), a crop carries its `blightCount`, and the farmer's
  * stamina bar is pinned to the demo's 100 — a v3 save that still holds the source's 270 default is
@@ -81,6 +90,10 @@ import { LANTERN_MAX_FUEL } from '../../../js/lighting/Lantern.js';
 // (the same paths `commands.js` already imports them from), so the serializer keeps its leaf contract.
 import { createErrandState } from '../../../js/errands/ErrandManager.js';
 import { TOWNSFOLK_IDS } from '../../../js/npcs/townsfolkData.js';
+// Milestone 5 (v5): the beacon bag and the progression bag seed the fresh/migrated shapes on load.
+// Both are import-free headless leaves (the same paths `commands.js` imports them from).
+import { createBeaconState } from '../../../js/lighting/beacons.js';
+import { legacyProgressionState, BEATS_DONE } from '../../../js/progression/hollowProgression.js';
 
 /** Payload format tag — `validate` rejects anything else. */
 export const SAVE_GAME_TAG = 'harvest-hollow';
@@ -107,8 +120,13 @@ export const SAVE_GAME_TAG = 'harvest-hollow';
  * (3) the farmer's stamina bar is pinned to the demo's 100 (Player.js) — {@link deserialize}'s
  * farmer load block rescales a v3 payload still holding the source's 270 default (Farmer.cs
  * L599) down onto 100 so the M4 combat math and the HUD read one bar. Monsters, AI timers and
- * i-frames are runtime-only and never ride the payload. */
-export const SAVE_GAME_VERSION = 4;
+ * i-frames are runtime-only and never ride the payload.
+ * v5: Milestone 5's onboarding-and-beacons bump — see the shape note above: the `beacons` and
+ * `progression` state keys are new; v1-v4 payloads lack both and migrate to fresh beacons and the
+ * CLOSED progression shape (Q-5 — never hijack an old save into the tutorial). The load invariant
+ * `endlessMode ⇒ gameWon` is enforced in {@link deserialize} (a corrupt payload can never land a
+ * save in endless mode without the win). */
+export const SAVE_GAME_VERSION = 5;
 /** The four forge-upgradeable hotbar slots — mirrors ShopOverlay.js L48 `UPGRADE_SLOTS`. The
  * serializer is a headless leaf module, so the list is duplicated rather than imported from
  * render/; the forge queue can only ever hold one of these (a corrupt slot queues nothing). */
@@ -646,6 +664,31 @@ function serialize(session) {
             pinnedId: typeof state.errands.pinnedId === 'string' ? state.errands.pinnedId : null,
           }
         : null,
+      // Milestone 5 (v5): the three beacon relight flags and the progression bag. Both are new
+      // keys — v1-v4 payloads lack them (deserialize migrates to fresh/closed shapes). The v5
+      // spec's other "fields" are DERIVED, never stored: metNpcs rides `npcs`, completedErrands/
+      // townPerks ride `errands`, mineElevatorMaxFloor derives from `deepestMineLevel` (the
+      // ELEVATOR_CHECKPOINTS rule the shell already reads). `progression` rides a fresh default
+      // when the live bag is missing (a hand-built session in a test harness), so serialize never
+      // writes `null` for it.
+      beacons: state.beacons != null && typeof state.beacons === 'object'
+        ? {
+            homestead: state.beacons.homestead === true,
+            woods: state.beacons.woods === true,
+            mine: state.beacons.mine === true,
+          }
+        : null,
+      progression: {
+        day1IntroDone: (state.progression?.day1IntroDone) === true,
+        beatIndex: Number.isInteger(state.progression?.beatIndex) ? state.progression.beatIndex : 0,
+        starterChestClaimed: (state.progression?.starterChestClaimed) === true,
+        gameWon: (state.progression?.gameWon) === true,
+        endlessMode: (state.progression?.endlessMode) === true,
+        mineGuardiansCleared: (state.progression?.mineGuardiansCleared) === true,
+        foragedToday: Array.isArray(state.progression?.foragedToday)
+          ? state.progression.foragedToday.filter((m) => typeof m === 'string')
+          : [],
+      },
     },
     farmer: farmer != null
       ? {
@@ -873,6 +916,52 @@ function deserialize(session, payload) {
     state.errands.pinnedId = typeof savedState.errands.pinnedId === 'string' ? savedState.errands.pinnedId : null;
   } else {
     state.errands = createErrandState();
+  }
+
+  // --- beacons + progression (Milestone 5) ---------------------------------
+  // v5's two new keys. A v1-v4 payload lacks both, and the migration is deliberate rather than
+  // "leave it alone": the live session's bags are REPLACED with the fresh/migrated shapes — fresh
+  // all-dark beacons, and the CLOSED progression (intro done, beats done, chest claimed — Q-5: an
+  // old save is never hijacked back into the Day-1 tutorial). Per-field arms only overwrite fields
+  // the payload actually carries; a corrupt field keeps the fresh default. The load invariant is
+  // enforced last: `endlessMode` implies `gameWon` — a payload claiming endless without the win
+  // lands the win instead (endless is only ever reachable ON TOP of the ending).
+  if (savedState.beacons != null && typeof savedState.beacons === 'object') {
+    state.beacons = state.beacons ?? createBeaconState();
+    state.beacons.homestead = savedState.beacons.homestead === true;
+    state.beacons.woods = savedState.beacons.woods === true;
+    state.beacons.mine = savedState.beacons.mine === true;
+  } else {
+    state.beacons = createBeaconState();
+  }
+  if (savedState.progression != null && typeof savedState.progression === 'object') {
+    const fresh = legacyProgressionState(); // every absent field starts closed; carried fields overwrite
+    const saved = savedState.progression;
+    state.progression = {
+      ...fresh,
+      day1IntroDone: typeof saved.day1IntroDone === 'boolean' ? saved.day1IntroDone : fresh.day1IntroDone,
+      beatIndex: Number.isInteger(saved.beatIndex) && saved.beatIndex >= 0 && saved.beatIndex <= BEATS_DONE
+        ? saved.beatIndex
+        : fresh.beatIndex,
+      starterChestClaimed: typeof saved.starterChestClaimed === 'boolean'
+        ? saved.starterChestClaimed
+        : fresh.starterChestClaimed,
+      gameWon: saved.gameWon === true,
+      endlessMode: saved.endlessMode === true,
+      mineGuardiansCleared: saved.mineGuardiansCleared === true,
+      foragedToday: Array.isArray(saved.foragedToday) ? saved.foragedToday.filter((m) => typeof m === 'string') : [],
+    };
+    // The invariant, both directions: endless without a win is not a state — the win lands
+    // underneath it. And a win WITHOUT endless (a save taken between the Drive Out choice and the
+    // credits card's Stay/Title answer) resumes in endless mode on load — the single chokepoint
+    // every load passes through, so the ending never replays (M5 advisory: Drive Out is
+    // non-destructive; loading a gameWon save resumes cleanly).
+    if (state.progression.endlessMode === true) state.progression.gameWon = true;
+    if (state.progression.gameWon === true && state.progression.endlessMode !== true) {
+      state.progression.endlessMode = true;
+    }
+  } else {
+    state.progression = legacyProgressionState();
   }
 
   // --- mine shaft cache + statics ----------------------------------------

@@ -299,6 +299,38 @@ function paintProp(ctx, prop) {
     ctx.fillRect(x + 5, y, 6, 4);
     ctx.fillStyle = COLORS.rockHi;
     ctx.fillRect(x + 5, y + 1, 4, 2);
+  } else if (prop.kind === 'beacon') {
+    // Milestone 5: the beacon cairn — a stone stack with a cold crown until `lit` (the shell
+    // flips it in `applyBeaconRelight`; the registry light does the darkness carve-out).
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.fillRect(x - 1, y + 12, 18, 4);
+    ctx.fillStyle = '#5a5650';
+    ctx.fillRect(x + 2, y + 6, 12, 8);
+    ctx.fillStyle = '#6e6a63';
+    ctx.fillRect(x + 4, y + 1, 8, 6);
+    ctx.fillStyle = '#4a463f';
+    ctx.fillRect(x + 6, y - 3, 4, 5);
+    if (prop.lit === true) {
+      ctx.fillStyle = 'rgba(247,210,79,0.22)';
+      ctx.fillRect(x, y - 14, 16, 16);
+      ctx.fillStyle = '#f2a33c';
+      ctx.fillRect(x + 5, y - 9, 6, 7);
+      ctx.fillStyle = '#f7d24f';
+      ctx.fillRect(x + 6, y - 7, 4, 5);
+    }
+  } else if (prop.kind === 'ghostCap') {
+    // Milestone 5: the night forage — pale caps with a cold sheen, night-fruiting.
+    ctx.fillStyle = 'rgba(0,0,0,0.18)';
+    ctx.fillRect(x + 2, y + 12, 12, 3);
+    ctx.fillStyle = '#c9ccd2';
+    ctx.fillRect(x + 4, y + 6, 3, 7);
+    ctx.fillRect(x + 10, y + 8, 3, 5);
+    ctx.fillStyle = '#e9edf2';
+    ctx.fillRect(x + 2, y + 3, 7, 4);
+    ctx.fillRect(x + 8, y + 5, 6, 4);
+    ctx.fillStyle = 'rgba(159,204,255,0.35)';
+    ctx.fillRect(x + 3, y + 2, 5, 1);
+    ctx.fillRect(x + 9, y + 4, 4, 1);
   } else {
     ctx.fillStyle = 'rgba(0,0,0,0.18)';
     ctx.fillRect(x + 2, y + 12, 12, 3);

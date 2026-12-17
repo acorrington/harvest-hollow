@@ -1214,29 +1214,37 @@ check('the demo farm boots, renders and plays a whole day headlessly', () => {
       false,
       'the farmer must be driven through the location, not registered directly',
     );
-    // Milestone 1 boot: the session opens on the Homestead, not the farm. The boot `WARP_LOCATION`
-    // moved the farmer into the Homestead's character map and spliced the stale farm membership out
-    // (game.js L380-382), so he belongs to exactly one location. The farm stays registered for the
-    // serializer's persistence contract but no longer holds him.
-    const homestead = session.locations.get('Homestead');
-    assert.ok(homestead, 'the session must register the Homestead under key "Homestead"');
-    assert.equal(session.activeLocationKey, 'Homestead', 'the game must boot on the Homestead');
-    assert.equal(homestead.characters.includes(player), true, 'the boot warp never moved the farmer into the Homestead');
+    // Milestone 5 boot: the session opens at the Crossroads east edge — 6:00 AM beside the Fallen
+    // Tree, where Vance finds the farmer (beat 1) — not the Homestead porch. The boot `WARP_LOCATION`
+    // moved the farmer into the Crossroads' character map and spliced the stale farm membership out,
+    // so he belongs to exactly one location. The farm stays registered for the serializer's
+    // persistence contract but no longer holds him.
+    const crossroads = session.locations.get('Crossroads');
+    assert.ok(crossroads, 'the session must register the Crossroads under key "Crossroads"');
+    assert.equal(session.activeLocationKey, 'Crossroads', 'the game must boot at the Crossroads');
+    assert.equal(crossroads.characters.includes(player), true, 'the boot warp never moved the farmer into the Crossroads');
     assert.equal(world.characters.includes(player), false, 'the farm must drop the farmer on the boot warp');
     assert.equal(
       engine.drawLayers.includes(player),
       false,
       'the farmer must not have its own draw layer any more',
     );
-    assert.equal(player.facingDirection, mainModule.FACING.DOWN);
+    // `CROSSROADS_START` faces the farmer east (`FACING.RIGHT`), down the road toward the tree line.
+    assert.equal(player.facingDirection, mainModule.FACING.RIGHT);
     // Phase 11.0: the sim runs at the source's own 64 px tiles, so the landing numbers are the
-    // source's: `centerOnTile(23, 14)` — `HOLLOW_START` — gives `(23.5 * 64 - 32, 14.5 * 64 - 32)`,
-    // and the farmer's box is the source's 48x32 (Character.cs L1355), centred on the tile.
-    assert.deepEqual(player.position, { x: 1472, y: 896 }, 'the boot should centre the box on tile 23,14');
-    assert.deepEqual(player.getBoundingBox(), { x: 1480, y: 912, width: 48, height: 32 });
-    assert.deepEqual(player.tile, { x: 23, y: 14 });
-    assert.deepEqual(player.feetTile(), { tx: 23, ty: 14 });
+    // source's: `centerOnTile(39, 16)` — `CROSSROADS_START` — puts the 48x32 box (Character.cs
+    // L1355) centred on the tile: `position` is the tile origin, the bounding box sits at its (8, 16).
+    assert.deepEqual(player.position, { x: 2496, y: 1024 }, 'the boot should centre the box on tile 39,16');
+    assert.deepEqual(player.getBoundingBox(), { x: 2504, y: 1040, width: 48, height: 32 });
+    assert.deepEqual(player.tile, { x: 39, y: 16 });
+    assert.deepEqual(player.feetTile(), { tx: 39, ty: 16 });
     assert.equal(player.isMoving(), false, 'a spawned farmer should not be mid-step');
+
+    // Milestone 5: a fresh run boots EMPTY-HANDED — the five starter tools are the porch chest's
+    // beat-2 loot, not the farmer's birthright. The farm mechanics below need them, so claim the
+    // chest here (the shell's own `claimStarterChest` -> `grantStarterChestGear` path) rather than
+    // walk the farmer to the Homestead for it. The HUD's water bar is null-guarded either way.
+    player.grantStarterChestGear();
 
     const engineErrors = [];
     engine.on('error', ({ where, error }) => engineErrors.push(`${where}: ${error && error.message}`));
@@ -1342,7 +1350,7 @@ check('the demo farm boots, renders and plays a whole day headlessly', () => {
     // states the phase the card left the engine in.
     engine.start(GameEngine.GameMode.Playing);
 
-    // Milestone 1: the game now boots on the Homestead, but everything below exercises the farm
+    // Milestone 5: the game boots at the Crossroads, but everything below exercises the farm
     // mechanics (tilling, walking, the shoreline, click-to-work) on the farm's own tiles. Warp the
     // farmer back to the farm spawn in one atomic WARP_LOCATION — the same tile `player.reset()`
     // re-centres on — so each farm assertion runs against the location it was written for.
@@ -1939,6 +1947,7 @@ check('the mine entrance warps both ways and renders its full viewport headlessl
     const mine = session.locations.get('Mine');
     assert.ok(mine, 'the session must register the mine entrance under key "Mine"');
     const homestead = session.locations.get('Homestead');
+    const crossroads = session.locations.get('Crossroads');
 
     const engineErrors = [];
     engine.on('error', ({ where, error }) => engineErrors.push(`${where}: ${error && error.message}`));
@@ -1954,17 +1963,17 @@ check('the mine entrance warps both ways and renders its full viewport headlessl
     drive(engine, 2);
     assert.ok(engine.ticks > 0, 'the farm stayed frozen after the card lifted');
 
-    // ---- Homestead -> Mine: the M toggle walks in -------------------------------
+    // ---- Crossroads -> Mine: the M toggle walks in -------------------------------
     //
-    // Milestone 1: the game boots on the Homestead and the mine is reached from there. The M toggle
-    // (game.js L806-826) is one atomic WARP_LOCATION from any non-mine location into the Mine
-    // entrance's open tile (14, 3) facing DOWN — `MINE_LOBBY_LANDING` (game.js L60). The toggle is a
-    // raw hotkey listener, so it fires on the keydown with no frame to drive.
+    // Milestone 5: the game boots at the Crossroads, and the M toggle is one atomic WARP_LOCATION
+    // from any non-mine location into the Mine entrance's open tile (14, 3) facing DOWN —
+    // `MINE_LOBBY_LANDING`. The toggle is a raw hotkey listener, so it fires on the keydown with no
+    // frame to drive.
     keys.down('KeyM');
     keys.up('KeyM');
     assert.equal(session.activeLocationKey, 'Mine', 'the M toggle never warped onto the mine');
     assert.equal(mine.characters.includes(player), true, 'the warp must move the farmer into the mine');
-    assert.equal(homestead.characters.includes(player), false, 'the Homestead must drop the farmer on the warp');
+    assert.equal(crossroads.characters.includes(player), false, 'the Crossroads must drop the farmer on the warp');
     assert.deepEqual(player.position, { x: 896, y: 192 }, 'arrival centres the box on tile (14, 3)');
     assert.deepEqual(player.tile, { x: 14, y: 3 }, 'the farmer must stand on the arrival tile');
     assert.equal(player.facingDirection, mainModule.FACING.DOWN, 'the arrival faces the farmer down (explicit int facing)');

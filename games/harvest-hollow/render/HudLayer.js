@@ -61,9 +61,14 @@ import { ERRANDS } from '../../../js/errands/errandDefs.js';
  * @param {() => { total: number, near: boolean }} [deps.beaconTracker] the Milestone 3 beacon read —
  *   how many beacons are seeded in the run, and whether the farmer stands near one. Omitted (or
  *   answering nothing) skips the tracker line.
+ * @param {() => { source: string, id: string, text: string }} [deps.objectiveTracker] the Milestone 5
+ *   objective read — the headless {@link objective} precedence (win -> epilogue -> live beat ->
+ *   pinned errand -> hint) over the live progression/errand bags. Its `{ source, id, text }` answers
+ *   the line; the errand source renders the errand's human name when the table knows it. Omitted (or
+ *   answering nothing) falls back to the Milestone 3 pinned-errand-only line.
  * @returns {{ id: string, target: string, order: number, draw: (ctx: CanvasRenderingContext2D, eng: object) => void }}
  */
-function createHudLayer({ world, player, session, state, isDarkLocation, beaconTracker }) {
+function createHudLayer({ world, player, session, state, isDarkLocation, beaconTracker, objectiveTracker }) {
   return {
     id: 'hud',
     target: 'ui',
@@ -151,12 +156,17 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
       // (Game1.cs L11063) rather than on having enough for the cost. Only the bar and its number are clamped.
       const can = player.wateringCan;
       const shown = Math.max(0, player.stamina);
+      // Milestone 5: a fresh run boots empty-handed, before the porch chest — no can sits in the
+      // slot, so the tank reads an honest 0/0 and the bar stays empty instead of throwing on the
+      // null hold. (`player.wateringCan` is the hotbar slot getter; it is null until the chest lands.)
+      const waterLeft = can?.waterLeft ?? 0;
+      const waterMax = can?.waterCanMax ?? 0;
       drawBar(ctx, 22, 40 + offset, 128, 7, shown / player.maxStamina, '#7fc44f');
-      drawBar(ctx, 22, 54 + offset, 128, 7, can.waterLeft / can.waterCanMax, '#6fb7d8');
+      drawBar(ctx, 22, 54 + offset, 128, 7, waterMax > 0 ? waterLeft / waterMax : 0, '#6fb7d8');
       ctx.fillStyle = '#8d8375';
       ctx.font = '11px ui-monospace, "Cascadia Mono", Consolas, monospace';
       ctx.fillText(`${Math.round(shown)}/${player.maxStamina}`, 156, 39 + offset);
-      ctx.fillText(`${can.waterLeft}/${can.waterCanMax}`, 156, 53 + offset);
+      ctx.fillText(`${waterLeft}/${waterMax}`, 156, 53 + offset);
 
       // Phase 13: health, straight off `Farmer.health` / `Farmer.maxHealth` (Farmer.js L542-545). A
       // monster's hit lands through `Farmer.takeDamage` (Farmer.js L2300: `Math.max(0, health - damage)`)
@@ -285,11 +295,27 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
       // Milestone 3: the pinned objective, under the panel's top-left corner. The errand bag is the
       // single source of truth (`pinnedObjective`); nothing pinned prints nothing — the line is a
       // promise the notice board made, not a permanent fixture.
+      // Milestone 5: the line now answers the headless {@link objective} precedence — the win
+      // objective, the epilogue pair, the live day-1 beat, then the pinned errand, then a resting
+      // hint. The injected `objectiveTracker` dep owns the precedence; the errand source still
+      // renders the errand's human name when the table knows it (the M3 display), and an omitted
+      // dep falls back to the pinned-errand-only line so the old seam keeps working.
       ctx.font = '11px ui-monospace, "Cascadia Mono", Consolas, monospace';
-      const pinnedId = session.state.errands != null ? pinnedObjective(session.state.errands) : null;
-      if (pinnedId != null && ERRANDS[pinnedId] != null) {
+      const objectiveResult = typeof objectiveTracker === 'function' ? objectiveTracker() : null;
+      let objectiveText = null;
+      if (objectiveResult != null && typeof objectiveResult.text === 'string' && objectiveResult.text !== '') {
+        if (objectiveResult.source === 'errand' && ERRANDS[objectiveResult.id] != null) {
+          objectiveText = `objective: ${ERRANDS[objectiveResult.id].name}`;
+        } else {
+          objectiveText = `objective: ${objectiveResult.text}`;
+        }
+      } else {
+        const pinnedId = session.state.errands != null ? pinnedObjective(session.state.errands) : null;
+        if (pinnedId != null && ERRANDS[pinnedId] != null) objectiveText = `objective: ${ERRANDS[pinnedId].name}`;
+      }
+      if (objectiveText != null) {
         ctx.fillStyle = '#e8c56a';
-        ctx.fillText(`objective: ${ERRANDS[pinnedId].name}`, 12, 178 + offset);
+        ctx.fillText(objectiveText, 12, 178 + offset);
       }
 
       // Milestone 3: the beacon tracker, right-aligned on the same row. The shell counts the seeded

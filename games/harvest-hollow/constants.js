@@ -130,6 +130,50 @@ const CROP_DATA = Object.freeze({
     harvestMethod: 'grab',
     isRaised: false,
   }),
+  // Milestone 5: the Hollow's three new crops. The consult's Q-8 rule shapes them — ALL THREE are
+  // sowable in all four seasons (the endless rollovers never wither a field mid-contract), and
+  // the parsnip above stays spring-only because the M1 pins read it. The key is again the *seed*
+  // item id (961 / 963 / 964) and `harvestItemId` the crop it grows (960 / 962 / 959) — moon-bloom
+  // harvests into the SAME `(O)959` the Deep-Dweller drops, so the crop is an additional source of
+  // one currency, not a second item. `nightHarvestOnly` (moon-bloom only) is READ by the shell's
+  // pure gate `js/crops/harvestGates.js` before the engine's harvest arm — `Crop`/`HoeDirt` never
+  // see it (Q-148 discipline: the ported crop classes stay untouched).
+  961: Object.freeze({
+    name: 'Sun-Flax',
+    daysInPhase: [1, 1, 1], // three watered days — the pressing crop pays in two oil's worth of flax
+    seasons: ['spring', 'summer', 'fall', 'winter'],
+    harvestItemId: 960,
+    harvestName: 'Sun-Flax',
+    price: 60,
+    experience: 8,
+    harvestMethod: 'grab',
+    isRaised: false,
+  }),
+  963: Object.freeze({
+    name: 'Amber-Seed',
+    daysInPhase: [1, 1, 1, 1], // four watered days — the slow resin crop, the amber press's input
+    seasons: ['spring', 'summer', 'fall', 'winter'],
+    harvestItemId: 962,
+    harvestName: 'Raw Amber',
+    price: 100,
+    experience: 12,
+    harvestMethod: 'grab',
+    isRaised: false,
+  }),
+  964: Object.freeze({
+    name: 'Moon-Bloom',
+    daysInPhase: [1, 1], // two watered days — fast, but it only opens after dark
+    seasons: ['spring', 'summer', 'fall', 'winter'],
+    harvestItemId: 959,
+    harvestName: 'Moon-Bloom',
+    price: 150,
+    experience: 15,
+    harvestMethod: 'grab',
+    isRaised: false,
+    // The night-harvest gate: `harvestGates.canHarvestCrop` blocks the harvest before nightfall
+    // (19:30). Uprooting stays always-allowed — the gate is on HARVEST only (Q-2).
+    nightHarvestOnly: true,
+  }),
 });
 
 // `Crop.tryGetData` reads the static table exactly where the source reads its loaded asset, so this is

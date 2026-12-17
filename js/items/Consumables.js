@@ -32,6 +32,7 @@ import {
   ITEM_DUSK_TONIC,
   ITEM_LANTERN_OIL,
   ITEM_AMBER_OIL,
+  ITEM_GHOST_CAP,
 } from '../npcs/townsfolkData.js';
 
 /**
@@ -45,6 +46,9 @@ export const CONSUMABLES = Object.freeze({
   [ITEM_DINER_STEW]: Object.freeze({ name: 'Diner Stew', kind: 'food', stamina: 40, health: 30 }),
   [ITEM_HEARTY_PIE]: Object.freeze({ name: 'Hearty Pie', kind: 'food', stamina: 90, health: 75 }),
   [ITEM_DUSK_TONIC]: Object.freeze({ name: 'Dusk Tonic', kind: 'food', stamina: 60, speedBoostMinutes: 30 }),
+  // Milestone 5: the Ghost-cap's sink is its strong sell price plus this restoration — no recipe
+  // wiring (the user's locked decision). Night forage from the Deep Woods clearings.
+  [ITEM_GHOST_CAP]: Object.freeze({ name: 'Ghost-Cap', kind: 'food', stamina: 30, health: 20 }),
   [ITEM_LANTERN_OIL]: Object.freeze({ name: 'Lantern Oil', kind: 'fuel', fuelGain: OIL_REFILL }),
   [ITEM_AMBER_OIL]: Object.freeze({ name: 'Amber Oil', kind: 'fuel', fuelGain: LANTERN_MAX_FUEL }), // a full top-up — the premium oil
 });

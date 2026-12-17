@@ -71,6 +71,8 @@ export const ITEM_IRON_ORE = '(O)380';
 export const ITEM_IRON_BAR = '(O)335';
 /** Gold ore — the Deep-Dweller's guarded-vein drop (Milestone 4's drop seam). */
 export const ITEM_GOLD_ORE = '(O)384';
+/** Gold bar — the smelted gold (`SMELTING_RECIPES` `384 -> 336`); the Warded Sword forge input (M4) and Beacon #3's recipe input (M5). */
+export const ITEM_GOLD_BAR = '(O)336';
 
 // --- the Milestone-3 content band (demo choices, pinned in quirks.md) ---------
 /** Turnip — an autumn crop and a +15 stamina snack. */
@@ -93,6 +95,20 @@ export const ITEM_AMBER_OIL = '(O)957';
 export const ITEM_SHADOW_DUST = '(O)958';
 /** Moon-bloom — the Warded Sword's forging ingredient; a rare Hollowed / Deep-Dweller drop (M4). */
 export const ITEM_MOON_BLOOM = '(O)959';
+
+// --- the Milestone-5 content band (demo choices, pinned in quirks.md, Q-163) -------------------
+/** Sun-flax — a 3-day crop; the lantern-oil pressing input (Clara's new brew arm). */
+export const ITEM_SUN_FLAX = '(O)960';
+/** Sun-flax seeds — the sowing item (CROP_DATA key 961); Clara sells them. */
+export const ITEM_SUN_FLAX_SEEDS = '(O)961';
+/** Raw amber — a 4-day crop's harvest; the amber-oil press input (with lantern oil). */
+export const ITEM_AMBER = '(O)962';
+/** Amber-seed — the sowing item (CROP_DATA key 963); Clara sells them. */
+export const ITEM_AMBER_SEEDS = '(O)963';
+/** Moon-bloom seeds — the night-harvest crop's sowing item (CROP_DATA key 964); Clara sells them. */
+export const ITEM_MOON_BLOOM_SEEDS = '(O)964';
+/** Ghost-cap — the Deep Woods night forage: not sowable, edible, and Clara pays well for it. */
+export const ITEM_GHOST_CAP = '(O)965';
 
 // ---------------------------------------------------------------------------
 // Routine boundaries (absolute minutes — the day runs 360..1560)
@@ -248,6 +264,13 @@ const CLARA = Object.freeze({
       [ITEM_PARSNIP_SEEDS]: 20,
       [ITEM_TURNIP_SEEDS]: 30,
       [ITEM_GOLDEN_SQUASH_SEEDS]: 60,
+      // Milestone 5: the new crop seeds. The prices keep the no-arbitrage line (a crop sells back
+      // above its seed only after the multi-day wait — sun-flax 40/60, amber-seed 70/100; the
+      // moon-bloom seed is never bought back by Clara, so the 200 seed is a forging investment,
+      // not a loop).
+      [ITEM_SUN_FLAX_SEEDS]: 40,
+      [ITEM_AMBER_SEEDS]: 70,
+      [ITEM_MOON_BLOOM_SEEDS]: 200,
       [ITEM_LANTERN_OIL]: 75,
       [ITEM_AMBER_OIL]: 120,
       [ITEM_DUSK_TONIC]: 100,
@@ -256,6 +279,11 @@ const CLARA = Object.freeze({
       [ITEM_PARSNIP]: 35,
       [ITEM_TURNIP]: 50,
       [ITEM_GOLDEN_SQUASH]: 120,
+      // Milestone 5: the new crop harvests and the night forage. Ghost-cap is the strong one —
+      // the forage's sink is its sell price plus its edible restoration (no recipe wiring).
+      [ITEM_SUN_FLAX]: 60,
+      [ITEM_AMBER]: 100,
+      [ITEM_GHOST_CAP]: 90,
       [ITEM_WOOD]: 8,
       [ITEM_STONE]: 15,
     }),
@@ -275,10 +303,27 @@ const CLARA = Object.freeze({
           inputs: Object.freeze({ [ITEM_WOOD]: 3 }),
           output: Object.freeze({ [ITEM_LANTERN_OIL]: 1 }),
         }),
+        // Milestone 5: the sun-flax pressing — the crop feeds the oil economy a second way. The
+        // output is the SAME lantern oil the 3-wood arm and the shop produce; distinct recipe ids,
+        // distinct inputs, no shared output collision.
+        Object.freeze({
+          id: 'sun-flax-press',
+          label: 'Lantern Oil (2 sun-flax)',
+          inputs: Object.freeze({ [ITEM_SUN_FLAX]: 2 }),
+          output: Object.freeze({ [ITEM_LANTERN_OIL]: 1 }),
+        }),
         Object.freeze({
           id: 'amber-oil',
           label: 'Amber Oil (2 golden squash + 1 lantern oil)',
           inputs: Object.freeze({ [ITEM_GOLDEN_SQUASH]: 2, [ITEM_LANTERN_OIL]: 1 }),
+          output: Object.freeze({ [ITEM_AMBER_OIL]: 1 }),
+        }),
+        // Milestone 5: the raw-amber pressing — the second amber-oil arm (the golden-squash arm
+        // above stays exactly as Milestone 3 pinned it). Distinct id, distinct inputs.
+        Object.freeze({
+          id: 'amber-press',
+          label: 'Amber Oil (1 raw amber + 1 lantern oil)',
+          inputs: Object.freeze({ [ITEM_AMBER]: 1, [ITEM_LANTERN_OIL]: 1 }),
           output: Object.freeze({ [ITEM_AMBER_OIL]: 1 }),
         }),
       ]),

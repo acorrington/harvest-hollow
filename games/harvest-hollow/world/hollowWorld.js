@@ -32,9 +32,13 @@
  *     farm and the mine.
  *
  * The warp vocabulary: a warp is a tile the farmer steps onto (or interacts with from beside).
- * `buildHollowWorld()` returns the registered locations plus the two landing constants the shell
- * needs — {@link HOLLOW_START} (boot / warp-home) and {@link HOLLOW_LOOP_LANDING} (the highway
- * loop's no-exit arrival on the Homestead's west side).
+ * `buildHollowWorld()` returns the registered locations plus the landing constants the shell
+ * needs — {@link HOLLOW_START} (boot / warp-home), {@link CROSSROADS_START} (the Milestone-5
+ * fresh-run spawn at the Crossroads east edge) and {@link HOLLOW_LOOP_LANDING} (the highway
+ * loop's no-exit arrival on the Homestead's west side). Milestone 5 derives two zone topologies
+ * from the beacons bag: `buildHollowWorld({ highwayOpen, woodsLit })` clears the Crossroads
+ * roadblock and lifts the Deep Woods glade fog; {@link applyBeaconRelight} and {@link applyHighwayState} apply the same
+ * changes in place the moment a relight (or a reset / load) lands.
  *
  * Persistence note: only the Farm world and the Mine are restored from a save (serializer.js);
  * the hollow zones are deterministic and rebuilt at boot, so a save taken inside one warps the
@@ -53,6 +57,8 @@ import {
  * @property {number} tx @property {number} ty
  * @property {number} [variant]   0..2, picks colours so a grove is not a clone army
  * @property {boolean} [solid]    true blocks the tile through `objects` collision (L2652-2674)
+ * @property {boolean} [lit]      Milestone 5: beacon props carry their flame state — the painter
+ *   reads it, `applyBeaconRelight` flips it in place, nothing serializes it
  */
 
 /**
@@ -70,6 +76,7 @@ class HollowProp {
     this.ty = spec.ty;
     this.variant = spec.variant ?? 0;
     this.solid = spec.solid === true;
+    this.lit = spec.lit === true; // Milestone 5: beacon flame state, read by the painter
   }
 
   /** `StardewValley.Object.isPassable()` (L2656): scenery blocks, flowers and rope do not. */
@@ -350,6 +357,27 @@ class HollowLocation extends GameLocation {
   }
 
   /**
+   * Milestone 5: the inverse of {@link HollowLocation#addWarp} — unwires a step-on warp (the
+   * Highway Exit's fog loop, in {@link applyHighwayState}).
+   * @param {number} tx @param {number} ty
+   * @returns {boolean} whether a warp was there to remove
+   */
+  removeWarp(tx, ty) {
+    return this.warps.delete(`${tx},${ty}`);
+  }
+
+  /**
+   * Milestone 5: the inverse of {@link HollowLocation#addInteractable} — the KeyR un-light flip
+   * removes the deeper Ghost-Cap patches {@link seedDeepForaging} planted (the prop leaves via the
+   * base `removeObjectAt`, the line leaves here).
+   * @param {number} tx @param {number} ty
+   * @returns {boolean} whether an interactable was there to remove
+   */
+  removeInteractable(tx, ty) {
+    return this.interactables.delete(`${tx},${ty}`);
+  }
+
+  /**
    * Bakes the ART-resolution terrain cache the `SceneRenderer` slice-blits as the ground pass — the
    * farm's `renderTerrain` (FarmWorld.js L759) with the zone vocabulary. Guarded on `document`:
    * under Node (the headless suites, the module graph proof) this is a no-op and the location stays
@@ -481,15 +509,77 @@ export const PORCH_LANDING = Object.freeze({ key: 'Homestead', x: 24, y: 11, fac
  * shell re-seeds this table into the light registry at every boot and the serializer never stores
  * it. Each entry is one {@link import('../../../js/lighting/LightRegistry.js').seedStaticLight}
  * argument: `{ key, kind, x, y, radius }`. Radii follow the kind tiers (HollowClock/Lantern/
- * LightRegistry): beacons 7.5, the Crossroads streetlamp 7.0, the farmhouse porch 7.0 — all
- * permanent, all `absolute`-tier safety.
+ * LightRegistry): the Crossroads streetlamp 7.0, the farmhouse porch 7.0.
+ *
+ * Milestone 5: the two zone Beacons are NO LONGER in this table — a fresh run boots with them dark
+ * (the M1–M4 "lit at boot" pin is retired). Their lights live in {@link HOLLOW_BEACON_LIGHTS} below
+ * and the shell seeds an entry only while the matching `state.beacons` flag is lit: at boot for a
+ * loaded save, and in place the moment a relight lands.
  * @type {ReadonlyArray<{ key: string, kind: string, x: number, y: number, radius: number }>}
  */
 export const HOLLOW_STATIC_LIGHTS = Object.freeze([
-  Object.freeze({ key: 'Homestead', kind: 'beacon', x: 12, y: 31, radius: 7.5 }), // Beacon #1
-  Object.freeze({ key: 'DeepWoods', kind: 'beacon', x: 41, y: 33, radius: 7.5 }), // Beacon #2, misty glade
   Object.freeze({ key: 'Crossroads', kind: 'streetlamp', x: 22, y: 15, radius: 7.0 }), // the town's one light
   Object.freeze({ key: 'Homestead', kind: 'porch', x: 24, y: 11, radius: 7.0 }), // the farmhouse porch
+]);
+
+/**
+ * Milestone 5: the two zone Beacons as seedable lights — the statics' shape plus the `beaconId`
+ * the serializer's beacons bag keys on (`js/lighting/beacons.js`). Beacon #3 has no light entry:
+ * it lives in the Mine's F15 chamber, and the shell gates that chamber's brazier seed light on
+ * the same flag (commands.js `enterMineLevel`).
+ * @type {ReadonlyArray<{ beaconId: string, key: string, kind: string, x: number, y: number, radius: number }>}
+ */
+export const HOLLOW_BEACON_LIGHTS = Object.freeze([
+  Object.freeze({ beaconId: 'homestead', key: 'Homestead', kind: 'beacon', x: 12, y: 31, radius: 7.5 }), // Beacon #1
+  Object.freeze({ beaconId: 'woods', key: 'DeepWoods', kind: 'beacon', x: 41, y: 33, radius: 7.5 }), // Beacon #2, misty glade
+]);
+
+/**
+ * Milestone 5: the fresh-run spawn — the Crossroads east edge, on the main street beside the
+ * Fallen Tree, where Vance finds the farmer at 6:00 AM on Day 1 (beat 1). Only a NEW run and the
+ * KeyR reset spawn here; a loaded save always lands where its own state says (Q-1 — never hijack
+ * a load into the tutorial).
+ */
+export const CROSSROADS_START = Object.freeze({ key: 'Crossroads', x: 39, y: 16, facing: FACING.RIGHT });
+
+/**
+ * Milestone 5: the Highway Exit — the east end of the Crossroads main street, walkable only once
+ * Beacon #3 is lit (`buildCrossroads({ highwayOpen })` clears the tree and unwires the loop
+ * warps). {@link isHighwayExitTile} is the shell's step-on test for the epilogue.
+ */
+export const HIGHWAY_EXIT_ROW = 16;
+export const HIGHWAY_EXIT_X0 = 41;
+
+/**
+ * @param {number} tx @param {number} ty
+ * @returns {boolean} true for the open highway's step-on tiles (row 16, x ≥ 41)
+ */
+export function isHighwayExitTile(tx, ty) {
+  return ty === HIGHWAY_EXIT_ROW && tx >= HIGHWAY_EXIT_X0;
+}
+
+/**
+ * Milestone 5: the night forage spots, in tile units. The Moon-Blooms sit at the two clearings'
+ * bloom props (the shell gates the pick on `isNight` and the daily `foragedToday` bag before the
+ * engine harvest ever runs — Q-148 discipline); the Ghost-Caps are one patch per clearing,
+ * night-fruiting forage. The Deep patches seed only once Beacon #2 is lit ("deeper foraging").
+ * @type {ReadonlyArray<{ tx: number, ty: number }>}
+ */
+export const MOON_BLOOM_FORAGE_SPOTS = Object.freeze([
+  Object.freeze({ tx: 10, ty: 12 }), // clearing one, west woods
+  Object.freeze({ tx: 34, ty: 26 }), // clearing two, mid-woods
+]);
+
+/** @type {ReadonlyArray<{ tx: number, ty: number }>} */
+export const GHOST_CAP_FORAGE_SPOTS = Object.freeze([
+  Object.freeze({ tx: 13, ty: 12 }), // clearing one
+  Object.freeze({ tx: 36, ty: 26 }), // clearing two
+]);
+
+/** @type {ReadonlyArray<{ tx: number, ty: number }>} Beacon #2's unlock — seeded on relight only. */
+export const DEEP_GHOST_CAP_FORAGE_SPOTS = Object.freeze([
+  Object.freeze({ tx: 20, ty: 33 }), // south trail bend
+  Object.freeze({ tx: 34, ty: 37 }), // below the glade
 ]);
 
 /** The mine lobby landing — the same constant the shell's `MINE_LOBBY_LANDING` carries. */
@@ -538,12 +628,13 @@ function buildHomestead() {
     loc.addProp({ kind: 'tree', tx, ty, variant, solid: true });
   }
 
-  // Beacon #1: lit, south of the field — the night's anchor light. Standing close refills the
-  // lantern for free (the shell's beacon interaction).
+  // Beacon #1: DARK at boot (Milestone 5) — south of the field, its crown cold until the player
+  // relights it in person (the shell's recipe check). A LIT beacon is the free lantern top-up;
+  // `applyBeaconRelight` flips both of these in place.
   loc.addProp({ kind: 'beacon', tx: 12, ty: 31, solid: true });
   loc.addInteractable(12, 31, {
     kind: 'beacon',
-    message: 'Beacon #1 — its flame burns steady in the dark. Its warmth refills your lantern.',
+    message: 'Beacon #1. Its crown is cold — oil-soaked wood and copper, the old way. It could be relit.',
   });
 
   // The porch chest and the shipping bin flank the door apron.
@@ -563,9 +654,13 @@ function buildHomestead() {
  * Hollow Crossroads (44x32): four town building exteriors with door warps (The Forge, The
  * Apothecary, Roadside Diner, The Watchtower), the central streetlamp, and the Fallen Tree / Foggy
  * Highway Roadblock on the far east. Exits: West → Homestead, East highway mist → the loop warp.
+ *
+ * Milestone 5: `{ highwayOpen }` derives the Beacon #3 state — the tree is cleared, the mist loop
+ * warps unwired and the road runs east to the epilogue's step-on tiles ({@link isHighwayExitTile}).
+ * @param {{ highwayOpen?: boolean }} [options]
  * @returns {HollowLocation}
  */
-function buildCrossroads() {
+function buildCrossroads({ highwayOpen = false } = {}) {
   const loc = new HollowLocation({
     key: 'Crossroads', name: 'Hollow Crossroads', width: 44, height: 32,
     isOutdoors: true, fill: TILE_TYPE.GRASS, seed: 0x2c0de0,
@@ -607,18 +702,29 @@ function buildCrossroads() {
   loc.addWarp(33, 21, { key: 'Watchtower', x: 6, y: 8, facing: FACING.UP });
   loc.fillRect(TILE_TYPE.PATH, 33, 17, 33, 20);
 
-  // The Fallen Tree: the highway is down, and the fog will not let you pass — not yet.
-  loc.addProp({ kind: 'tree', tx: 40, ty: 17, variant: 1, solid: true });
-  loc.addInteractable(40, 17, {
-    kind: 'fallenTree',
-    message: 'The highway tree is down. The fog will not let you pass — not yet.',
-  });
+  // The Fallen Tree: the highway is down, and the fog will not let you pass — not yet. Milestone 5:
+  // beat 1's roadblock; Beacon #3 clears it and opens the exit instead.
+  if (!highwayOpen) {
+    loc.addProp({ kind: 'tree', tx: 40, ty: 17, variant: 1, solid: true });
+    loc.addInteractable(40, 17, {
+      kind: 'fallenTree',
+      message: 'The highway tree is down. The fog will not let you pass — not yet.',
+    });
 
-  // The Foggy Highway Roadblock: walkable mist on the far east — step in and the loop warp takes
-  // you back to the Homestead's west side (the shell wraps this in its fade-out schedule).
-  for (const ty of [15, 16, 17]) {
-    loc.setTile(TILE_TYPE.MIST, 43, ty);
-    loc.addWarp(43, ty, { ...HOLLOW_LOOP_LANDING, fade: true });
+    // The Foggy Highway Roadblock: walkable mist on the far east — step in and the loop warp takes
+    // you back to the Homestead's west side (the shell wraps this in its fade-out schedule).
+    for (const ty of [15, 16, 17]) {
+      loc.setTile(TILE_TYPE.MIST, 43, ty);
+      loc.addWarp(43, ty, { ...HOLLOW_LOOP_LANDING, fade: true });
+    }
+  } else {
+    // Beacon #3 is lit: the tree is gone, the fog lifts and the road runs east out of the valley.
+    // The path reaches the map edge; the epilogue's step-on test reads {@link isHighwayExitTile}.
+    loc.setTile(TILE_TYPE.PATH, 43, 16);
+    loc.addInteractable(40, 17, {
+      kind: 'highwayOpen',
+      message: 'The highway runs open to the world beyond. Vance waits at the cleared edge.',
+    });
   }
 
   // Exits: West → Homestead (the ring opening), East → the loop warp above.
@@ -629,9 +735,15 @@ function buildCrossroads() {
 /**
  * The Deep Woods (52x40): dense pine groves, a winding dirt trail, fallen logs, two Moon-Bloom
  * clearings, and Beacon #2 in a misty glade. Exit: North → Homestead.
+ *
+ * Milestone 5: `{ woodsLit }` derives Beacon #2's state — lit, the glade's fog ring lifts back to
+ * grass and the deeper forage patches seed ({@link seedDeepForaging}). The night forage (Moon-
+ * Bloom picks and Ghost-Cap patches) is in the clearing tables either way; the shell gates the
+ * picks on the clock and the daily `foragedToday` bag.
+ * @param {{ woodsLit?: boolean }} [options]
  * @returns {HollowLocation}
  */
-function buildDeepWoods() {
+function buildDeepWoods({ woodsLit = false } = {}) {
   const loc = new HollowLocation({
     key: 'DeepWoods', name: 'The Deep Woods', width: 52, height: 40,
     isOutdoors: true, fill: TILE_TYPE.GRASS, seed: 0x7e0d99,
@@ -657,25 +769,43 @@ function buildDeepWoods() {
     });
   }
 
+  // Milestone 5: the Ghost-Cap forage — one patch per clearing, night-fruiting. Planted before the
+  // scatter below so the grove never stacks a pine on a patch.
+  for (const spot of GHOST_CAP_FORAGE_SPOTS) {
+    loc.addProp({ kind: 'ghostCap', tx: spot.tx, ty: spot.ty, solid: false });
+    loc.addInteractable(spot.tx, spot.ty, {
+      kind: 'ghostCap',
+      message: 'Ghost-Caps. Pale and cold to the touch — they only fruit after dark.',
+    });
+  }
+  // Beacon #2's unlock: the deeper patches south, seeded only once the beacon is lit.
+  if (woodsLit) seedDeepForaging(loc);
+
   // The fallen logs: the woods' own roadblocks, half-swallowed by needles.
   for (const [tx, ty] of [[20, 20], [30, 12], [16, 30], [40, 8]]) {
     loc.addProp({ kind: 'log', tx, ty, solid: true });
   }
 
-  // Beacon #2 in its misty glade: a fog-rimmed clearing with the second lit beacon at its heart.
+  // Beacon #2 in its misty glade: a fog-rimmed clearing with the second beacon at its heart.
+  // Milestone 5: the fog ring stands until the beacon is lit — `applyBeaconRelight` lifts it in
+  // place on a relight, and a loaded save builds without it.
   const glade = { x0: 38, y0: 30, x1: 44, y1: 36 };
-  for (let tx = glade.x0; tx <= glade.x1; tx++) {
-    loc.setTile(TILE_TYPE.MIST, tx, glade.y0);
-    loc.setTile(TILE_TYPE.MIST, tx, glade.y1);
+  if (!woodsLit) {
+    for (let tx = glade.x0; tx <= glade.x1; tx++) {
+      loc.setTile(TILE_TYPE.MIST, tx, glade.y0);
+      loc.setTile(TILE_TYPE.MIST, tx, glade.y1);
+    }
+    for (let ty = glade.y0; ty <= glade.y1; ty++) {
+      loc.setTile(TILE_TYPE.MIST, glade.x0, ty);
+      loc.setTile(TILE_TYPE.MIST, glade.x1, ty);
+    }
   }
-  for (let ty = glade.y0; ty <= glade.y1; ty++) {
-    loc.setTile(TILE_TYPE.MIST, glade.x0, ty);
-    loc.setTile(TILE_TYPE.MIST, glade.x1, ty);
-  }
-  loc.addProp({ kind: 'beacon', tx: 41, ty: 33, solid: true });
+  loc.addProp({ kind: 'beacon', tx: 41, ty: 33, solid: true, lit: woodsLit });
   loc.addInteractable(41, 33, {
     kind: 'beacon',
-    message: 'Beacon #2 — lit, its glow pushing back the glade mist. It refills your lantern.',
+    message: woodsLit
+      ? 'Beacon #2 — lit, its glow pushing back the glade mist. It refills your lantern.'
+      : 'Beacon #2. Its crown is cold under the glade mist — iron, moon-bloom and shadow dust would wake it.',
   });
 
   // The pine groves: a deterministic scatter (seeded, so a rebuild is the same woods), kept off the
@@ -704,6 +834,181 @@ function buildDeepWoods() {
 
   // Exit: North → Homestead, landing on the trail just inside the south opening.
   loc.addWarp(26, 0, { key: 'Homestead', x: 23, y: 34, facing: FACING.UP });
+  return loc;
+}
+
+/**
+ * Milestone 5: seeds Beacon #2's deeper forage patches into a built Deep Woods — idempotent (an
+ * occupied tile is skipped, never stacked) so a relight and a fresh `woodsLit` build land the same
+ * woods. The scatter's own `getObjectAt` guard keeps pines off these tiles on a fresh build.
+ * @param {HollowLocation} loc a Deep Woods location
+ * @returns {HollowLocation} loc, for chaining
+ */
+export function seedDeepForaging(loc) {
+  for (const spot of DEEP_GHOST_CAP_FORAGE_SPOTS) {
+    if (typeof loc.getObjectAt === 'function' && loc.getObjectAt(spot.tx, spot.ty) != null) continue;
+    loc.addProp({ kind: 'ghostCap', tx: spot.tx, ty: spot.ty, solid: false });
+    loc.addInteractable(spot.tx, spot.ty, {
+      kind: 'ghostCap',
+      message: 'Ghost-Caps. Pale and cold to the touch — they only fruit after dark.',
+    });
+  }
+  return loc;
+}
+
+/**
+ * Milestone 5: the in-place relight application. The shell calls this right after
+ * {@link import('../../../js/lighting/beacons.js').relightBeacon} flips the flag, so a relit world
+ * and a world rebuilt from a lit save are identical without a teardown (Q-7):
+ *
+ *   homestead  the beacon's crown lights — the prop's `lit` and the interactable's line.
+ *   woods      the same, plus the glade's fog ring lifts back to grass (the baked terrain redraws)
+ *              and the deeper forage patches seed.
+ *
+ * Idempotent — a second call changes nothing. The Mine beacon has no world entry here: its brazier
+ * seed light is gated in commands.js `enterMineLevel` off the same flag.
+ * @param {HollowLocation} loc the zone location (Homestead or DeepWoods)
+ * @param {'homestead'|'woods'} id the beacon id
+ * @returns {HollowLocation} loc, for chaining
+ */
+export function applyBeaconRelight(loc, id) {
+  if (id === 'homestead') {
+    const prop = typeof loc.getObjectAt === 'function' ? loc.getObjectAt(12, 31) : null;
+    if (prop != null) prop.lit = true;
+    const info = loc.interactableAt(12, 31);
+    if (info != null) {
+      info.message = 'Beacon #1 — its flame burns steady in the dark. Its warmth refills your lantern.';
+    }
+    return loc;
+  }
+  if (id === 'woods') {
+    const prop = typeof loc.getObjectAt === 'function' ? loc.getObjectAt(41, 33) : null;
+    if (prop != null) prop.lit = true;
+    // The glade fog lifts: every MIST tile on the ring goes back to grass, and the baked terrain
+    // redraws from the grid (`bakeTerrain` is a no-op under Node — the headless suites stay paint-free).
+    const glade = { x0: 38, y0: 30, x1: 44, y1: 36 };
+    for (let tx = glade.x0; tx <= glade.x1; tx++) {
+      if (loc.tileAt(tx, glade.y0) === TILE_TYPE.MIST) loc.setTile(TILE_TYPE.GRASS, tx, glade.y0);
+      if (loc.tileAt(tx, glade.y1) === TILE_TYPE.MIST) loc.setTile(TILE_TYPE.GRASS, tx, glade.y1);
+    }
+    for (let ty = glade.y0; ty <= glade.y1; ty++) {
+      if (loc.tileAt(glade.x0, ty) === TILE_TYPE.MIST) loc.setTile(TILE_TYPE.GRASS, glade.x0, ty);
+      if (loc.tileAt(glade.x1, ty) === TILE_TYPE.MIST) loc.setTile(TILE_TYPE.GRASS, glade.x1, ty);
+    }
+    loc.bakeTerrain();
+    seedDeepForaging(loc);
+    const info = loc.interactableAt(41, 33);
+    if (info != null) {
+      info.message = 'Beacon #2 — lit, its glow pushing back the glade mist. It refills your lantern.';
+    }
+    return loc;
+  }
+  return loc;
+}
+
+/**
+ * Milestone 5: the inverse of {@link applyBeaconRelight} — the KeyR fresh-run flip that puts a
+ * lit world back to its dark build state, so a reset run's zones are identical to a fresh boot's
+ * (the same Q-7 discipline the relight keeps for lit saves):
+ *
+ *   homestead  the crown goes cold again — the prop's `lit` and the interactable's line.
+ *   woods      the same, plus the glade fog ring returns to MIST, the deeper Ghost-Cap patches
+ *              `seedDeepForaging` planted leave (prop and line), and the baked terrain redraws.
+ *
+ * Idempotent — a second call changes nothing.
+ * @param {HollowLocation} loc the zone location (Homestead or DeepWoods)
+ * @param {'homestead'|'woods'} id the beacon id
+ * @returns {HollowLocation} loc, for chaining
+ */
+export function applyBeaconUnlight(loc, id) {
+  if (id === 'homestead') {
+    const prop = typeof loc.getObjectAt === 'function' ? loc.getObjectAt(12, 31) : null;
+    if (prop != null) prop.lit = false;
+    const info = loc.interactableAt(12, 31);
+    if (info != null) {
+      info.message = 'Beacon #1. Its crown is cold — oil-soaked wood and copper, the old way. It could be relit.';
+    }
+    return loc;
+  }
+  if (id === 'woods') {
+    const prop = typeof loc.getObjectAt === 'function' ? loc.getObjectAt(41, 33) : null;
+    if (prop != null) prop.lit = false;
+    // The glade fog returns: the ring tiles go back under MIST whatever they grew into.
+    const glade = { x0: 38, y0: 30, x1: 44, y1: 36 };
+    for (let tx = glade.x0; tx <= glade.x1; tx++) {
+      loc.setTile(TILE_TYPE.MIST, tx, glade.y0);
+      loc.setTile(TILE_TYPE.MIST, tx, glade.y1);
+    }
+    for (let ty = glade.y0; ty <= glade.y1; ty++) {
+      loc.setTile(TILE_TYPE.MIST, glade.x0, ty);
+      loc.setTile(TILE_TYPE.MIST, glade.x1, ty);
+    }
+    // The deeper patches leave — the base clearing's Ghost-Caps (built unconditionally) stay.
+    for (const spot of DEEP_GHOST_CAP_FORAGE_SPOTS) {
+      loc.removeInteractable(spot.tx, spot.ty);
+      if (typeof loc.getObjectAt === 'function' && loc.getObjectAt(spot.tx, spot.ty)?.kind === 'ghostCap') {
+        loc.removeObjectAt(spot.tx, spot.ty);
+      }
+    }
+    loc.bakeTerrain();
+    const info = loc.interactableAt(41, 33);
+    if (info != null) {
+      info.message = 'Beacon #2. Its crown is cold under the glade mist — iron, moon-bloom and shadow dust would wake it.';
+    }
+    return loc;
+  }
+  return loc;
+}
+
+/**
+ * Milestone 5: the in-place Highway Exit flip for a built Crossroads — the same two states
+ * {@link buildCrossroads}'s `{ highwayOpen }` option derives, applied without a teardown (Q-7): a
+ * Beacon #3 relight, a KeyR reset and a loaded save's rebuild all land an identical Crossroads,
+ * because the town characters live inside this location instance and are never rebuilt.
+ *
+ *   open    the fallen tree comes down (its prop leaves `objects`), the fog ring unwires, tile
+ *           43,16 opens to PATH and the ring at 43,15/43,17 returns to WALL — the road runs east
+ *           to the epilogue's step-on tiles ({@link isHighwayExitTile}).
+ *   closed  the tree prop and its `fallenTree` line come back, the three MIST tiles and their fade
+ *           loop warps are re-planted, and 43,16 goes back under the wall ring.
+ *
+ * Idempotent both ways — a second call changes nothing. The Mine beacon (#3) has no other world
+ * entry: its brazier seed light is gated in commands.js `enterMineLevel` off the same flag.
+ * @param {HollowLocation} loc the Crossroads location
+ * @param {boolean} highwayOpen true once Beacon #3 is lit (`state.beacons.mine`)
+ * @returns {HollowLocation} loc, for chaining
+ */
+export function applyHighwayState(loc, highwayOpen) {
+  const hasTree = typeof loc.getObjectAt === 'function' && loc.getObjectAt(40, 17) != null;
+  if (highwayOpen) {
+    if (hasTree) loc.removeObjectAt(40, 17);
+    loc.addInteractable(40, 17, {
+      kind: 'highwayOpen',
+      message: 'The highway runs open to the world beyond. Vance waits at the cleared edge.',
+    });
+    // The ring's two corners stay WALL (the closed build overpainted them with walkable MIST);
+    // the middle opens to PATH, so the road reaches the map edge.
+    loc.setTile(TILE_TYPE.WALL, 43, 15);
+    loc.setTile(TILE_TYPE.PATH, 43, 16);
+    loc.setTile(TILE_TYPE.WALL, 43, 17);
+    loc.removeWarp(43, 15);
+    loc.removeWarp(43, 16);
+    loc.removeWarp(43, 17);
+    loc.bakeTerrain();
+    return loc;
+  }
+  if (!hasTree) {
+    loc.addProp({ kind: 'tree', tx: 40, ty: 17, variant: 1, solid: true });
+  }
+  loc.addInteractable(40, 17, {
+    kind: 'fallenTree',
+    message: 'The highway tree is down. The fog will not let you pass — not yet.',
+  });
+  for (const ty of [15, 16, 17]) {
+    loc.setTile(TILE_TYPE.MIST, 43, ty);
+    loc.addWarp(43, ty, { ...HOLLOW_LOOP_LANDING, fade: true });
+  }
+  loc.bakeTerrain();
   return loc;
 }
 
@@ -748,12 +1053,17 @@ function buildInterior({ key, name, width, height, doorX, exit, props, seed, cur
 /**
  * Builds all eight hollow locations (four outdoor zones less the mine, and the five interiors) and
  * wires every warp between them. The shell registers the returned map beside `'Farm'` and `'Mine'`.
+ *
+ * Milestone 5: the options derive the Beacon-state topology — `highwayOpen` clears the Crossroads
+ * roadblock and opens the Highway Exit, `woodsLit` lifts the Deep Woods glade fog and seeds the
+ * deeper forage. A fresh run passes neither; a loaded save passes the serializer's beacons bag.
+ * @param {{ highwayOpen?: boolean, woodsLit?: boolean }} [options]
  * @returns {{ locations: Map<string, HollowLocation> }}
  */
-export function buildHollowWorld() {
+export function buildHollowWorld({ highwayOpen = false, woodsLit = false } = {}) {
   const homestead = buildHomestead();
-  const crossroads = buildCrossroads();
-  const deepWoods = buildDeepWoods();
+  const crossroads = buildCrossroads({ highwayOpen });
+  const deepWoods = buildDeepWoods({ woodsLit });
 
   const farmhouse = buildInterior({
     key: 'Farmhouse', name: 'Farmhouse', width: 14, height: 10, doorX: 7, seed: 0x3a9b00,

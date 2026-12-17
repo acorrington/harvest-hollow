@@ -167,6 +167,13 @@ export const DROP_CATALOG = Object.freeze({
   '(O)957': { name: 'Amber Oil', type: 'Resource', price: 120 }, // Clara's pressed oil, a full lantern top-up
   '(O)958': { name: 'Shadow Dust', type: 'Resource', price: 25 }, // the Reinforced Watch input (M4 monster drop seam)
   '(O)959': { name: 'Moon-Bloom', type: 'Resource', price: 150 }, // M4: the Warded Sword needs 2; The Hollowed drops it 30%, every Deep-Dweller 25% (Q-147)
+  // --- Milestone 5: the new-crop and forage band (demo choices, pinned in quirks.md, Q-163) -----
+  '(O)960': { name: 'Sun-Flax', type: 'Vegetable', price: 60 }, // 3-day crop; 2 pressed into 1 lantern oil (Clara's brew arm)
+  '(O)961': { name: 'Sun-Flax Seeds', type: 'Resource', price: 40 }, // Clara sells them; CROP_DATA key 961
+  '(O)962': { name: 'Raw Amber', type: 'Mineral', price: 100 }, // 4-day crop's harvest; the amber press (1 amber + 1 lantern oil -> amber oil)
+  '(O)963': { name: 'Amber Seeds', type: 'Resource', price: 70 }, // Clara sells them; CROP_DATA key 963
+  '(O)964': { name: 'Moon-Bloom Seeds', type: 'Resource', price: 200 }, // the night-harvest crop's seed; CROP_DATA key 964
+  '(O)965': { name: 'Ghost-Cap', type: 'Resource', price: 120 }, // Deep Woods NIGHT forage — not sowable; +30 stamina / +20 health; Clara pays 90
 });
 
 /**

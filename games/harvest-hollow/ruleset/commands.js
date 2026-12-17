@@ -66,6 +66,11 @@ import { createLightRegistry, tickPlacedLights, pruneMineShaftLights, seedStatic
 // round-trips both bags.
 import { createErrandState, hasPerk } from '../../../js/errands/ErrandManager.js';
 import { TOWNSFOLK_IDS, doorLockMinute } from '../../../js/npcs/townsfolkData.js';
+// Milestone 5 (Day-1 onboarding, beacons & the win/endless pair): the beacon bag and the
+// progression bag seed fresh here and ride serializer v5. Both are import-free headless leaves
+// (the same paths the shell's world/lighting seams import), so the ruleset keeps its leaf contract.
+import { createBeaconState } from '../../../js/lighting/beacons.js';
+import { createProgressionState } from '../../../js/progression/hollowProgression.js';
 // Milestone 4 (mine floors 1-15): the finale floor constant — the host-side fall clamp and the
 // F15 beacon seeding pin the same number the band module and the template selector use.
 import { FINALE_MINE_LEVEL } from './mineLayouts.js';
@@ -211,6 +216,24 @@ export function createStardewState({ farmer = null, rng = null, date = null, day
     npcs: Object.fromEntries(TOWNSFOLK_IDS.map((id) => [id, { met: false, rotation: 0 }])),
     /** @type {{ completed: string[], pinnedId: string|null }} */
     errands: createErrandState(),
+    /**
+     * Milestone 5: the three Beacons, all dark at boot — the shell's world builder seeds their
+     * static lights ONLY when the matching flag is lit, so a fresh run's beacons are unlit world
+     * furniture until the player relights them in person. Serializer v5 persists the bag; a v4
+     * payload migrates to exactly this shape.
+     * @type {{ homestead: boolean, woods: boolean, mine: boolean }}
+     */
+    beacons: createBeaconState(),
+    /**
+     * Milestone 5: the Day-1 beat spine and the win/endless pair (the headless
+     * `js/progression/hollowProgression.js` bag). `beatIndex` 0-3 names the live beat, 4 means the
+     * intro is done; `day1IntroDone` closes on BOTH day-1 exits (sleep and pass-out);
+     * `starterChestClaimed` gates the porch chest's one-time loot; `foragedToday` carries the
+     * night-harvest respawn marks (cleared on ADVANCE_DAY). Serializer v5 persists the whole bag;
+     * a v4 payload migrates to the CLOSED shape (Q-5 — an old save is never hijacked into the
+     * tutorial).
+     */
+    progression: createProgressionState(),
   };
 }
 
@@ -364,13 +387,17 @@ function enterMineLevel(session, level, via = null) {
     shaft.setElevatorLit(); // L3427: paint tile 48 at ElevatorLightSpot (L540)
   }
 
-  // M4 Chunk 4: Beacon #3 — the finale chamber's brazier is a static beacon light seeded onto the
+  // M4 Chunk 4 / M5: Beacon #3 — the finale chamber's brazier is a static beacon light seeded onto the
   // compiled `elevatorLightSpot` (the `L` tile of FINALE_CHAMBER_F15; the `% 5` arm above paints the
   // tile-48 sprite on the same tile, the two coexist). Idempotent per tile, and shaft lights are
   // pruned by ADVANCE_DAY / save import (`pruneMineShaftLights`), so every entry re-seeds it —
   // the beacon is world furniture, never persisted. Radius 7.5 is the M4 pin (the consult's
   // brazier coverage — the Hollowed Guardian stands just outside it).
-  if (level === FINALE_MINE_LEVEL && shaft.ElevatorLightSpot && session.state.night) {
+  // Milestone 5: the seeding is RELIGHT-GATED — the brazier is cold stone until the player relights
+  // Beacon #3 in person (`js/lighting/beacons.js`), so an un-lit F15 entry seeds no light and the
+  // guardians fight in the dark (the arena-fairness browser pin). A session predating the bag (a v4
+  // load mid-deserialize) null-guards to "unlit".
+  if (level === FINALE_MINE_LEVEL && shaft.ElevatorLightSpot && session.state.night && session.state.beacons?.mine === true) {
     const spot = shaft.ElevatorLightSpot;
     seedStaticLight(session.state.night.lightRegistry, key, spot.x, spot.y, 'beacon', 7.5);
   }
@@ -742,6 +769,12 @@ export const stardewCommands = {
     date.totalDays++;
     w.daysPlayed++;
     w.day = date.dayOfMonth;
+
+    // Milestone 5: the night-harvest forage marks are per-DAY — cleared on the rollover (Q-2:
+    // the mark closes the same-night warp-respawn exploit inside one night; the next morning
+    // re-opens the clearings' forage). A session predating the bag (a v4 load mid-deserialize)
+    // null-guards through.
+    if (w.progression != null && Array.isArray(w.progression.foragedToday)) w.progression.foragedToday = [];
 
     // 2. `clearActiveMines` runs FIRST on the new day (MineShaft.cs L4758-4765, called from Game1.cs
     //    L7908 — before the per-location `DayUpdate` pass at L8411-8415): the level cache and every

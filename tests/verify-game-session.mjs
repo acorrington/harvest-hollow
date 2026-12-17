@@ -642,26 +642,33 @@ check('FALL_DOWN_SHAFT clamps the landing to the finale floor — floor 15 caps 
   assert.equal(fell.to, 15); // the event reports the clamped destination, not 19
 });
 
-check('entering floor 15 seeds Beacon #3 on the compiled light spot; re-entry is idempotent, ADVANCE_DAY prunes and re-seeds (M4 Chunk 4)', () => {
+check('F15 entry seeds Beacon #3 only when relit; re-entry idempotent, ADVANCE_DAY prunes and re-seeds (M4 Chunk 4 / M5 gate)', () => {
   resetStatics();
   const farmer = new Farmer({ tileSize: 64, stamina: 270, collides: () => false });
   const session = makeSession({ farmer });
-  const l15 = session.dispatch({ type: 'ENTER_MINE_LEVEL', level: 15 });
-  // The finale chamber has no E tile: tileBeneathElevator stays {0,0} and the arrival warp
-  // (not riding the elevator) lands under the ladder-up at (19, 11).
-  assert.deepEqual(l15.tileBeneathElevator, { x: 0, y: 0 });
-  assert.deepEqual(l15.tileBeneathLadder, { x: 19, y: 11 });
-  assert.equal(farmer.position.x, 19 * 64);
-  assert.equal(farmer.position.y, 11 * 64);
-  // The %5 arm still fires on 15 (it is a multiple of 5): setElevatorLit paints tile 48 at the
-  // brazier tile — the sprite coexists with the beacon registry light seeded below.
-  assert.equal(l15.getTileIndexAt(14, 6, 'Buildings', MINE_TILE_SHEET_ID), MINE_TILES.ELEVATOR_LIT);
-  // Beacon #3: a static light on the compiled ElevatorLightSpot (14, 6) — the absolute tier,
-  // radius 7.5 (the M4 pin), repels, keyed on the shaft location. World furniture, never saved.
   const beacons = () =>
     session.state.night.lightRegistry.lights.filter(
       (l) => l.locationKey === 'UndergroundMine15' && l.kind === 'beacon',
     );
+  // Milestone 5: the brazier is cold stone until Beacon #3 is relit in person
+  // (`js/lighting/beacons.js`) — an unlit F15 entry seeds NO light (the guardians fight in the
+  // dark; the arena-fairness pin). The arrival shape is unchanged either way.
+  const l15cold = session.dispatch({ type: 'ENTER_MINE_LEVEL', level: 15 });
+  // The finale chamber has no E tile: tileBeneathElevator stays {0,0} and the arrival warp
+  // (not riding the elevator) lands under the ladder-up at (19, 11).
+  assert.deepEqual(l15cold.tileBeneathElevator, { x: 0, y: 0 });
+  assert.deepEqual(l15cold.tileBeneathLadder, { x: 19, y: 11 });
+  assert.equal(farmer.position.x, 19 * 64);
+  assert.equal(farmer.position.y, 11 * 64);
+  assert.equal(beacons().length, 0, 'an unlit F15 entry must seed no beacon light');
+  // The %5 arm still fires on 15 (it is a multiple of 5): setElevatorLit paints tile 48 at the
+  // brazier tile — the sprite coexists with the beacon registry light once it is lit.
+  assert.equal(l15cold.getTileIndexAt(14, 6, 'Buildings', MINE_TILE_SHEET_ID), MINE_TILES.ELEVATOR_LIT);
+  // Relight Beacon #3 in the bag (the shell's in-person relight writes exactly this flag), then
+  // re-enter: a static light on the compiled ElevatorLightSpot (14, 6) — the absolute tier,
+  // radius 7.5 (the M4 pin), repels, keyed on the shaft location. World furniture, never saved.
+  session.state.beacons.mine = true;
+  session.dispatch({ type: 'ENTER_MINE_LEVEL', level: 15 });
   assert.equal(beacons().length, 1);
   assert.equal(beacons()[0].x, 14);
   assert.equal(beacons()[0].y, 6);
@@ -672,7 +679,7 @@ check('entering floor 15 seeds Beacon #3 on the compiled light spot; re-entry is
   session.dispatch({ type: 'ENTER_MINE_LEVEL', level: 15 });
   assert.equal(beacons().length, 1);
   // ADVANCE_DAY prunes every shaft light (pruneMineShaftLights — shafts are cache-only) but
-  // never touches deepestMineLevel; the next entry re-seeds the beacon from scratch.
+  // never touches deepestMineLevel or the beacons bag; the next entry re-seeds from scratch.
   session.dispatch({ type: 'ADVANCE_DAY' });
   assert.equal(
     session.state.night.lightRegistry.lights.filter((l) => /^UndergroundMine\d+$/.test(l.locationKey)).length,
