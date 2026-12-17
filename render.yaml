@@ -1,0 +1,11 @@
+# Render Blueprint — the live build is a static site served straight from the repo.
+# No build step: index.html, engine/, js/, games/ and assets/ are published as they are.
+#
+# The existing service was created in the Render dashboard; applying this file to a
+# Blueprint instance reproduces it from scratch.
+services:
+  - type: web
+    name: harvest-hollow
+    runtime: static
+    buildCommand: ""
+    staticPublishPath: .

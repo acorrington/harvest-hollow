@@ -1,12 +1,12 @@
-# `src/engine/` — game-agnostic runtime API reference
+# `engine/` — game-agnostic runtime API reference
 
 The engine is a small, dependency-free HTML5 Canvas 2D runtime: fixed-timestep loop, input
 polling, camera, buffers/lighting, particles, a command bus, and HUD helpers. It carries **zero
-game knowledge** — no world constants, no branding, no imports outside `src/engine/`. Games live
-in `src/games/<name>/` and may import the engine (and only the engine, unless they own a ported
+game knowledge** — no world constants, no branding, no imports outside `engine/`. Games live
+in `games/<name>/` and may import the engine (and only the engine, unless they own a ported
 sim layer). `scripts/audit-port.mjs` enforces both boundaries; keep it that way.
 
-Every module is plain ES modules with no build step: `import { X } from '../../engine/X.js'`.
+Every module is plain ES modules with no build step: `import { X } from '../engine/X.js'`.
 
 ---
 
@@ -228,5 +228,5 @@ engine.addDrawLayer({
 engine.start();
 ```
 
-See `src/games/farm-demo/` for a complete game (ruleset + shell + page) built exactly this way, and
+See `games/harvest-hollow/` for a complete game (ruleset + shell + page) built this way, and
 `tests/verify-game-session.mjs` for the headless session test pattern.

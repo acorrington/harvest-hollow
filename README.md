@@ -1,0 +1,98 @@
+# Harvest Hollow
+
+**A cozy farming RPG that turns into a survival horror after dark — built as a zero-build, dependency-free HTML5 Canvas 2D port of Stardew Valley's MonoGame loop architecture.**
+
+[**▶ Play the live build**](https://harvest-hollow.onrender.com/) · [MIT License](LICENSE)
+
+![Harvest Hollow title screen](docs/screenshots/title.png)
+
+| The Homestead | The farm |
+| --- | --- |
+| ![The Homestead — farmhouse, porch chest, field and pond](docs/screenshots/homestead.png) | ![The farm — tilled plot and crops](docs/screenshots/farm.png) |
+
+## What it is
+
+By day it is a familiar farming sim: hoe soil, sow seeds, water, harvest, ship crops for
+gold, talk to the townsfolk, browse the shops, and work the mine.
+
+When the light fails, the Hollow changes. A curfew fogs the map, monsters come out of the
+treeline, and a lantern — or a lit Beacon — is the difference between safe ground and a bad
+night. The demo's goal is to relight **three Beacons** and clear the fallen highway tree to
+escape. Survive that, and the run opens into an endless mode.
+
+Everything is plain ES modules with **no build step and no dependencies**: `index.html` serves
+the game straight from the repository.
+
+## Controls
+
+| Input | Action |
+| --- | --- |
+| `WASD` / arrows | Move |
+| `Shift` | Run |
+| `Space` / `E` / click | Use the selected tool |
+| `X` | Interact · enter the mine |
+| `1`–`6` | Select hotbar slot |
+| `C` / `B` | Craft · forge |
+| `M` | Toggle farm ⇄ mine |
+| `T` | Sleep |
+| `Esc` | Pause menu |
+| `F5` / `F6` | Quick save / quick load (plus autosave on sleep) |
+| `F3` | Performance overlay |
+| `-` `=` `0` | Zoom out / in / reset |
+
+On phones and tablets a touch control strip appears automatically: a floating joystick,
+tool/lantern buttons, a slot strip, and a DOM pause menu.
+
+## Run it locally
+
+```bash
+npm start          # http://localhost:8123/
+```
+
+ES modules need an HTTP origin, so `npm start` runs a 60-line static server
+(`scripts/serve.mjs`) — no install step, no bundler.
+
+```bash
+npm test           # 1,079 headless checks across 24 verification suites
+npm run audit      # architecture + port-fidelity audit (131 files, 0 errors)
+```
+
+## Architecture
+
+Three layers, with boundaries enforced by `npm run audit`:
+
+| Layer | Contents | Contract |
+| --- | --- | --- |
+| [`engine/`](engine/) | GameEngine, InputManager, Camera, GameView, Particles, GameSession, SaveManager, math, HUD helpers | Carries **zero game knowledge**. No imports outside `engine/`, no world constants, no branding. |
+| [`js/`](js/) | Characters, locations, crops, terrain features, items, inventory, combat, persistence | Strictly **headless**: no DOM, canvas, or Web Audio. Runs under Node for the test suites. |
+| [`games/harvest-hollow/`](games/harvest-hollow/) | Shell, rendering, HUD, DOM overlays, touch controls, audio manager | The only place game content and presentation live. |
+
+- `tests/` holds the headless verification suites; `npm test` runs all 24.
+- `docs/quirks.md` is the port's bug/quirks catalog: every deliberately preserved C# quirk
+  is numbered (`Q-###`), cited by source line, and pinned by a test.
+- Type tests are answered **nominally** (rule 4): `feature.isHoeDirt`, `feature.isTree`,
+  `character.isMonster` — never `instanceof` or duck-typing on game classes.
+
+## Milestones
+
+| Milestone | Delivered |
+| --- | --- |
+| M1–M4 | Farming world, curfew/light safety loop, townsfolk & economy, monsters, combat, mine floors |
+| M5 | Day-1 onboarding beats, three Beacons + relight topology, night-harvest/forage gates, Night-1 safety rail, Highway win/epilogue/endless, save format v5 |
+| M6 | Touch controls (joystick, hotbar strip, pause menu), Web Audio with headless cue rules, preloaded sprite sheets with procedural fallback |
+| Hotfix | HUD hover readout reads terrain features by nominal tag — no more `isWatered` crash on grass/tree tiles |
+
+Each milestone is gated by an independent review pass (plan review, then diff review) before
+it is committed.
+
+## Deployment
+
+The live build is a [Render](https://render.com/) static site (config in
+[`render.yaml`](render.yaml)); Render redeploys on every push to `main`. A GitHub Pages mirror
+is also published from the same tree. Continuous integration runs the full suite plus the
+architecture audit on every push (see [`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
+
+## License
+
+[MIT](LICENSE). Harvest Hollow is an original demo inspired by the architecture of *Stardew
+Valley* (ConcernedApe); it ships no game assets or code from it.
