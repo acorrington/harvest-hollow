@@ -43,6 +43,10 @@ import {
 } from '../js/lighting/HollowClock.js';
 import { MINE_TILES } from '../js/constants.js';
 import { FACING } from '../js/characters/Character.js';
+import { HoeDirt, DIRT_STATE } from '../js/terrain/HoeDirt.js';
+import { Grass, SPRING_GRASS } from '../js/terrain/Grass.js';
+import { Tree } from '../js/terrain/Tree.js';
+import { TILE_TYPE } from '../games/harvest-hollow/constants.js';
 import {
   SPRITE_FRAME,
   SPRITE_SHEETS,
@@ -70,6 +74,7 @@ import {
   paintStoneObject,
   paintChest,
   paintShippingBin,
+  tileName,
 } from '../games/harvest-hollow/render/painters.js';
 // The generator's CRC32, imported for its reference-vector check only — the module is argv-guarded,
 // so importing it never writes the sheets.
@@ -453,6 +458,30 @@ check('Section 2: the monster, npc, prop, chest, bin and stone branches all opt 
   const cso = makeCtx();
   paintStoneObject(cso, { tx: 1, ty: 1, shakeTimer: 120 }, stubs);
   assert.equal(cso.drew, 1, 'the mine stone cell drew');
+});
+
+// The tileName regression (reported after M6, fixed on top of defe4c2): the HUD hover readout calls
+// this for the tile under the cursor EVERY frame, and a tile's terrain feature comes in three kinds —
+// HoeDirt, Tree, Grass. The old implementation assumed every feature was HoeDirt and called
+// isWatered() unconditionally, so resting the cursor on any grass or tree tile threw
+// "isWatered is not a function" every frame. The nominal-tag discrimination (porting Rule 4 — the
+// same check `_queueFeatures` uses) is the fix; these checks pin it with the real classes.
+check('Section 2: tileName discriminates HoeDirt / Tree / Grass — the hover readout never throws', () => {
+  const stubWorld = (feature, tile = TILE_TYPE.GRASS) => ({
+    getTerrainFeatureAt: () => feature ?? null,
+    objectAtTile: () => null,
+    tileAt: () => tile,
+  });
+  // HoeDirt still answers its soil queries — the only feature type that carries them.
+  assert.equal(tileName(stubWorld(new HoeDirt(DIRT_STATE.DRY)), 1, 1), 'tilled');
+  assert.equal(tileName(stubWorld(new HoeDirt(DIRT_STATE.WATERED)), 1, 1), 'tilled, wet');
+  // A tree gets its own word and never touches the dirt queries.
+  assert.equal(tileName(stubWorld(new Tree()), 1, 1), 'tree');
+  // A grass tuft falls through to the tile read — the OLD code threw "isWatered is not a function" here.
+  assert.equal(tileName(stubWorld(new Grass(SPRING_GRASS, 4)), 1, 1), 'grass');
+  // Bare ground keeps reading the tile table.
+  assert.equal(tileName(stubWorld(null), 1, 1), 'grass');
+  assert.equal(tileName(stubWorld(null, TILE_TYPE.PATH), 1, 1), 'path');
 });
 
 // ---------------------------------------------------------------------------

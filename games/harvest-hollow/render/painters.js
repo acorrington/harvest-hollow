@@ -837,16 +837,24 @@ function paintGrass(ctx, grass) {
  * `needsWatering` (L366) — so the readout cannot disagree with what clicking does.
  */
 function tileName(world, tx, ty) {
-  const dirt = world.getTerrainFeatureAt(tx, ty);
-  if (dirt) {
-    const soil = dirt.isWatered() ? 'tilled, wet' : 'tilled';
-    const crop = dirt.crop;
+  const feature = world.getTerrainFeatureAt(tx, ty);
+  // Discriminate by the nominal tag (porting Rule 4 — the same check `_queueFeatures` uses to sort
+  // features): a tile's terrain feature is a `HoeDirt`, a `Tree`, or a `Grass`, and only the first
+  // answers the soil queries below. The old `if (dirt)` guard called `isWatered()` on ANY feature,
+  // so resting the cursor on a tree or grass tile threw `isWatered is not a function` every frame
+  // in the HUD hover readout. The dirt branch now checks `isHoeDirt` first.
+  if (feature && feature.isHoeDirt === true) {
+    const soil = feature.isWatered() ? 'tilled, wet' : 'tilled';
+    const crop = feature.crop;
     if (!crop) return soil;
     const name = Crop.tryGetData(crop.seedIndex)?.name ?? 'crop';
-    if (dirt.readyForHarvest()) return `${name}, READY`;
-    const thirsty = dirt.needsWatering() && !dirt.isWatered() ? ', needs water' : '';
+    if (feature.readyForHarvest()) return `${name}, READY`;
+    const thirsty = feature.needsWatering() && !feature.isWatered() ? ', needs water' : '';
     return `${name} phase ${crop.currentPhase + 1}/${Math.max(1, crop.phaseDays.length)}${thirsty}`;
   }
+  if (feature && feature.isTree === true) return 'tree';
+  // A `Grass` feature (and any untagged feature) falls through to the object/tile read below — a
+  // grass tile's default is already 'grass'.
   const object = world.objectAtTile(tx, ty);
   if (object) {
     if (object.kind) return object.kind;
