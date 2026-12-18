@@ -69,6 +69,9 @@ import { ERRANDS } from '../../../js/errands/errandDefs.js';
  * @param {() => boolean} [deps.hideCanvasHotbar] Milestone 6: the touch-mode predicate. When it answers
  *   true the canvas hotbar row is skipped — the shell's DOM hotbar strip (44px tappable slots, the same
  *   `selectHotbarSlot` helper) replaces it at the bottom of the screen. Omitted (desktop) draws the row.
+ * @param {() => number} [deps.touchStripLift] Touch layout: CSS px the hint line must lift from the
+ *   HUD's desktop baseline to clear the measured DOM hotbar strip (strip height + gap + glyph height).
+ *   Only read when `hideCanvasHotbar` answers true; 0/omitted falls back to TOUCH_STRIP_TOAST_LIFT.
  * @returns {{ id: string, target: string, order: number, draw: (ctx: CanvasRenderingContext2D, eng: object) => void }}
  */
 /**
@@ -79,7 +82,7 @@ import { ERRANDS } from '../../../js/errands/errandDefs.js';
  */
 const TOUCH_STRIP_TOAST_LIFT = 48;
 
-function createHudLayer({ world, player, session, state, isDarkLocation, beaconTracker, objectiveTracker, hideCanvasHotbar, uiScale }) {
+function createHudLayer({ world, player, session, state, isDarkLocation, beaconTracker, objectiveTracker, hideCanvasHotbar, touchStripLift, uiScale }) {
   return {
     id: 'hud',
     target: 'ui',
@@ -437,9 +440,9 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
         while (t.length > 1 && ctx.measureText(`${t}…`).width > maxW) t = t.slice(0, -1);
         return `${t}…`;
       };
+      const objectiveY = compact ? 12 + offset + 122 + 6 : 178 + offset;
       if (objectiveText != null) {
         ctx.fillStyle = '#e8c56a';
-        const objectiveY = compact ? 12 + offset + 122 + 6 : 178 + offset;
         const room = W - 24 - (beaconLabel != null ? ctx.measureText(beaconLabel).width + 20 : 0);
         ctx.fillText(fitText(objectiveText, room), 12, objectiveY);
       }
@@ -450,7 +453,7 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
       if (beaconLabel != null) {
         ctx.textAlign = 'right';
         ctx.fillStyle = beacon.near === true ? '#7fc44f' : '#8d8375';
-        ctx.fillText(beaconLabel, W - 14, compact ? 12 + offset + 122 + 6 : 178 + offset);
+        ctx.fillText(beaconLabel, W - 14, objectiveY);
         ctx.textAlign = 'left';
       }
 
@@ -458,11 +461,16 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
       // the injected predicate answers true while the touch overlay owns slot selection, so the
       // canvas row stays clean underneath the 44px tappable slots.
       const canvasHotbarHidden = typeof hideCanvasHotbar === 'function' && hideCanvasHotbar() === true;
-      // Milestone 6 (portrait verification): the DOM hotbar strip owns `TOUCH_STRIP_TOAST_LIFT` px
-      // at the bottom of the screen in touch mode, so EVERY bottom-anchored line lifts together —
-      // the toast panel AND its text baseline (the text used to stay behind under the strip), and
-      // the bottom hint/hover lines the same.
-      const stripLift = canvasHotbarHidden ? TOUCH_STRIP_TOAST_LIFT : 0;
+      // Touch layout: the DOM hotbar strip owns the bottom of the screen (the canvas row AND the
+      // hint line's desktop baseline sit where its slots are). `touchStripLift` is the shell's live
+      // measurement of the strip's top edge plus the hint's own height gap, in CSS px — so the hint
+      // line clears the strip on any phone, safe-area inset and text-size setting. Without the
+      // measurement (headless suites) the constant lift stands. The toast no longer lives down
+      // here at all: in touch mode it is drawn at the top, just under the objective line.
+      const measuredLift = typeof touchStripLift === 'function' ? Number(touchStripLift()) || 0 : 0;
+      const stripLift = canvasHotbarHidden
+        ? (measuredLift > 0 ? measuredLift / s : TOUCH_STRIP_TOAST_LIFT)
+        : 0;
 
       // Milestone 3: the hotbar row — bottom-centre, the 8 hotbar slots (`items.items[0..7]`), the
       // selected slot (`player.currentToolIndex`) outlined and its name printed above. Tools carry
@@ -530,23 +538,22 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
         ctx.textAlign = 'left';
       }
 
-      // Toast, bottom-centre. Milestone 6: with the canvas hotbar hidden, the shell's DOM hotbar
-      // strip owns the bottom of the screen (44px slots + margin ≈ 52px, plus safe-area) — the toast
-      // rides TOUCH_STRIP_TOAST_LIFT higher so it never renders underneath the strip.
+      // Toast. Desktop: bottom-centre, above the canvas hotbar row. Touch: the bottom of the screen
+      // belongs to the DOM hotbar strip, the docked joystick (lower-left) and the button cluster
+      // (right), so the toast sits at the top, centred just under the panel and objective line —
+      // clear of all three, and never fighting the dock for the same pixels.
       if (state.toastLife > 0 && state.toast) {
         const alpha = clamp01(state.toastLife / 0.6);
         ctx.globalAlpha = alpha;
         ctx.font = '13px ui-monospace, "Cascadia Mono", Consolas, monospace';
-        // Milestone 7: on touch the right-hand control column (LAMP/USE/TOOL) reaches up to the
-        // toast row, so the toast is capped and centred in the space that is actually free.
-        const rightReserve = canvasHotbarHidden ? 104 : 12;
-        const w = Math.max(140, Math.min(W - 24 - rightReserve, ctx.measureText(state.toast).width + 28));
-        const toastY = H - 64 - stripLift;
-        const toastX = canvasHotbarHidden ? Math.max(12, (W - rightReserve - w) / 2) : (W - w) / 2;
+        const maxToastW = W - 24;
+        const w = Math.max(140, Math.min(maxToastW, ctx.measureText(state.toast).width + 28));
+        const toastY = canvasHotbarHidden ? objectiveY + 20 : H - 64;
+        const toastX = (W - w) / 2;
         panel(ctx, toastX, toastY, w, 28, 0.6);
         ctx.fillStyle = '#f4ecdd';
         ctx.textAlign = 'center';
-        ctx.fillText(fitText(state.toast, w - 20), toastX + w / 2, H - 57 - stripLift);
+        ctx.fillText(fitText(state.toast, w - 20), toastX + w / 2, toastY + 7);
         ctx.textAlign = 'left';
         ctx.globalAlpha = 1;
       }

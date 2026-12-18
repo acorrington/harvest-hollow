@@ -101,7 +101,7 @@ function makeCanvas({ parentWidth = 1600, parentHeight = 900 } = {}) {
 
 class StubTarget extends EventTarget {}
 const win = new StubTarget();
-setMaxListeners(100, win);
+setMaxListeners(140, win);
 win.innerWidth = 1600;
 win.innerHeight = 900;
 win.matchMedia = undefined;
@@ -109,7 +109,7 @@ globalThis.window = win;
 globalThis.ResizeObserver = undefined;
 
 const doc = new StubTarget();
-setMaxListeners(100, doc);
+setMaxListeners(140, doc);
 doc.hidden = false;
 doc.createElement = (tag) => (tag === 'canvas' ? makeCanvas() : {});
 globalThis.document = doc;
@@ -2850,6 +2850,72 @@ check('Milestone 8: Night 2+ raids spawn in a 10-24 tile ring around the farmer 
       assert.ok(tx >= 0 && ty >= 0 && tx < loc.width && ty < loc.height, 'raid monster stays on the map');
     }
   } finally {
+    doc.getElementById = savedGetElementById;
+    doc.documentElement = savedDocumentElement;
+  }
+});
+
+check('entering the Diner keeps the farmer inside even when Down is held — no enter/exit loop', () => {
+  const canvas = makeCanvas({ parentWidth: 2560, parentHeight: 1440 });
+  const savedGetElementById = doc.getElementById;
+  const savedDocumentElement = doc.documentElement;
+  doc.getElementById = (id) => (id === 'game' ? canvas : null);
+  doc.documentElement = { setAttribute() {}, dataset: {} };
+  try {
+    const game = mainModule.startGame({ canvas });
+    const engine = game.engine;
+    const { player, session } = game;
+    engine.stop();
+    own(engine);
+    engine.start();
+    keys.down('Enter');
+    keys.up('Enter');
+    drive(engine, 2);
+    assert.equal(game.state.screen, 'playing');
+    // Stand on the Diner's landing tile (61,58) facing DOWN, one step north of its door (61,59):
+    // the Diner's door is on the building's NORTH face, so walking into it holds Down.
+    session.dispatch({ type: 'WARP_LOCATION', key: 'Overworld', x: 61, y: 58, facing: 2 });
+    drive(engine, 1);
+    assert.equal(session.activeLocationKey, 'Overworld');
+    // Walk down into the Diner with the key held: the held Down is swallowed on arrival, so the
+    // farmer stops at the arrival tile (8,9) instead of walking back out through the bottom door.
+    keys.down('KeyS');
+    let entered = -1;
+    const trace = [];
+    for (let i = 0; i < 90; i++) {
+      drive(engine, 1);
+      trace.push(session.activeLocationKey);
+      if (entered < 0 && session.activeLocationKey === 'Diner') entered = i;
+    }
+    assert.ok(entered >= 0, 'holding Down from the Diner landing must walk in through the door');
+    assert.deepEqual({ x: player.tilePoint.x, y: player.tilePoint.y }, { x: 8, y: 9 }, 'the farmer stops two tiles inside the Diner door');
+    for (let i = entered; i < trace.length; i++) {
+      assert.equal(trace[i], 'Diner', `tick ${i}: the farmer must stay inside the Diner while Down is held (got ${trace[i]})`);
+    }
+    // Releasing and pressing Down again walks back out to the landing (61,58) and stops there —
+    // held Down does not bounce straight back into the door.
+    keys.up('KeyS');
+    drive(engine, 3);
+    keys.down('KeyS');
+    let exited = -1;
+    const exitTrace = [];
+    for (let i = 0; i < 140; i++) {
+      drive(engine, 1);
+      exitTrace.push(session.activeLocationKey);
+      if (exited < 0 && session.activeLocationKey === 'Overworld') exited = i;
+    }
+    assert.ok(exited >= 0, 'a fresh Down press inside must walk out through the Diner door');
+    assert.deepEqual({ x: player.tilePoint.x, y: player.tilePoint.y }, { x: 61, y: 58 }, 'the exit lands on the landing tile north of the Diner door');
+    for (let i = exited; i < exitTrace.length; i++) {
+      assert.equal(exitTrace[i], 'Overworld', `tick ${i}: the farmer must stay outside while Down is held (got ${exitTrace[i]})`);
+    }
+    keys.up('KeyS');
+    drive(engine, 2);
+  } finally {
+    keys.up('KeyS');
+    keys.up('KeyW');
+    keys.up('KeyA');
+    keys.up('KeyD');
     doc.getElementById = savedGetElementById;
     doc.documentElement = savedDocumentElement;
   }

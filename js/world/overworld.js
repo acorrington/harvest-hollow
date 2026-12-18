@@ -32,18 +32,19 @@
  *
  *   The town is the From map's cluster: the main street (rows 54-55) plus a north loop lane
  *   (rows 50-51) joined by connectors (the oval loop), a north-south avenue (x 71-72) through the
- *   middle, the four warpable shops (Forge, Apothecary, Diner, Watchtower) and two scenery
- *   landmarks in the top-middle block (Clinic, Church). North of town sits the Colony House with
- *   its Greenhouse, the town tarn (the map's "Bundles" pond), the Talisman Tome ring, the Bottle
- *   Tree, the Log Cabins and the Lake in the north-east. The corridor between the hill and the
- *   woods holds the Stone Circle and a pond; south of town sit the Car Graveyard, the Farway Tree
- *   and the Crash Site; the Mine Entrance Arch ends the Deep Woods trail in the south-west.
+ *   middle, the four town shops (Forge, Apothecary, Diner, Watchtower) and the top-middle
+ *   block's Clinic and Church. North of town sits the Colony House with its Greenhouse, the town
+ *   tarn (the map's "Bundles" pond), the Talisman Tome ring, the Bottle Tree, the Log Cabins and
+ *   the Lake in the north-east. The corridor between the hill and the woods holds the Stone
+ *   Circle and a pond; south of town sit the Car Graveyard, the Farway Tree and the Crash Site;
+ *   the Mine Entrance Arch ends the Deep Woods trail in the south-west. Every building with a
+ *   door is enterable: all twelve door tiles carry a warp to their own interior room.
  *
  *   The east third has its own destination: a dirt trail leaves the town's east gate (95,54) for
- *   the Old Mill — a scenery mill house at 105..111 x 41..47 (door 108,47), a timber waterwheel
- *   against its east wall (112,44), the yard lamp (112,47, the third static light), and the
- *   millpond at 108..114 x 50..56 — and a spur north up column 115 ends at the lake's east shore
- *   (96,16).
+ *   the Old Mill — an enterable mill house at 105..111 x 41..47 (door 108,47), a timber
+ *   waterwheel against its east wall (112,44), the yard lamp (112,47, the third static light),
+ *   and the millpond at 108..114 x 50..56 — and a spur north up column 115 ends at the lake's
+ *   east shore (96,16).
  *
  *   The outer boundary ring is solid everywhere (the highway meets the ring at the NW edge, and
  *   the SE exit road ends inside the ring at y = 94 — no mouth opens the map edge to walk-offs).
@@ -206,9 +207,11 @@ export const OVERWORLD_LANDMARKS = Object.freeze({
   dinerLanding: at('crossroads', 9, 20), // (61, 58)
   watchtowerDoor: at('crossroads', 33, 21), // (85, 59)
   watchtowerLanding: at('crossroads', 33, 20), // (85, 58)
-  // Scenery landmarks inside the town block (From-map named buildings; no interior warps).
+  // From-map named buildings inside the town block; both doors warp to their own interiors.
   clinicDoor: at('crossroads', 15, 8), // (67, 46)
+  clinicLanding: at('crossroads', 15, 9), // (67, 47) — the frontage tile below the door, the exit landing
   churchDoor: at('crossroads', 24, 8), // (76, 46)
+  churchLanding: at('crossroads', 24, 9), // (76, 47) — the frontage tile below the door, the exit landing
   // Town street geometry (translated legacy rects): loop lane rows 50-51, median rows 52-53,
   // main street rows 54-55, north-south avenue x 71-72 from the top row 38 down to the bottom 69.
   townLoopLane: Object.freeze({ x0: 53, y0: 50, x1: 94, y1: 51 }),
@@ -230,9 +233,16 @@ export const OVERWORLD_LANDMARKS = Object.freeze({
   // --- SE Crash Site / Fallen Tree roadblock --------------------------------------------------
   fallenTree: Object.freeze({ x: 79, y: 88 }), // the Fallen Tree prop on the road's west shoulder
   vanceExit: Object.freeze({ x: 81, y: 90 }), // Vance's post-win anchor on the road just before the exit tiles (a former mist tile)
-  // --- From-map named buildings north of town (scenery walls + door + windows, no interiors) ---
+  // --- From-map named buildings north of town (each door warps to its own interior) -----------
   colonyHouse: Object.freeze({ x: 70, y: 25 }), // the Colony House door (footprint 66..74 x 18..25)
+  colonyHouseLanding: Object.freeze({ x: 70, y: 26 }), // the porch tile below the door, the exit landing
   greenhouse: Object.freeze({ x: 79, y: 24 }), // the Greenhouse door (footprint 77..82 x 19..24)
+  greenhouseLanding: Object.freeze({ x: 79, y: 25 }), // the tile below the door, the exit landing
+  // The two log cabins in the north-east clearing (footprints 69..74 x 5..10 and 77..82 x 7..12).
+  cabinOne: Object.freeze({ x: 71, y: 10 }), // the first cabin's door
+  cabinOneLanding: Object.freeze({ x: 71, y: 11 }),
+  cabinTwo: Object.freeze({ x: 79, y: 12 }), // the second cabin's door
+  cabinTwoLanding: Object.freeze({ x: 79, y: 13 }),
   // --- Landmark centres (atmospheric props live around these) ---------------------------------
   stoneCircle: Object.freeze({ x: 38, y: 47 }),
   carGraveyard: Object.freeze({ x: 58, y: 75 }),
@@ -246,7 +256,8 @@ export const OVERWORLD_LANDMARKS = Object.freeze({
   // The south-edge bottle tree (the From map's "Farway / Bottle Tree").
   farwayTree: Object.freeze({ x: 60, y: 91 }),
   // --- The east woods: the Old Mill, its millpond and the lake's east shore -------------------
-  oldMill: Object.freeze({ x: 108, y: 47 }), // the Old Mill door (scenery footprint 105..111 x 41..47)
+  oldMill: Object.freeze({ x: 108, y: 47 }), // the Old Mill door (footprint 105..111 x 41..47)
+  oldMillLanding: Object.freeze({ x: 108, y: 48 }), // the yard frontage below the door, the exit landing
   millLamp: Object.freeze({ x: 112, y: 47 }), // the yard lamp beside the mill door (a static light)
   millWheel: Object.freeze({ x: 112, y: 44 }), // the timber waterwheel against the mill's east wall
   millpond: Object.freeze({ x0: 108, y0: 50, x1: 114, y1: 56 }),

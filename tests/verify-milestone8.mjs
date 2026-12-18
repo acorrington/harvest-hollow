@@ -180,10 +180,22 @@ check('Section 1: landmarks, landings, lights and forage spots are the translate
   assert.deepEqual(L.talismanTome, { x: 62, y: 21 });
   assert.deepEqual(L.farwayTree, { x: 60, y: 91 });
   assert.deepEqual(L.colonyHouse, { x: 70, y: 25 });
+  assert.deepEqual(L.colonyHouseLanding, { x: 70, y: 26 });
   assert.deepEqual(L.greenhouse, { x: 79, y: 24 });
+  assert.deepEqual(L.greenhouseLanding, { x: 79, y: 25 });
+  // The cabins and the town Clinic / Church: doors + the frontage tiles their interiors exit onto.
+  assert.deepEqual(L.clinicDoor, { x: 67, y: 46 });
+  assert.deepEqual(L.clinicLanding, { x: 67, y: 47 });
+  assert.deepEqual(L.churchDoor, { x: 76, y: 46 });
+  assert.deepEqual(L.churchLanding, { x: 76, y: 47 });
+  assert.deepEqual(L.cabinOne, { x: 71, y: 10 });
+  assert.deepEqual(L.cabinOneLanding, { x: 71, y: 11 });
+  assert.deepEqual(L.cabinTwo, { x: 79, y: 12 });
+  assert.deepEqual(L.cabinTwoLanding, { x: 79, y: 13 });
   // The east-woods destination: the Old Mill, its waterwheel and yard lamp, the millpond, and the
   // trail mouth / lake-shore end of the spill trail.
   assert.deepEqual(L.oldMill, { x: 108, y: 47 });
+  assert.deepEqual(L.oldMillLanding, { x: 108, y: 48 });
   assert.deepEqual(L.millLamp, { x: 112, y: 47 });
   assert.deepEqual(L.millWheel, { x: 112, y: 44 });
   assert.deepEqual(L.millpond, { x0: 108, y0: 50, x1: 114, y1: 56 });
@@ -333,36 +345,47 @@ check('Section 2: the Fromville-inspired landmarks exist as props/stubs and the 
   // The north-west-of-town tarn (water, refillable).
   assert.equal(overworld.tileAt(55, 32), TILE_TYPE.WATER);
   assert.equal(overworld.canRefillWateringCanOnTile(55, 32), true, 'the town tarn refills the watering can');
-  // Log cabins: two WALL+DOOR stubs in the NE clearing; their doors are interactables, not warps.
-  assert.equal(overworld.tileAt(71, 10), TILE_TYPE.DOOR);
-  assert.equal(overworld.warpAt(71, 10), null);
-  assert.equal(overworld.interactableAt(71, 10)?.kind, 'cabin');
-  assert.equal(overworld.tileAt(79, 12), TILE_TYPE.DOOR);
-  assert.equal(overworld.warpAt(79, 12), null);
-  // From-map named buildings: the Clinic & Church inside the town block (scenery, no warps), the
-  // Colony House & its Greenhouse north of town.
-  for (const [name, p, kind] of [
-    ['Clinic', L.clinicDoor, 'clinic'],
-    ['Church', L.churchDoor, 'church'],
-    ['Colony House', L.colonyHouse, 'colonyHouse'],
-    ['Greenhouse', L.greenhouse, 'greenhouse'],
+  // Log cabins: two enterable WALL+DOOR buildings in the NE clearing; each door warps to its own
+  // interior (CabinOne / CabinTwo) and the landing below the door is walkable, non-warp grass.
+  for (const [name, door, landing, key] of [
+    ['First cabin', L.cabinOne, L.cabinOneLanding, 'CabinOne'],
+    ['Second cabin', L.cabinTwo, L.cabinTwoLanding, 'CabinTwo'],
+  ]) {
+    assert.equal(overworld.tileAt(door.x, door.y), TILE_TYPE.DOOR, `${name} door must be a DOOR tile`);
+    assert.equal(overworld.interactableAt(door.x, door.y)?.kind, 'door', `${name} door is a door interactable`);
+    assert.equal(overworld.warpAt(door.x, door.y)?.key, key, `${name} door warps to ${key}`);
+    assert.equal(overworld.tileAt(landing.x, landing.y), TILE_TYPE.GRASS, `${name} landing is walkable grass`);
+    assert.equal(overworld.warpAt(landing.x, landing.y), null, `${name} landing is not a warp`);
+  }
+  // From-map named buildings: the Clinic & Church inside the town block, the Colony House & its
+  // Greenhouse north of town — each enterable through a door warp to its own interior.
+  for (const [name, p, landing, key, landingTile] of [
+    ['Clinic', L.clinicDoor, L.clinicLanding, 'Clinic', TILE_TYPE.PATH],
+    ['Church', L.churchDoor, L.churchLanding, 'Church', TILE_TYPE.PATH],
+    ['Colony House', L.colonyHouse, L.colonyHouseLanding, 'ColonyHouse', TILE_TYPE.PATH],
+    ['Greenhouse', L.greenhouse, L.greenhouseLanding, 'Greenhouse', TILE_TYPE.GRASS],
   ]) {
     assert.equal(overworld.tileAt(p.x, p.y), TILE_TYPE.DOOR, `${name} door must be a DOOR tile`);
-    assert.equal(overworld.warpAt(p.x, p.y), null, `${name} is scenery — no interior warp`);
-    assert.equal(overworld.interactableAt(p.x, p.y)?.kind, kind, `${name} door interactable`);
+    assert.equal(overworld.warpAt(p.x, p.y)?.key, key, `${name} door warps to ${key}`);
+    assert.equal(overworld.interactableAt(p.x, p.y)?.kind, 'door', `${name} door is a door interactable`);
     assert.equal(overworld.tileAt(p.x, p.y - 1), TILE_TYPE.WALL, `${name} wall above the door`);
+    assert.equal(overworld.tileAt(landing.x, landing.y), landingTile, `${name} landing tile`);
+    assert.equal(overworld.warpAt(landing.x, landing.y), null, `${name} landing is not a warp`);
   }
   assert.equal(overworld.tileAt(L.clinicDoor.x - 2, L.clinicDoor.y - 3), TILE_TYPE.WALL, 'the Clinic footprint is solid');
   assert.equal(overworld.tileAt(L.churchDoor.x, L.churchDoor.y - 3), TILE_TYPE.WALL, 'the Church footprint is solid');
   assert.equal(overworld.tileAt(L.colonyHouse.x - 2, L.colonyHouse.y - 4), TILE_TYPE.WALL, 'the Colony House footprint is solid');
   assert.equal(overworld.tileAt(L.greenhouse.x, L.greenhouse.y - 2), TILE_TYPE.WALL, 'the Greenhouse footprint is solid');
 
-  // The east-woods destination — the Old Mill: a scenery WALL+DOOR house (footprint 105..111 x
-  // 41..47, door (108,47)), a timber waterwheel on its east wall, the yard lamp beside the door,
-  // the millpond south-east of the yard, and the trail that leaves the town's east gate.
+  // The east-woods destination — the Old Mill: an enterable WALL+DOOR house (footprint 105..111 x
+  // 41..47, door (108,47) -> the OldMill interior), a timber waterwheel on its east wall, the
+  // yard lamp beside the door, the millpond south-east of the yard, and the trail that leaves the
+  // town's east gate.
   assert.equal(overworld.tileAt(L.oldMill.x, L.oldMill.y), TILE_TYPE.DOOR, 'the Old Mill door must be a DOOR tile');
-  assert.equal(overworld.warpAt(L.oldMill.x, L.oldMill.y), null, 'the Old Mill is scenery — no interior warp');
-  assert.equal(overworld.interactableAt(L.oldMill.x, L.oldMill.y)?.kind, 'oldMill');
+  assert.equal(overworld.warpAt(L.oldMill.x, L.oldMill.y)?.key, 'OldMill', 'the Old Mill door warps to the OldMill interior');
+  assert.equal(overworld.interactableAt(L.oldMill.x, L.oldMill.y)?.kind, 'door', 'the Old Mill door is a door interactable');
+  assert.equal(overworld.tileAt(L.oldMillLanding.x, L.oldMillLanding.y), TILE_TYPE.PATH, 'the Old Mill landing is the yard frontage');
+  assert.equal(overworld.warpAt(L.oldMillLanding.x, L.oldMillLanding.y), null, 'the Old Mill landing is not a warp');
   assert.equal(overworld.tileAt(L.oldMill.x, L.oldMill.y - 1), TILE_TYPE.WALL, 'the Old Mill wall above the door is solid');
   for (const [tx, ty] of [[105, 41], [111, 41], [105, 47], [111, 47], [108, 44], [109, 46]]) {
     assert.equal(overworld.tileAt(tx, ty), TILE_TYPE.WALL, `the Old Mill footprint (${tx},${ty}) is solid`);
@@ -430,7 +453,13 @@ check('Section 2: the Fromville-inspired landmarks exist as props/stubs and the 
   standable(L.colonyHouse, 'Colony House door');
   standable(L.greenhouse, 'Greenhouse door');
   standable(L.oldMill, 'Old Mill door');
-  standable({ x: L.oldMill.x, y: L.oldMill.y + 1 }, 'Old Mill door landing');
+  standable(L.oldMillLanding, 'Old Mill door landing');
+  standable(L.clinicLanding, 'Clinic landing');
+  standable(L.churchLanding, 'Church landing');
+  standable(L.colonyHouseLanding, 'Colony House landing');
+  standable(L.greenhouseLanding, 'Greenhouse landing');
+  standable(L.cabinOneLanding, 'first cabin landing');
+  standable(L.cabinTwoLanding, 'second cabin landing');
   standable(L.lakeEastShore, 'lake east shore');
   standable({ x: 115, y: 30 }, 'the Old Mill spill trail');
   standable({ x: L.field.x0 + 1, y: L.field.y0 + 1 }, 'homestead field');

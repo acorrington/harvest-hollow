@@ -1034,6 +1034,11 @@ check('Section 4: the joystick rests visibly docked, floats under the thumb, and
     assert.equal(stick.children[1].textContent, 'MOVE');
     controls.show();
     assert.equal(root.style.display, 'block');
+    // The strip's top edge is reported to the shell's HUD so the canvas hint line can lift clear
+    // of the DOM hotbar strip; hidden strips answer null.
+    const hotbar = root.children[4];
+    hotbar.getBoundingClientRect = () => ({ left: 30, top: 700, right: 362, bottom: 744, width: 332, height: 44 });
+    assert.equal(controls.stripTop(), 700, 'stripTop reports the hotbar strip top while visible');
     // A thumb down anywhere in the left zone: the base floats to the thumb and brightens.
     zone.dispatch('pointerdown', { pointerId: 7, clientX: 120, clientY: 300, preventDefault() {} });
     assert.equal(stick.classList.contains('hh-tc-floating'), true, 'touching the zone floats the stick');
@@ -1062,6 +1067,8 @@ check('Section 4: the joystick rests visibly docked, floats under the thumb, and
     assert.equal(stick.classList.contains('hh-tc-floating'), false);
     assert.equal(stick.classList.contains('hh-tc-active'), false);
     assert.equal(stick.style.left, '');
+    controls.hide();
+    assert.equal(controls.stripTop(), null, 'stripTop answers null once the strip is hidden');
     controls.destroy();
     assert.equal(fakeDocument.body.children.length, 0, 'destroy() removes the strip');
   } finally {

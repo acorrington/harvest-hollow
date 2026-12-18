@@ -54,8 +54,8 @@ ES modules need an HTTP origin, so `npm start` runs a 60-line static server
 (`scripts/serve.mjs`) — no install step, no bundler.
 
 ```bash
-npm test           # 1,079 headless checks across 24 verification suites
-npm run audit      # architecture + port-fidelity audit (131 files, 0 errors)
+npm test           # 1,130 headless checks across 24 verification suites
+npm run audit      # architecture + port-fidelity audit (139 files, 0 errors)
 ```
 
 ## Architecture
@@ -83,7 +83,7 @@ Three layers, with boundaries enforced by `npm run audit`:
 | M6 | Touch controls (joystick, hotbar strip, pause menu), Web Audio with headless cue rules, preloaded sprite sheets with procedural fallback |
 | Hotfix | HUD hover readout reads terrain features by nominal tag — no more `isWatered` crash on grass/tree tiles |
 | M7 | Playable Everywhere: field-of-view policy in tiles, pinch-to-zoom, responsive title/HUD, settings (volume, mute, reduce motion, text size, reset zoom) |
-| M8 | Closer camera & Fromville-inspired unified 120×96 overworld (one `Overworld` location replacing Homestead/Crossroads/DeepWoods, NW→SE highway + Loop Warp, Mine Entrance Arch, landmarks, the east-woods Old Mill & millpond with its own lamp and lake trail, light culling, region-aware night raids), save format v6 with v5→v6 migration |
+| M8 | Closer camera & Fromville-inspired unified 120×96 overworld (one `Overworld` location replacing Homestead/Crossroads/DeepWoods, NW→SE highway + Loop Warp, Mine Entrance Arch, landmarks, the east-woods Old Mill & millpond with its own lamp and lake trail, every building with a door enterable — 12 interiors, light culling, region-aware night raids), save format v6 with v5→v6 migration |
 
 Each milestone is gated by an independent review pass (plan review, then diff review) before
 it is committed.

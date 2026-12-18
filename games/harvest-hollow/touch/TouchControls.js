@@ -96,7 +96,7 @@ export function createTouchControls({ touchInput, actions = {}, readHotbar, read
 .hh-tc-stick { position: absolute; width: 112px; height: 112px; border-radius: 50%;
   border: 2px solid rgba(240,230,214,0.45); background: rgba(14,18,13,0.42);
   box-shadow: 0 2px 10px rgba(0,0,0,0.35);
-  left: calc(24px + env(safe-area-inset-left)); bottom: calc(96px + env(safe-area-inset-bottom));
+  left: calc(24px + env(safe-area-inset-left)); bottom: calc(108px + env(safe-area-inset-bottom));
   margin: 0; }
 .hh-tc-stick.hh-tc-active { border-color: rgba(240,230,214,0.82); background: rgba(14,18,13,0.56); }
 .hh-tc-stick.hh-tc-floating { left: 0; top: 0; bottom: auto; margin: -56px 0 0 -56px; }
@@ -613,6 +613,17 @@ export function createTouchControls({ touchInput, actions = {}, readHotbar, read
     root.remove();
   }
 
+  /**
+   * The DOM hotbar strip's top edge in viewport CSS px, or null while hidden. The shell's HUD reads
+   * this so the canvas hint line always lifts clear of the strip whatever the safe-area inset is.
+   * @returns {number|null}
+   */
+  function stripTop() {
+    if (!visible) return null;
+    const rect = hotbar.getBoundingClientRect?.();
+    return rect && rect.height > 0 ? rect.top : null;
+  }
+
   return {
     root,
     show,
@@ -620,6 +631,7 @@ export function createTouchControls({ touchInput, actions = {}, readHotbar, read
     isVisible() {
       return visible;
     },
+    stripTop,
     step,
     suspend,
     setEnabled,

@@ -226,9 +226,36 @@ export function registerGame(engine, options = {}) {
   const touchInput = createTouchInputState({
     codesFor: (nameOrCode) => engine.input.codesFor(nameOrCode),
   });
+  /**
+   * Directions held through a warp, swallowed until released. Walking into a door (or tapping USE
+   * while a thumb still holds a direction) must not carry the farmer straight back onto the door
+   * tile just left: the Diner and Watchtower doors sit on their buildings' north faces, so holding
+   * Down through the warp used to loop enter -> exit -> enter forever. After a WARPED the held
+   * directions read as up, until they are let go; a fresh press moves immediately.
+   */
+  const DIRECTION_ACTIONS = Object.freeze(['Up', 'Down', 'Left', 'Right']);
+  const warpSwallow = new Set();
+  const rawDirectionHeld = (action) => engine.input.isKeyDown(action) || touchInput.isKeyDown(action);
+  function swallowHeldDirections() {
+    warpSwallow.clear();
+    for (const action of DIRECTION_ACTIONS) {
+      if (rawDirectionHeld(action)) warpSwallow.add(action);
+    }
+  }
+  /** Drops swallowed directions whose key has been let go, so a re-press is read fresh. */
+  function pruneWarpSwallow() {
+    for (const action of [...warpSwallow]) {
+      if (!rawDirectionHeld(action)) warpSwallow.delete(action);
+    }
+  }
   const mergedInput = Object.create(engine.input);
-  mergedInput.isKeyDown = (nameOrCode) =>
-    engine.input.isKeyDown(nameOrCode) || touchInput.isKeyDown(nameOrCode);
+  mergedInput.isKeyDown = (nameOrCode) => {
+    if (warpSwallow.has(nameOrCode)) {
+      if (!rawDirectionHeld(nameOrCode)) warpSwallow.delete(nameOrCode);
+      return false;
+    }
+    return engine.input.isKeyDown(nameOrCode) || touchInput.isKeyDown(nameOrCode);
+  };
   mergedInput.wasKeyPressed = (nameOrCode) =>
     engine.input.wasKeyPressed(nameOrCode) || touchInput.wasKeyPressed(nameOrCode);
   mergedInput.wasKeyReleased = (nameOrCode) =>
@@ -260,8 +287,9 @@ export function registerGame(engine, options = {}) {
   // -------------------------------------------------------------------------
   const mine = stardewDemoRuleset.factories.createMine();
 
-  // Milestone 1: the hollow world — four outdoor zones, five enterable interiors and the highway
-  // loop warp, built as procedural tile/building stubs beside the farm and the mine. The terrain
+  // The hollow world - one unified overworld, twelve enterable interiors (every building with a
+  // door) and the highway loop warp, built as procedural tile/building stubs beside the farm and the
+  // mine. The terrain
   // bake is browser-only (`bakeTerrain` is guarded on `document` inside, the `stubMap.js` contract),
   // so the headless suites build the graph without painting a single tile.
   const hollow = buildHollowWorld();
@@ -677,6 +705,9 @@ export function registerGame(engine, options = {}) {
       event.type === 'MINE_LEVEL_GENERATED'
     ) {
       state.refusedToastKey = null; // Milestone 2: a successful warp re-arms the curfew toast
+      // A direction held through the warp is dropped until released (see `warpSwallow` above): the
+      // farmer stops on the landing tile instead of walking straight back onto the door tile.
+      if (event.type === 'WARPED') swallowHeldDirections();
       camera.snapTo(player, engine.view);
       particles.clear();
       // Phase 11.5: a shaft entered for the first time is built lazily by the ruleset factory
@@ -1536,6 +1567,7 @@ export function registerGame(engine, options = {}) {
       id: 'touch',
       update() {
         touchControls?.step();
+        pruneWarpSwallow();
       },
     },
     -10,
@@ -4319,6 +4351,17 @@ export function registerGame(engine, options = {}) {
       // DOM strip owns the slots there (44px targets), and the HUD's toast rides higher
       // so it never renders underneath the strip.
       hideCanvasHotbar: () => touchMode.isTouch,
+      // Touch layout: the DOM hotbar strip's top edge is measured live (safe-area insets and text
+      // size differ per device), and the hint line lifts clear of it — strip height + a 6px gap +
+      // the hint's own 11px glyph height (scaled by the text-size setting). 0 falls back to the
+      // HUD's own 48px lift when the strip is hidden or unmeasured (e.g. the headless suites).
+      touchStripLift: () => {
+        const top = touchControls?.stripTop?.();
+        if (typeof top !== 'number' || !(top > 0)) return 0;
+        const viewH = engine.view.cssHeight;
+        const scale = settings.get().textScale || 1;
+        return Math.max(0, (viewH - top) + 6 - 11 * scale);
+      },
       // Milestone 7: the text-size setting (HUD units per CSS px) — one of {1, 1.25}.
       uiScale: () => settings.get().textScale,
     }),

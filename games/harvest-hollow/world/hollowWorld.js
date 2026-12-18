@@ -1,8 +1,10 @@
 /**
  * hollowWorld.js — Milestone 8's unified overworld and interiors: the ONE continuous 120 x 96
  * `Overworld` location (built from the three legacy zone layouts by origin translation, plus the
- * NW -> SE highway, trails, ponds, landmarks, Mine Entrance Arch and SE Crash Site) and the five
- * warp-connected interiors (Farmhouse, Forge, Apothecary, Diner, Watchtower).
+ * NW -> SE highway, trails, ponds, landmarks, Mine Entrance Arch and SE Crash Site) and the twelve
+ * warp-connected interiors — every building with a door is enterable: Farmhouse, Forge,
+ * Apothecary, Diner, Watchtower, Clinic, Church, Colony House, Greenhouse, the two log cabins
+ * (CabinOne, CabinTwo) and the Old Mill.
  *
  * Host-side module (the audit treats `src/games/` as host-side) and deliberately Node-safe: nothing
  * at module level touches the DOM, and the terrain bake ({@link HollowLocation#bakeTerrain}) is
@@ -42,7 +44,7 @@
  * `buildHollowWorld()` returns the registered locations plus the landing constants the shell
  * needs — {@link OVERWORLD_START} (the fresh-run spawn at the SE Crash Site, beside the Fallen
  * Tree), {@link OVERWORLD_LOOP_LANDING} (the Loop Warp's NW highway entrance arrival),
- * {@link OVERWORLD_PORCH_LANDING} (every sleep/pass-out wake), and the five interiors' exit
+ * {@link OVERWORLD_PORCH_LANDING} (every sleep/pass-out wake), and the twelve interiors' exit
  * landings. Milestone 5/8 derive the topology from the beacons bag: `buildHollowWorld({
  * highwayOpen, woodsLit })` clears the SE roadblock and lifts the Deep Woods glade fog;
  * {@link applyBeaconRelight} and {@link applyHighwayState} apply the same changes in place the
@@ -183,8 +185,9 @@ class HollowLocation extends GameLocation {
    * @param {number} [options.fill]   base TILE_TYPE every cell starts as
    * @param {number} [options.seed]   scenery scatter seed — deterministic rebuild at boot
    * @param {boolean} [options.curfewLocked=false] Milestone 2: `WARP_LOCATION` refuses entry from
-   *   18:00 to dawn — the four town interiors (Forge, Apothecary, Diner, Watchtower) set it; the
-   *   farmhouse stays open (the player sleeps there) and the outdoor zones are never locked.
+   *   18:00 to dawn — the six town interiors (Forge, Apothecary, Diner, Watchtower, Clinic, Church)
+   *   set it; the farmhouse, the Colony House, the Greenhouse, the log cabins and the Old Mill stay
+   *   open, and the outdoor zones are never locked.
    * @param {Array<{x:number,y:number,w:number,h:number}>} [options.litWindows=[]] Milestone 2:
    *   decorative window rectangles the shell paints amber behind the darkness (tile units)
    */
@@ -505,7 +508,7 @@ class HollowLocation extends GameLocation {
 }
 
 // ---------------------------------------------------------------------------
-// Milestone 8: the unified overworld (120 x 96) + the five interiors
+// Milestone 8: the unified overworld (120 x 96) + the twelve interiors (every door enterable)
 //
 // The three legacy zone LAYOUTS (Homestead 48x36, Crossroads 44x32, DeepWoods 52x40) are still
 // authored in their own legacy coordinates below — their builders are the Milestone 1-5 geometry
@@ -542,7 +545,9 @@ function buildHomesteadLayout() {
   loc.building(20, 4, 28, 10, 24, 10);
   loc.litWindows.push({ x: 22, y: 6, w: 2, h: 2 }, { x: 26, y: 6, w: 2, h: 2 });
   loc.addInteractable(24, 10, { kind: 'door', message: 'The farmhouse door.' });
-  loc.addWarp(24, 10, { key: 'Farmhouse', x: 7, y: 8, facing: FACING.UP });
+  // Interiors land two tiles north of their bottom-wall exit door (height - 3, facing UP): the
+  // cushion keeps a stray step from chaining straight back out through the door tile.
+  loc.addWarp(24, 10, { key: 'Farmhouse', x: 7, y: 7, facing: FACING.UP });
 
   // Paths: the door apron south to the south trail, and the east road to the old Crossroads gate.
   loc.fillRect(TILE_TYPE.PATH, 23, 11, 23, 34);
@@ -620,25 +625,25 @@ function buildCrossroadsLayout() {
   loc.building(5, 4, 12, 10, 8, 10); // The Forge
   loc.litWindows.push({ x: 6, y: 6, w: 2, h: 2 }, { x: 10, y: 6, w: 2, h: 2 });
   loc.addInteractable(8, 10, { kind: 'door', message: 'The Forge door.' });
-  loc.addWarp(8, 10, { key: 'Forge', x: 7, y: 8, facing: FACING.UP });
+  loc.addWarp(8, 10, { key: 'Forge', x: 7, y: 7, facing: FACING.UP });
   loc.fillRect(TILE_TYPE.PATH, 8, 11, 8, 15);
 
   loc.building(30, 4, 37, 10, 33, 10); // The Apothecary
   loc.litWindows.push({ x: 31, y: 6, w: 2, h: 2 }, { x: 35, y: 6, w: 2, h: 2 });
   loc.addInteractable(33, 10, { kind: 'door', message: 'The Apothecary door.' });
-  loc.addWarp(33, 10, { key: 'Apothecary', x: 7, y: 8, facing: FACING.UP });
+  loc.addWarp(33, 10, { key: 'Apothecary', x: 7, y: 7, facing: FACING.UP });
   loc.fillRect(TILE_TYPE.PATH, 33, 11, 33, 15);
 
   loc.building(5, 21, 14, 27, 9, 21); // Roadside Diner
   loc.litWindows.push({ x: 6, y: 23, w: 2, h: 2 }, { x: 11, y: 23, w: 2, h: 2 });
   loc.addInteractable(9, 21, { kind: 'door', message: 'The Diner door.' });
-  loc.addWarp(9, 21, { key: 'Diner', x: 8, y: 10, facing: FACING.UP });
+  loc.addWarp(9, 21, { key: 'Diner', x: 8, y: 9, facing: FACING.UP });
   loc.fillRect(TILE_TYPE.PATH, 9, 17, 9, 20);
 
   loc.building(30, 21, 36, 27, 33, 21); // The Watchtower
   loc.litWindows.push({ x: 31, y: 23, w: 2, h: 2 }, { x: 34, y: 23, w: 2, h: 2 });
   loc.addInteractable(33, 21, { kind: 'door', message: 'The Watchtower door.' });
-  loc.addWarp(33, 21, { key: 'Watchtower', x: 6, y: 8, facing: FACING.UP });
+  loc.addWarp(33, 21, { key: 'Watchtower', x: 6, y: 7, facing: FACING.UP });
   loc.fillRect(TILE_TYPE.PATH, 33, 17, 33, 20);
 
   // The north-south avenue (the From map's road through the town): legacy columns 19-20 from the
@@ -646,21 +651,19 @@ function buildCrossroadsLayout() {
   // main street. In the overworld it is x 71-72 (rows 38-69): the highway's way through town.
   loc.fillRect(TILE_TYPE.PATH, 19, 1, 20, 31);
 
-  // Scenery landmarks in the top-middle block (the From map's Clinic and Church): solid WALL
-  // stubs with one DOOR tile and lit windows, each with a one-line interact stub — no interior
-  // warp, and deliberately NOT through `building()` so `footprints` stays the four warpable shops
-  // plus the farmhouse. Their stubs run down to the loop lane.
-  const scenery = (x0, y0, x1, y1, doorX, doorY, windows, kind, message) => {
-    loc.fillRect(TILE_TYPE.WALL, x0, y0, x1, y1);
-    loc.setTile(TILE_TYPE.DOOR, doorX, doorY);
-    for (const w of windows) loc.litWindows.push(w);
-    loc.addInteractable(doorX, doorY, { kind, message });
-  };
-  scenery(13, 3, 18, 8, 15, 8, [{ x: 14, y: 5, w: 2, h: 2 }, { x: 16, y: 5, w: 2, h: 2 }], 'clinic',
-    'The Clinic. The shutters are drawn; a hand-lettered card reads "back at dusk".');
+  // The Clinic and the Church in the top-middle block (the From map's named buildings): both are
+  // real `building()` exteriors — WALL footprint, one DOOR, lit windows, a door warp to their own
+  // interior — with their path stubs running down to the loop lane.
+  loc.building(13, 3, 18, 8, 15, 8); // The Clinic
+  loc.litWindows.push({ x: 14, y: 5, w: 2, h: 2 }, { x: 16, y: 5, w: 2, h: 2 });
+  loc.addInteractable(15, 8, { kind: 'door', message: 'The Clinic door.' });
+  loc.addWarp(15, 8, { key: 'Clinic', x: 7, y: 7, facing: FACING.UP });
   loc.fillRect(TILE_TYPE.PATH, 15, 9, 15, 11);
-  scenery(22, 3, 27, 8, 24, 8, [{ x: 23, y: 5, w: 2, h: 2 }, { x: 25, y: 5, w: 2, h: 2 }], 'church',
-    'The Church. The door is unlocked, and the pews are full of dust.');
+
+  loc.building(22, 3, 27, 8, 24, 8); // The Church
+  loc.litWindows.push({ x: 23, y: 5, w: 2, h: 2 }, { x: 25, y: 5, w: 2, h: 2 });
+  loc.addInteractable(24, 8, { kind: 'door', message: 'The Church door.' });
+  loc.addWarp(24, 8, { key: 'Church', x: 7, y: 8, facing: FACING.UP });
   loc.fillRect(TILE_TYPE.PATH, 24, 9, 24, 11);
 
   return loc;
@@ -881,9 +884,10 @@ function roundPond(loc, r) {
 
 /**
  * The Fromville-inspired landmarks around the valley: the Stone Circle (middle corridor), the
- * Car Graveyard (south of town), the Talisman Tome, the Bottle Tree and Farway Tree, the log
- * cabins above the lake, and the scenery-only Colony House and Greenhouse north of town. Pure
- * props + one-line interact stubs — no gameplay state.
+ * Car Graveyard (south of town), the Talisman Tome, the Bottle Tree and Farway Tree, the two
+ * enterable log cabins in the north-east, the Colony House and Greenhouse north of town, and the
+ * Old Mill in the east woods. Buildings are real `building()` exteriors with door warps to their
+ * own interiors; the rest are props + one-line interact stubs — no gameplay state.
  * @param {HollowLocation} loc
  */
 function addLandmarks(loc) {
@@ -945,48 +949,40 @@ function addLandmarks(loc) {
     message: 'A dead tree hung with bottles. They hum when the fog leans in.',
   });
 
-  // Log Cabin clearing on the lake's west shore: two cabins nobody answers. Painted as plain
-  // WALL blocks + a DOOR tile (not through `building()`): they are scenery, not warpable exterior
-  // footprints — `footprints` stays the five real building exteriors.
-  const cabin = (x0, y0, x1, y1, doorX, doorY, windows, message) => {
-    loc.fillRect(TILE_TYPE.WALL, x0, y0, x1, y1);
-    loc.setTile(TILE_TYPE.DOOR, doorX, doorY);
-    for (const w of windows) loc.litWindows.push(w);
-    loc.addInteractable(doorX, doorY, { kind: 'cabin', message });
+  // Log Cabin clearing on the lake's west shore: two enterable cabins, each a real `building()`
+  // exterior whose door warps to its own one-room interior (CabinOne / CabinTwo).
+  const cabin = (x0, y0, x1, y1, door, windows, warp, message) => {
+    loc.building(x0, y0, x1, y1, door.x, door.y);
+    loc.litWindows.push(...windows);
+    loc.addInteractable(door.x, door.y, { kind: 'door', message });
+    loc.addWarp(door.x, door.y, warp);
   };
-  cabin(69, 5, 74, 10, 71, 10, [{ x: 70, y: 7, w: 2, h: 2 }, { x: 73, y: 7, w: 2, h: 2 }], 'A log cabin. The shutters are latched from the inside.');
-  cabin(77, 7, 82, 12, 79, 12, [{ x: 78, y: 9, w: 2, h: 2 }, { x: 81, y: 9, w: 2, h: 2 }], 'A second cabin, older than the first. The door is warm.');
+  cabin(69, 5, 74, 10, L.cabinOne, [{ x: 70, y: 7, w: 2, h: 2 }, { x: 73, y: 7, w: 2, h: 2 }],
+    { key: 'CabinOne', x: 6, y: 6, facing: FACING.UP }, 'The first cabin door.');
+  cabin(77, 7, 82, 12, L.cabinTwo, [{ x: 78, y: 9, w: 2, h: 2 }, { x: 81, y: 9, w: 2, h: 2 }],
+    { key: 'CabinTwo', x: 6, y: 6, facing: FACING.UP }, 'The second cabin door.');
 
   // The Colony House (the From map's big house on the upper hill) and its Greenhouse, north of
-  // town: scenery WALL+DOOR buildings (no interior warps, no footprints). The Colony House's
-  // trail runs south from its door down to the highway's diagonal at (70, 37).
-  loc.fillRect(TILE_TYPE.WALL, 66, 18, 74, 25);
-  loc.setTile(TILE_TYPE.DOOR, L.colonyHouse.x, L.colonyHouse.y);
+  // town: enterable `building()` exteriors with their own interiors. The Colony House's trail
+  // runs south from its door down to the highway's diagonal at (70, 37).
+  loc.building(66, 18, 74, 25, L.colonyHouse.x, L.colonyHouse.y);
   loc.litWindows.push({ x: 68, y: 20, w: 2, h: 2 }, { x: 72, y: 20, w: 2, h: 2 });
-  loc.addInteractable(L.colonyHouse.x, L.colonyHouse.y, {
-    kind: 'colonyHouse',
-    message: 'The Colony House. A long table, a cold hearth, and a note on the door that says WELCOME.',
-  });
+  loc.addInteractable(L.colonyHouse.x, L.colonyHouse.y, { kind: 'door', message: 'The Colony House door.' });
+  loc.addWarp(L.colonyHouse.x, L.colonyHouse.y, { key: 'ColonyHouse', x: 9, y: 10, facing: FACING.UP });
   carveTrail(loc, { x: L.colonyHouse.x, y: L.colonyHouse.y + 1 }, { x: L.colonyHouse.x, y: 37 });
-  loc.fillRect(TILE_TYPE.WALL, 77, 19, 82, 24);
-  loc.setTile(TILE_TYPE.DOOR, L.greenhouse.x, L.greenhouse.y);
+  loc.building(77, 19, 82, 24, L.greenhouse.x, L.greenhouse.y);
   loc.litWindows.push({ x: 78, y: 21, w: 2, h: 2 }, { x: 80, y: 21, w: 2, h: 2 });
-  loc.addInteractable(L.greenhouse.x, L.greenhouse.y, {
-    kind: 'greenhouse',
-    message: 'The Greenhouse. The glass is fogged from the inside, and something tall is growing in there.',
-  });
+  loc.addInteractable(L.greenhouse.x, L.greenhouse.y, { kind: 'door', message: 'The Greenhouse door.' });
+  loc.addWarp(L.greenhouse.x, L.greenhouse.y, { key: 'Greenhouse', x: 7, y: 7, facing: FACING.UP });
 
   // The Old Mill (the east woods' destination, reached by the dirt trail from the town's east
-  // gate): a scenery WALL+DOOR mill house on the yard's north side, a timber waterwheel against
-  // its east wall, the yard lamp (the third static light, seeded from OVERWORLD_STATIC_LIGHTS)
-  // and the lake-shore inspect at the spill trail's west end. No interior warp, no footprint.
-  loc.fillRect(TILE_TYPE.WALL, 105, 41, 111, 47);
-  loc.setTile(TILE_TYPE.DOOR, L.oldMill.x, L.oldMill.y);
+  // gate): an enterable `building()` mill house on the yard's north side with its own interior
+  // (OldMill), a timber waterwheel against its east wall, the yard lamp (the third static light,
+  // seeded from OVERWORLD_STATIC_LIGHTS) and the lake-shore inspect at the spill trail's west end.
+  loc.building(105, 41, 111, 47, L.oldMill.x, L.oldMill.y);
   loc.litWindows.push({ x: 106, y: 43, w: 2, h: 2 }, { x: 109, y: 43, w: 2, h: 2 });
-  loc.addInteractable(L.oldMill.x, L.oldMill.y, {
-    kind: 'oldMill',
-    message: 'The Old Mill. The wheel has not turned in years, and the millstone is still warm.',
-  });
+  loc.addInteractable(L.oldMill.x, L.oldMill.y, { kind: 'door', message: 'The Old Mill door.' });
+  loc.addWarp(L.oldMill.x, L.oldMill.y, { key: 'OldMill', x: 8, y: 8, facing: FACING.UP });
   loc.addProp({ kind: 'waterwheel', tx: L.millWheel.x, ty: L.millWheel.y, solid: true });
   loc.addInteractable(L.millWheel.x, L.millWheel.y, {
     kind: 'waterwheel',
@@ -1357,8 +1353,10 @@ export function applyHighwayState(loc, highwayOpen) {
 
 /**
  * One interior builder: floor, solid wall ring, a south-face door that warps back out to the
- * exterior porch (in the unified overworld at the door's landmark tile), and the room's props with
- * their one-line stub interactions.
+ * exterior landing (in the unified overworld at the door's landmark tile), and the room's props
+ * with their one-line stub interactions. The room's exit is the step-on door tile (doorX,
+ * height - 1); door warps land two tiles north of it (doorX, height - 3, facing UP), and a held
+ * direction is dropped on arrival (game.js WARPED) so the approach step can never chain back out.
  * @param {Object} options
  * @param {string} options.key @param {string} options.name
  * @param {number} options.width @param {number} options.height
@@ -1395,8 +1393,9 @@ function buildInterior({ key, name, width, height, doorX, exit, props, seed, cur
 }
 
 /**
- * Builds the hollow world: the ONE unified outdoor `Overworld` location (120x96) plus the five
- * warp-connected interiors. The shell registers the returned map beside `'Farm'` and `'Mine'`.
+ * Builds the hollow world: the ONE unified outdoor `Overworld` location (120x96) plus the twelve
+ * warp-connected interiors — one for every building with a door. The shell registers the returned
+ * map beside `'Farm'` and `'Mine'`.
  *
  * `highwayOpen` clears the SE Crash Site roadblock and opens the Highway Exit; `woodsLit` lifts
  * the Deep Woods glade fog and seeds the deeper forage. A fresh run passes neither; a loaded save
@@ -1470,6 +1469,111 @@ export function buildHollowWorld({ highwayOpen = false, woodsLit = false } = {})
     ],
   });
 
+  // ---- The rest of the valley: every other building with a door is enterable too ---------------
+
+  const clinic = buildInterior({
+    key: 'Clinic', name: 'The Clinic', width: 14, height: 10, doorX: 7, seed: 0x6c1100,
+    curfewLocked: true,
+    exit: { key: OVERWORLD_KEY, x: L.clinicLanding.x, y: L.clinicLanding.y },
+    props: [
+      { kind: 'window', tx: 7, ty: 1, solid: false, message: 'The back window. The fog sits close against the glass.' },
+      { kind: 'counter', tx: 3, ty: 3, solid: true, message: 'The clinic desk. An appointment ledger lies open; every name is crossed out but one.' },
+      { kind: 'bed', tx: 10, ty: 2, solid: true, variant: 1, message: 'An examination cot. The sheet is crisp, and a folded blanket waits at the foot.' },
+      { kind: 'cabinet', tx: 11, ty: 5, solid: true, message: 'A medicine cabinet. Gauze, iodine, and a brown bottle labelled DO NOT.' },
+      { kind: 'bench', tx: 2, ty: 5, solid: true, message: 'The waiting bench. Three seats, none of them comfortable.' },
+      { kind: 'planter', tx: 12, ty: 7, solid: true, message: 'A window box of feverfew and mint. Someone still waters it.' },
+    ],
+  });
+
+  const churchPews = [
+    [3, 5], [4, 5], [5, 5], [9, 5], [10, 5], [11, 5],
+    [3, 7], [4, 7], [5, 7], [9, 7], [10, 7], [11, 7],
+  ].map(([tx, ty]) => ({ kind: 'pew', tx, ty, solid: true, message: 'A pew. The varnish is worn where hands rest.' }));
+  const church = buildInterior({
+    key: 'Church', name: 'The Church', width: 14, height: 11, doorX: 7, seed: 0xc40000,
+    curfewLocked: true,
+    exit: { key: OVERWORLD_KEY, x: L.churchLanding.x, y: L.churchLanding.y },
+    props: [
+      { kind: 'window', tx: 7, ty: 1, solid: false, message: 'The tall window behind the altar. Plain glass, and the grey fog beyond it.' },
+      { kind: 'altar', tx: 7, ty: 2, solid: true, message: 'The altar. A white cloth, a cold candle, and an offering plate with nothing in it.' },
+      { kind: 'table', tx: 11, ty: 3, solid: true, message: 'A side table. A stack of hymnals and a box of tall candles.' },
+      ...churchPews,
+    ],
+  });
+
+  const colonyHouse = buildInterior({
+    key: 'ColonyHouse', name: 'The Colony House', width: 18, height: 13, doorX: 9, seed: 0xc01000,
+    exit: { key: OVERWORLD_KEY, x: L.colonyHouseLanding.x, y: L.colonyHouseLanding.y },
+    props: [
+      { kind: 'window', tx: 9, ty: 1, solid: false, message: 'The big window. The valley falls away past the glass, grey under the fog.' },
+      { kind: 'bed', tx: 14, ty: 2, solid: true, variant: 1, message: 'A bunk. Blankets folded square, a pillow plumped for someone who has not come back.' },
+      { kind: 'bed', tx: 15, ty: 2, solid: true, variant: 2, message: 'Another bunk. A child\'s drawing is pinned to the frame.' },
+      { kind: 'cabinet', tx: 2, ty: 3, solid: true, message: 'A tall cupboard. Mismatched mugs, chipped plates, and a jar of buttons.' },
+      { kind: 'table', tx: 5, ty: 5, solid: true, message: 'The long table. Enough chairs for a dozen people, and only one plate set out.' },
+      { kind: 'table', tx: 6, ty: 5, solid: true, message: 'The long table. A ring of dust marks where a bowl was recently moved.' },
+      { kind: 'stove', tx: 12, ty: 5, solid: true, message: 'The hearth. Cold ash, and a kettle still on its hook.' },
+      { kind: 'planter', tx: 15, ty: 6, solid: true, message: 'A pot of geraniums on the sill. Red, and stubbornly alive.' },
+      { kind: 'bench', tx: 3, ty: 9, solid: true, message: 'A bench by the wall. Someone has scratched tally marks into the arm.' },
+    ],
+  });
+
+  const greenhouse = buildInterior({
+    key: 'Greenhouse', name: 'The Greenhouse', width: 14, height: 10, doorX: 7, seed: 0x9ee000,
+    exit: { key: OVERWORLD_KEY, x: L.greenhouseLanding.x, y: L.greenhouseLanding.y },
+    props: [
+      { kind: 'window', tx: 7, ty: 1, solid: false, message: 'The glass roof. Fog beads on the panes and does not fall.' },
+      { kind: 'planter', tx: 3, ty: 2, solid: true, message: 'A raised planter. Tomato vines climb their stakes, heavy with fruit nobody picks.' },
+      { kind: 'planter', tx: 5, ty: 2, solid: true, message: 'A raised planter. Something broad-leaved and glossy crowds every inch of soil.' },
+      { kind: 'planter', tx: 9, ty: 2, solid: true, message: 'A raised planter. Cucumbers hang like green bells among the leaves.' },
+      { kind: 'planter', tx: 11, ty: 2, solid: true, message: 'A raised planter. Chili plants, small and fierce, in tidy rows.' },
+      { kind: 'planter', tx: 3, ty: 4, solid: true, message: 'A raised planter. Herbs: basil, dill, and a mint that will not be contained.' },
+      { kind: 'planter', tx: 5, ty: 4, solid: true, message: 'A raised planter. Melons swell under their leaves, almost ripe.' },
+      { kind: 'planter', tx: 9, ty: 4, solid: true, message: 'A raised planter. Runner beans climb a frame of tied canes.' },
+      { kind: 'planter', tx: 11, ty: 4, solid: true, message: 'A raised planter. Strawberries, flowering and fruiting at once.' },
+      { kind: 'table', tx: 2, ty: 7, solid: true, message: 'The potting bench. Seed packets sorted in a system only one person understood.' },
+      { kind: 'cabinet', tx: 12, ty: 7, solid: true, message: 'A tool cupboard. Trowels, twine, and a watering can gone green with moss.' },
+    ],
+  });
+
+  const cabinOne = buildInterior({
+    key: 'CabinOne', name: 'The First Cabin', width: 12, height: 9, doorX: 6, seed: 0xca6101,
+    exit: { key: OVERWORLD_KEY, x: L.cabinOneLanding.x, y: L.cabinOneLanding.y },
+    props: [
+      { kind: 'window', tx: 6, ty: 1, solid: false, message: 'A small window. The shutters are latched from the inside.' },
+      { kind: 'bed', tx: 2, ty: 2, solid: true, message: 'A narrow cot. The blanket is rough grey wool, folded tight.' },
+      { kind: 'stove', tx: 2, ty: 5, solid: true, message: 'A pot-bellied stove. Long cold.' },
+      { kind: 'table', tx: 8, ty: 3, solid: true, message: 'A little table. An oil lamp and a tin plate, wiped clean.' },
+      { kind: 'cabinet', tx: 9, ty: 6, solid: true, message: 'A cupboard. Empty jars, a coil of twine, and a hand axe gone to rust.' },
+    ],
+  });
+
+  const cabinTwo = buildInterior({
+    key: 'CabinTwo', name: 'The Second Cabin', width: 12, height: 9, doorX: 6, seed: 0xca6102,
+    exit: { key: OVERWORLD_KEY, x: L.cabinTwoLanding.x, y: L.cabinTwoLanding.y },
+    props: [
+      { kind: 'window', tx: 6, ty: 1, solid: false, message: 'A small window. The glass is warm to the touch.' },
+      { kind: 'bed', tx: 8, ty: 2, solid: true, variant: 2, message: 'A low bunk. The blanket is new wool, the colour of rust.' },
+      { kind: 'stove', tx: 3, ty: 3, solid: true, message: 'The stove is warm. Somebody was here, and meant to come back.' },
+      { kind: 'table', tx: 8, ty: 5, solid: true, message: 'A table set for two. One cup is still half full.' },
+      { kind: 'cabinet', tx: 2, ty: 6, solid: true, message: 'A cabinet. A stack of paperbacks and a tin of cocoa.' },
+    ],
+  });
+
+  const oldMill = buildInterior({
+    key: 'OldMill', name: 'The Old Mill', width: 16, height: 11, doorX: 8, seed: 0x01d111,
+    exit: { key: OVERWORLD_KEY, x: L.oldMillLanding.x, y: L.oldMillLanding.y },
+    props: [
+      { kind: 'window', tx: 8, ty: 1, solid: false, message: 'The back window. The millpond glints somewhere below, flat and grey.' },
+      { kind: 'ladder', tx: 13, ty: 2, solid: true, message: 'A loft ladder. The rungs are worn smooth, and the hatch above is shut.' },
+      { kind: 'millstone', tx: 8, ty: 3, solid: true, message: 'The millstone. Its grooves are worn smooth; a dusting of old flour still clings to the rim.' },
+      { kind: 'table', tx: 3, ty: 3, solid: true, message: 'A flour-dusted workbench. A scoop, a scale with a brass pan, and a ledger of sacks.' },
+      { kind: 'cabinet', tx: 12, ty: 3, solid: true, message: 'A grain cupboard. Empty, save for a mouse-nibbled corner of sacking.' },
+      { kind: 'sacks', tx: 2, ty: 6, solid: true, message: 'Sacks of flour, stacked. The top one is still tied.' },
+      { kind: 'sacks', tx: 4, ty: 6, solid: true, message: 'Sacks of grain, slumped against the wall. Heavy.' },
+      { kind: 'table', tx: 12, ty: 7, solid: true, message: 'A bench of finished sacks, stencilled with a name that has faded.' },
+    ],
+  });
+
   const locations = new Map([
     [OVERWORLD_KEY, overworld],
     ['Farmhouse', farmhouse],
@@ -1477,6 +1581,13 @@ export function buildHollowWorld({ highwayOpen = false, woodsLit = false } = {})
     ['Apothecary', apothecary],
     ['Diner', diner],
     ['Watchtower', watchtower],
+    ['Clinic', clinic],
+    ['Church', church],
+    ['ColonyHouse', colonyHouse],
+    ['Greenhouse', greenhouse],
+    ['CabinOne', cabinOne],
+    ['CabinTwo', cabinTwo],
+    ['OldMill', oldMill],
   ]);
 
   return { locations };

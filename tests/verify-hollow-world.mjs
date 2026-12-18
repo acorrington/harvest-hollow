@@ -43,6 +43,7 @@ import {
 } from '../games/harvest-hollow/world/hollowWorld.js';
 import { TILE_TYPE, SIM_TILE } from '../games/harvest-hollow/constants.js';
 import { LAYER } from '../js/locations/GameLocation.js';
+import { FACING } from '../js/characters/Character.js';
 import { stardewDemoRuleset } from '../games/harvest-hollow/ruleset/index.js';
 
 const results = [];
@@ -65,7 +66,10 @@ const overworld = hollow.get(OVERWORLD_KEY);
 const mine = stardewDemoRuleset.factories.createMine();
 const registry = new Map([...hollow, ['Mine', mine]]);
 
-const INTERIOR_KEYS = ['Apothecary', 'Diner', 'Farmhouse', 'Forge', 'Watchtower'];
+const INTERIOR_KEYS = [
+  'Apothecary', 'CabinOne', 'CabinTwo', 'Church', 'Clinic', 'ColonyHouse', 'Diner',
+  'Farmhouse', 'Forge', 'Greenhouse', 'OldMill', 'Watchtower',
+];
 
 /**
  * A farmer-shaped probe parked far off the map. Its "tiles I am already standing on" corner set
@@ -118,13 +122,14 @@ function perimeterTiles(loc) {
 }
 
 // ---------------------------------------------------------------------------
-// Registration — the seven topology locations
+// Registration — the fourteen topology locations
 // ---------------------------------------------------------------------------
 
-check('buildHollowWorld registers the unified Overworld + five interiors under stable keys', () => {
+check('buildHollowWorld registers the unified Overworld + twelve interiors under stable keys', () => {
   assert.deepEqual(
     [...hollow.keys()].sort(),
-    ['Apothecary', 'Diner', 'Farmhouse', 'Forge', 'Overworld', 'Watchtower'],
+    ['Apothecary', 'CabinOne', 'CabinTwo', 'Church', 'Clinic', 'ColonyHouse', 'Diner',
+      'Farmhouse', 'Forge', 'Greenhouse', 'OldMill', 'Overworld', 'Watchtower'],
   );
   for (const [key, loc] of hollow) {
     assert.ok(loc instanceof HollowLocation, `${key} must be a HollowLocation`);
@@ -133,8 +138,8 @@ check('buildHollowWorld registers the unified Overworld + five interiors under s
   }
 });
 
-check('the seven topology locations register beside the mine; one outdoors, five interiors', () => {
-  assert.equal(registry.size, 7); // Overworld + five interiors + the Mine entrance
+check('the fourteen topology locations register beside the mine; one outdoors, twelve interiors', () => {
+  assert.equal(registry.size, 14); // Overworld + twelve interiors + the Mine entrance
   assert.ok(registry.has('Mine'));
   assert.ok(mine.map !== null); // the entrance compiled its template
   assert.equal(hollow.get(OVERWORLD_KEY).isOutdoors, true, 'the Overworld is outdoors');
@@ -159,7 +164,7 @@ check('the unified Overworld is 120 x 96 tiles and the legacy zone origins sit i
 // The warp graph — every edge resolves, lands walkable, never chains
 // ---------------------------------------------------------------------------
 
-check('every warp target resolves to a registered location (15 edges closed, 11 with the highway open)', () => {
+check('every warp target resolves to a registered location (29 edges closed, 25 with the highway open)', () => {
   let warps = 0;
   for (const [key, loc] of hollow) {
     for (const warp of loc.warps.values()) {
@@ -167,14 +172,48 @@ check('every warp target resolves to a registered location (15 edges closed, 11 
       assert.ok(registry.has(warp.key), `${key} warp (${warp.tx},${warp.ty}) targets unregistered key '${warp.key}'`);
     }
   }
-  // Closed: Overworld 10 (5 doors + 5 interiors' source doors counted on the overworld? no:
-  // 5 door warps + 1 Mine Entrance Arch + 4 mist loop warps) + 5 interior doors = 15.
-  assert.equal(warps, 15, `expected 15 warp edges on the closed world, found ${warps}`);
+  // Closed: Overworld 17 (12 building door warps + 1 Mine Entrance Arch + 4 mist loop warps) +
+  // 12 interior exit doors = 29.
+  assert.equal(warps, 29, `expected 29 warp edges on the closed world, found ${warps}`);
 
   const openWorld = buildHollowWorld({ highwayOpen: true }).locations;
   let openWarps = 0;
   for (const loc of openWorld.values()) openWarps += loc.warps.size;
-  assert.equal(openWarps, 11, `expected 11 warp edges with the highway open, found ${openWarps}`);
+  assert.equal(openWarps, 25, `expected 25 warp edges with the highway open, found ${openWarps}`);
+});
+
+check('every building door is enterable: 12 door warps, one per building, each to its own interior', () => {
+  const doors = [];
+  for (const [tx, ty, warp] of [...overworld.warps.values()].map((w) => [w.tx, w.ty, w])) {
+    if (overworld.tileAt(tx, ty) === TILE_TYPE.DOOR) doors.push(warp);
+  }
+  assert.equal(doors.length, 12, `expected 12 enterable doors on the Overworld, found ${doors.length}`);
+  const targets = new Set();
+  for (const warp of doors) {
+    const interior = hollow.get(warp.key);
+    assert.ok(interior, `door (${warp.tx},${warp.ty}) warps to missing interior '${warp.key}'`);
+    assert.equal(interior.isOutdoors, false, `${warp.key} must be an interior`);
+    assert.equal(overworld.interactableAt(warp.tx, warp.ty)?.kind, 'door', `door (${warp.tx},${warp.ty}) must be a door interactable`);
+    assert.equal(targets.has(warp.key), false, `${warp.key} is the target of two doors`);
+    targets.add(warp.key);
+    // The interior's arrival sits two tiles north of its bottom-wall exit door, facing UP, on a
+    // walkable tile that is not itself a warp (the cushion against enter -> exit chaining).
+    const exit = interior.warps.get(`${warp.x},${interior.height - 1}`);
+    assert.ok(exit, `${warp.key} must carry its exit warp on the bottom-wall door (${warp.x},${interior.height - 1})`);
+    assert.equal(exit.key, OVERWORLD_KEY, `${warp.key}'s exit door must return to the Overworld`);
+    assert.equal(interior.interactableAt(warp.x, interior.height - 1)?.kind, 'door', `${warp.key}'s exit tile is a door`);
+    assert.equal(warp.y, interior.height - 3, `${warp.key} must land two tiles north of its exit door`);
+    assert.equal(warp.x, exit.tx, `${warp.key}'s arrival column is the door column`);
+    assert.equal(warp.facing, FACING.UP, `${warp.key} must land facing UP into the room`);
+    assert.equal(interior.warpAt(warp.x, warp.y), null, `${warp.key} arrival tile must not be a warp`);
+    assert.equal(interior.isCollidingPosition(probe(warp.x, warp.y), parkedFarmer()), false, `${warp.key} arrival tile must be walkable`);
+    // The far side of the same coin: the interior's exit lands on the exterior landing tile in
+    // front of that door, walkable and not itself a warp.
+    const landing = overworld.warpAt(exit.x, exit.y);
+    assert.equal(landing, null, `${warp.key} exit landing (${exit.x},${exit.y}) must not be a warp tile`);
+    assert.equal(overworld.isCollidingPosition(probe(exit.x, exit.y), parkedFarmer()), false, `${warp.key} exit landing (${exit.x},${exit.y}) must be walkable`);
+  }
+  assert.equal(targets.size, INTERIOR_KEYS.length, 'every interior has exactly one enterable door');
 });
 
 check('every warp target tile is walkable and never itself a warp (no chain)', () => {
@@ -362,8 +401,10 @@ check('building footprints stay solid — no path runs through a footprint (the 
       );
     }
   }
-  // The five warpable exteriors: the farmhouse, the Forge, the Apothecary, the Diner, the Watchtower.
-  assert.equal(footprints, 5, `expected the five building exteriors, found ${footprints}`);
+  // The twelve enterable building exteriors: the farmhouse, the Forge, the Apothecary, the Diner,
+  // the Watchtower, the Clinic, the Church, the Colony House, the Greenhouse, the two log cabins
+  // and the Old Mill.
+  assert.equal(footprints, 12, `expected the twelve building exteriors, found ${footprints}`);
 });
 
 check('every building door is walkable and carries its warp to a registered location', () => {

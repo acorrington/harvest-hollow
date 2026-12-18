@@ -502,6 +502,297 @@ function paintProp(ctx, prop, atlases = null) {
     ctx.fillRect(x + 6, y + 5, 4, 4);
     ctx.fillStyle = '#3a2c1a';
     ctx.fillRect(x + 7, y + 6, 2, 2);
+  } else if (prop.kind === 'bed') {
+    // A wooden bed: headboard, white pillow and a coloured blanket (variant picks the colour).
+    const blanket = ['#7a4a3a', '#4a6a8a', '#8a6a2a'][(prop.variant ?? 0) % 3];
+    ctx.fillStyle = 'rgba(0,0,0,0.20)';
+    ctx.fillRect(x + 1, y + 13, 14, 2);
+    ctx.fillStyle = '#5a3f28';
+    ctx.fillRect(x + 2, y + 2, 12, 11);
+    ctx.fillStyle = '#7a5a3a';
+    ctx.fillRect(x + 2, y + 2, 12, 2);
+    ctx.fillStyle = '#e8e0d0';
+    ctx.fillRect(x + 3, y + 4, 4, 3);
+    ctx.fillStyle = blanket;
+    ctx.fillRect(x + 7, y + 4, 6, 8);
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    ctx.fillRect(x + 7, y + 4, 6, 1);
+  } else if (prop.kind === 'table') {
+    // A plain wooden table: top slab, apron and two legs.
+    ctx.fillStyle = 'rgba(0,0,0,0.20)';
+    ctx.fillRect(x + 1, y + 13, 14, 2);
+    ctx.fillStyle = '#8a6a42';
+    ctx.fillRect(x + 1, y + 4, 14, 4);
+    ctx.fillStyle = '#a8845a';
+    ctx.fillRect(x + 1, y + 4, 14, 1);
+    ctx.fillStyle = '#5f452a';
+    ctx.fillRect(x + 2, y + 8, 2, 6);
+    ctx.fillRect(x + 12, y + 8, 2, 6);
+    ctx.fillRect(x + 3, y + 8, 10, 1);
+  } else if (prop.kind === 'counter') {
+    // A shop counter: pale top and a panelled wooden front.
+    ctx.fillStyle = 'rgba(0,0,0,0.20)';
+    ctx.fillRect(x, y + 13, 16, 2);
+    ctx.fillStyle = '#6b4a2c';
+    ctx.fillRect(x + 1, y + 3, 14, 11);
+    ctx.fillStyle = '#a8845a';
+    ctx.fillRect(x + 1, y + 2, 14, 3);
+    ctx.fillStyle = '#5a3c22';
+    ctx.fillRect(x + 3, y + 6, 4, 6);
+    ctx.fillRect(x + 9, y + 6, 4, 6);
+    ctx.fillStyle = '#c9a36a';
+    ctx.fillRect(x + 7, y + 8, 2, 2);
+  } else if (prop.kind === 'cabinet') {
+    // A tall wooden cupboard with two panelled doors and brass knobs.
+    ctx.fillStyle = 'rgba(0,0,0,0.20)';
+    ctx.fillRect(x + 1, y + 13, 14, 2);
+    ctx.fillStyle = '#6b4a2c';
+    ctx.fillRect(x + 2, y + 1, 12, 13);
+    ctx.fillStyle = '#8a643c';
+    ctx.fillRect(x + 3, y + 2, 10, 2);
+    ctx.fillStyle = '#5a3c22';
+    ctx.fillRect(x + 4, y + 5, 3, 7);
+    ctx.fillRect(x + 9, y + 5, 3, 7);
+    ctx.fillStyle = '#e8c56a';
+    ctx.fillRect(x + 7, y + 8, 1, 2);
+    ctx.fillRect(x + 8, y + 8, 1, 2);
+  } else if (prop.kind === 'bench') {
+    // A backless wooden bench on two legs.
+    ctx.fillStyle = 'rgba(0,0,0,0.20)';
+    ctx.fillRect(x + 1, y + 13, 14, 2);
+    ctx.fillStyle = '#8a643c';
+    ctx.fillRect(x + 1, y + 4, 14, 3);
+    ctx.fillRect(x + 1, y + 7, 14, 1);
+    ctx.fillStyle = '#6b4a2c';
+    ctx.fillRect(x + 2, y + 7, 2, 5);
+    ctx.fillRect(x + 12, y + 7, 2, 5);
+    ctx.fillRect(x + 5, y + 8, 6, 2);
+  } else if (prop.kind === 'pew') {
+    // A church pew: tall backrest, seat and two panelled ends.
+    ctx.fillStyle = 'rgba(0,0,0,0.20)';
+    ctx.fillRect(x + 1, y + 13, 14, 2);
+    ctx.fillStyle = '#6b4a2c';
+    ctx.fillRect(x + 2, y + 2, 12, 11);
+    ctx.fillStyle = '#8a643c';
+    ctx.fillRect(x + 3, y + 3, 10, 4);
+    ctx.fillRect(x + 3, y + 8, 10, 2);
+    ctx.fillStyle = '#4a3320';
+    ctx.fillRect(x + 3, y + 10, 10, 2);
+    ctx.fillStyle = '#c9a36a';
+    ctx.fillRect(x + 2, y + 2, 1, 11);
+    ctx.fillRect(x + 13, y + 2, 1, 11);
+  } else if (prop.kind === 'altar') {
+    // A stone altar draped with a white cloth and a single lit candle.
+    ctx.fillStyle = 'rgba(0,0,0,0.20)';
+    ctx.fillRect(x + 1, y + 14, 14, 2);
+    ctx.fillStyle = '#9a9790';
+    ctx.fillRect(x + 2, y + 6, 12, 9);
+    ctx.fillStyle = '#eae4d6';
+    ctx.fillRect(x + 1, y + 5, 14, 4);
+    ctx.fillRect(x + 3, y + 9, 4, 4);
+    ctx.fillStyle = '#c9bfae';
+    ctx.fillRect(x + 1, y + 8, 14, 1);
+    ctx.fillStyle = '#f0e6d6';
+    ctx.fillRect(x + 11, y + 3, 2, 2);
+    ctx.fillStyle = '#f7d24f';
+    ctx.fillRect(x + 11, y + 1, 2, 2);
+  } else if (prop.kind === 'stove') {
+    // A pot-bellied iron stove: body, stovepipe and a warm grate.
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.fillRect(x + 1, y + 14, 14, 2);
+    ctx.fillStyle = '#3a3732';
+    ctx.fillRect(x + 3, y + 5, 10, 9);
+    ctx.fillRect(x + 5, y + 3, 6, 2);
+    ctx.fillRect(x + 10, y, 2, 4);
+    ctx.fillStyle = '#55504a';
+    ctx.fillRect(x + 4, y + 6, 8, 1);
+    ctx.fillStyle = '#e8913a';
+    ctx.fillRect(x + 6, y + 9, 4, 3);
+    ctx.fillStyle = '#f7d24f';
+    ctx.fillRect(x + 7, y + 10, 2, 1);
+  } else if (prop.kind === 'furnace') {
+    // The forge's stone furnace: grey blocks around a glowing mouth.
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.fillRect(x, y + 14, 16, 2);
+    ctx.fillStyle = '#6e6a63';
+    ctx.fillRect(x + 1, y + 2, 14, 12);
+    ctx.fillStyle = '#8a857c';
+    ctx.fillRect(x + 1, y + 2, 14, 2);
+    ctx.fillStyle = '#2a1a12';
+    ctx.fillRect(x + 4, y + 6, 8, 7);
+    ctx.fillStyle = '#e8913a';
+    ctx.fillRect(x + 5, y + 9, 6, 3);
+    ctx.fillStyle = '#f7d24f';
+    ctx.fillRect(x + 6, y + 10, 4, 2);
+  } else if (prop.kind === 'anvil') {
+    // An iron anvil on an oak stump.
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.fillRect(x + 2, y + 14, 12, 2);
+    ctx.fillStyle = '#6b4a2c';
+    ctx.fillRect(x + 4, y + 9, 8, 5);
+    ctx.fillStyle = '#3a3d40';
+    ctx.fillRect(x + 2, y + 4, 12, 4);
+    ctx.fillRect(x + 1, y + 4, 2, 2);
+    ctx.fillRect(x + 6, y + 8, 4, 2);
+    ctx.fillStyle = '#777c80';
+    ctx.fillRect(x + 3, y + 4, 9, 1);
+  } else if (prop.kind === 'rack') {
+    // A weapon rack: two uprights, two rails and a rusted blade.
+    ctx.fillStyle = '#5a3f28';
+    ctx.fillRect(x + 3, y + 2, 2, 12);
+    ctx.fillRect(x + 11, y + 2, 2, 12);
+    ctx.fillStyle = '#7a5a3a';
+    ctx.fillRect(x + 3, y + 4, 10, 1);
+    ctx.fillRect(x + 3, y + 11, 10, 1);
+    ctx.fillStyle = '#9a9a94';
+    ctx.fillRect(x + 7, y + 3, 1, 10);
+    ctx.fillStyle = '#b07a4a';
+    ctx.fillRect(x + 6, y + 5, 3, 1);
+  } else if (prop.kind === 'press') {
+    // The apothecary's oil press: a timber frame with a screw and a drip spout.
+    ctx.fillStyle = 'rgba(0,0,0,0.20)';
+    ctx.fillRect(x + 1, y + 14, 14, 2);
+    ctx.fillStyle = '#6b4a2c';
+    ctx.fillRect(x + 3, y + 2, 2, 12);
+    ctx.fillRect(x + 11, y + 2, 2, 12);
+    ctx.fillRect(x + 3, y + 2, 10, 2);
+    ctx.fillStyle = '#8a643c';
+    ctx.fillRect(x + 4, y + 8, 8, 3);
+    ctx.fillStyle = '#55504a';
+    ctx.fillRect(x + 7, y + 4, 2, 4);
+    ctx.fillStyle = '#7a9a5a';
+    ctx.fillRect(x + 10, y + 11, 2, 2);
+  } else if (prop.kind === 'planter') {
+    // A raised planter box: timber sides, dark soil and green growth.
+    ctx.fillStyle = 'rgba(0,0,0,0.20)';
+    ctx.fillRect(x + 1, y + 13, 14, 2);
+    ctx.fillStyle = '#7a5634';
+    ctx.fillRect(x + 1, y + 6, 14, 7);
+    ctx.fillStyle = '#a8845a';
+    ctx.fillRect(x + 1, y + 6, 14, 1);
+    ctx.fillStyle = '#4a3a26';
+    ctx.fillRect(x + 2, y + 7, 12, 2);
+    ctx.fillStyle = '#4f8a3c';
+    ctx.fillRect(x + 3, y + 2, 3, 5);
+    ctx.fillRect(x + 7, y + 1, 3, 6);
+    ctx.fillRect(x + 11, y + 3, 3, 4);
+    ctx.fillStyle = '#7fc44f';
+    ctx.fillRect(x + 4, y + 2, 1, 3);
+    ctx.fillRect(x + 8, y + 1, 1, 3);
+    ctx.fillRect(x + 12, y + 3, 1, 2);
+  } else if (prop.kind === 'booth') {
+    // A diner booth: red vinyl seat and backrest on a dark base.
+    ctx.fillStyle = 'rgba(0,0,0,0.20)';
+    ctx.fillRect(x + 1, y + 14, 14, 2);
+    ctx.fillStyle = '#7a3a32';
+    ctx.fillRect(x + 2, y + 2, 12, 7);
+    ctx.fillStyle = '#a44a40';
+    ctx.fillRect(x + 3, y + 3, 10, 4);
+    ctx.fillStyle = '#5a2a24';
+    ctx.fillRect(x + 2, y + 9, 12, 2);
+    ctx.fillStyle = '#8a443a';
+    ctx.fillRect(x + 1, y + 11, 14, 3);
+    ctx.fillStyle = '#3a2a26';
+    ctx.fillRect(x + 2, y + 13, 2, 2);
+    ctx.fillRect(x + 12, y + 13, 2, 2);
+  } else if (prop.kind === 'jukebox') {
+    // The jukebox: a lit arch of warm colours over a dark cabinet.
+    ctx.fillStyle = 'rgba(0,0,0,0.20)';
+    ctx.fillRect(x + 2, y + 14, 12, 2);
+    ctx.fillStyle = '#5a3a26';
+    ctx.fillRect(x + 3, y + 3, 10, 11);
+    ctx.fillStyle = '#d8a84a';
+    ctx.fillRect(x + 4, y + 1, 8, 2);
+    ctx.fillStyle = '#e86a4a';
+    ctx.fillRect(x + 5, y + 4, 6, 2);
+    ctx.fillStyle = '#6fb7d8';
+    ctx.fillRect(x + 5, y + 7, 6, 2);
+    ctx.fillStyle = '#2a2622';
+    ctx.fillRect(x + 5, y + 10, 6, 3);
+  } else if (prop.kind === 'board') {
+    // The notice board: timber frame, cork and pinned notices.
+    ctx.fillStyle = 'rgba(0,0,0,0.20)';
+    ctx.fillRect(x + 1, y + 13, 14, 2);
+    ctx.fillStyle = '#6b4a2c';
+    ctx.fillRect(x + 2, y + 2, 12, 11);
+    ctx.fillStyle = '#c9a878';
+    ctx.fillRect(x + 3, y + 3, 10, 8);
+    ctx.fillStyle = '#f0e6d6';
+    ctx.fillRect(x + 4, y + 4, 3, 3);
+    ctx.fillRect(x + 9, y + 4, 3, 2);
+    ctx.fillRect(x + 5, y + 8, 4, 2);
+    ctx.fillStyle = '#e8c56a';
+    ctx.fillRect(x + 8, y + 7, 3, 3);
+  } else if (prop.kind === 'rope') {
+    // The bell rope: a cord hanging from a ceiling ring, knotted at the end.
+    ctx.fillStyle = '#5a4a36';
+    ctx.fillRect(x + 7, y, 2, 14);
+    ctx.fillStyle = '#8a745a';
+    ctx.fillRect(x + 7, y, 1, 14);
+    ctx.fillStyle = '#c9a36a';
+    ctx.fillRect(x + 6, y, 4, 2);
+    ctx.fillRect(x + 7, y + 12, 2, 3);
+    ctx.fillRect(x + 5, y + 14, 6, 1);
+  } else if (prop.kind === 'chest') {
+    // A wooden storage chest with iron bands and a brass clasp.
+    ctx.fillStyle = 'rgba(0,0,0,0.20)';
+    ctx.fillRect(x + 1, y + 14, 14, 2);
+    ctx.fillStyle = '#7a5634';
+    ctx.fillRect(x + 1, y + 5, 14, 9);
+    ctx.fillStyle = '#9a7044';
+    ctx.fillRect(x + 1, y + 4, 14, 3);
+    ctx.fillStyle = '#55504a';
+    ctx.fillRect(x + 3, y + 4, 1, 10);
+    ctx.fillRect(x + 12, y + 4, 1, 10);
+    ctx.fillStyle = '#e8c56a';
+    ctx.fillRect(x + 7, y + 7, 2, 3);
+  } else if (prop.kind === 'window') {
+    // An interior window: timber frame, dark panes, a cross bar and a pale sill.
+    ctx.fillStyle = '#5a3f28';
+    ctx.fillRect(x + 1, y + 2, 14, 10);
+    ctx.fillStyle = '#3a4a52';
+    ctx.fillRect(x + 2, y + 3, 12, 7);
+    ctx.fillStyle = '#5a3f28';
+    ctx.fillRect(x + 7, y + 3, 2, 7);
+    ctx.fillRect(x + 2, y + 6, 12, 1);
+    ctx.fillStyle = '#8a643c';
+    ctx.fillRect(x, y + 12, 16, 2);
+    ctx.fillStyle = 'rgba(255,255,255,0.10)';
+    ctx.fillRect(x + 3, y + 4, 3, 1);
+  } else if (prop.kind === 'millstone') {
+    // The millstone: a round grey stone with a dark eye and worn furrows.
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.fillRect(x + 1, y + 14, 14, 2);
+    ctx.fillStyle = '#8a8780';
+    ctx.fillRect(x + 4, y + 1, 8, 13);
+    ctx.fillRect(x + 2, y + 3, 12, 9);
+    ctx.fillStyle = '#a9a59c';
+    ctx.fillRect(x + 4, y + 2, 8, 1);
+    ctx.fillRect(x + 2, y + 4, 1, 7);
+    ctx.fillStyle = '#3a3834';
+    ctx.fillRect(x + 7, y + 7, 2, 2);
+    ctx.fillStyle = '#6e6b64';
+    ctx.fillRect(x + 5, y + 11, 6, 1);
+  } else if (prop.kind === 'sacks') {
+    // Stacked flour sacks: pale burlap with a tied neck.
+    ctx.fillStyle = 'rgba(0,0,0,0.20)';
+    ctx.fillRect(x + 1, y + 14, 14, 2);
+    ctx.fillStyle = '#c9b88a';
+    ctx.fillRect(x + 2, y + 5, 12, 9);
+    ctx.fillStyle = '#dcd0a8';
+    ctx.fillRect(x + 4, y + 2, 8, 4);
+    ctx.fillStyle = '#8a7a54';
+    ctx.fillRect(x + 6, y + 1, 4, 2);
+    ctx.fillRect(x + 3, y + 9, 10, 1);
+    ctx.fillStyle = '#e8dcc0';
+    ctx.fillRect(x + 5, y + 6, 3, 2);
+  } else if (prop.kind === 'ladder') {
+    // A loft ladder leaning on the wall.
+    ctx.fillStyle = '#5a3f28';
+    ctx.fillRect(x + 4, y, 2, 15);
+    ctx.fillRect(x + 10, y, 2, 15);
+    ctx.fillStyle = '#8a643c';
+    for (let r = 2; r < 14; r += 3) ctx.fillRect(x + 5, y + r, 6, 1);
   } else {
     ctx.fillStyle = 'rgba(0,0,0,0.18)';
     ctx.fillRect(x + 2, y + 12, 12, 3);
