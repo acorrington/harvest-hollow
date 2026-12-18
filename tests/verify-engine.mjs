@@ -1216,7 +1216,7 @@ check('the demo farm boots, renders and plays a whole day headlessly', () => {
       'the farmer must be driven through the location, not registered directly',
     );
     // Milestone 5/8 boot: the session opens at the unified Overworld's SE Crash Site beside the
-    // Fallen Tree (`OVERWORLD_START`, 113,87) — 6:00 AM, where Vance finds the farmer (beat 1) —
+    // Fallen Tree (`OVERWORLD_START`, 80,87) — 6:00 AM, where Vance finds the farmer (beat 1) —
     // not the porch. The boot `WARP_LOCATION` moved the farmer into the Overworld's character map
     // and spliced the stale farm membership out, so he belongs to exactly one location. The farm
     // stays registered for the serializer's persistence contract but no longer holds him.
@@ -1233,12 +1233,12 @@ check('the demo farm boots, renders and plays a whole day headlessly', () => {
     // `OVERWORLD_START` faces the farmer down (`FACING.DOWN`) toward the Fallen Tree roadblock.
     assert.equal(player.facingDirection, mainModule.FACING.DOWN);
     // Phase 11.0: the sim runs at the source's own 64 px tiles, so the landing numbers are the
-    // source's: `centerOnTile(113, 87)` — `OVERWORLD_START` — puts the 48x32 box (Character.cs
+    // source's: `centerOnTile(80, 87)` — `OVERWORLD_START` — puts the 48x32 box (Character.cs
     // L1355) centred on the tile: `position` is the tile origin, the bounding box sits at its (8, 16).
-    assert.deepEqual(player.position, { x: 7232, y: 5568 }, 'the boot should centre the box on tile 113,87');
-    assert.deepEqual(player.getBoundingBox(), { x: 7240, y: 5584, width: 48, height: 32 });
-    assert.deepEqual(player.tile, { x: 113, y: 87 });
-    assert.deepEqual(player.feetTile(), { tx: 113, ty: 87 });
+    assert.deepEqual(player.position, { x: 5120, y: 5568 }, 'the boot should centre the box on tile 80,87');
+    assert.deepEqual(player.getBoundingBox(), { x: 5128, y: 5584, width: 48, height: 32 });
+    assert.deepEqual(player.tile, { x: 80, y: 87 });
+    assert.deepEqual(player.feetTile(), { tx: 80, ty: 87 });
     assert.equal(player.isMoving(), false, 'a spawned farmer should not be mid-step');
 
     // Milestone 5: a fresh run boots EMPTY-HANDED — the five starter tools are the porch chest's
@@ -2029,7 +2029,7 @@ check('the mine entrance warps both ways and renders its full viewport headlessl
     // ---- Mine -> Overworld: the M toggle climbs out ----------------------------
     //
     // From the entrance hall, KeyM climbs out to the Overworld's Mine Entrance Arch landing — the
-    // walkable tile directly north of the arch (34, 91), never the arch's own step-on warp tile —
+    // walkable tile directly north of the arch (28, 93), never the arch's own step-on warp tile —
     // facing back down the trail (game.js KeyM). The toggle is a raw hotkey listener, so it fires
     // on the keydown with no frame to drive; the leg is one atomic WARP_LOCATION (Game1.cs
     // L9694-9721 warpCharacter): character-map move, key switch, tile, facing.
@@ -2038,8 +2038,8 @@ check('the mine entrance warps both ways and renders its full viewport headlessl
     assert.equal(session.activeLocationKey, 'Overworld', 'the M toggle never climbed back out of the mine');
     assert.equal(overworld.characters.includes(player), true, 'the return warp must move the farmer back to the Overworld');
     assert.equal(mine.characters.includes(player), false, 'the mine must drop the farmer on the return');
-    assert.deepEqual(player.position, { x: 34 * 64, y: 91 * 64 }, 'the return lands north of the Mine Entrance Arch');
-    assert.deepEqual(player.tile, { x: 34, y: 91 }, 'the farmer stands one tile north of the arch');
+    assert.deepEqual(player.position, { x: 28 * 64, y: 93 * 64 }, 'the return lands north of the Mine Entrance Arch');
+    assert.deepEqual(player.tile, { x: 28, y: 93 }, 'the farmer stands one tile north of the arch');
     assert.equal(player.facingDirection, mainModule.FACING.UP, 'the return warp faces the farmer up the trail, away from the arch');
     assert.equal(overworld.warpAt(player.tilePoint.x, player.tilePoint.y), null, 'the mine landing is never the arch warp tile');
 

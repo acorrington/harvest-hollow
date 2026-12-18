@@ -619,7 +619,7 @@ check('hasPerk / perkLights: the Roadside Lamps perk seeds three lamps, and only
   );
   assert.deepEqual(
     lamps.map((l) => [l.key, l.x, l.y, l.radius]),
-    [[OVERWORLD_KEY, 52, 26, 7.0], [OVERWORLD_KEY, 56, 24, 7.0], [OVERWORLD_KEY, 69, 49, 7.0]],
+    [[OVERWORLD_KEY, 46, 20, 7.0], [OVERWORLD_KEY, 50, 18, 7.0], [OVERWORLD_KEY, 55, 55, 7.0]],
   );
   // A different perk does not light the lamps.
   assert.equal(hasPerk(createErrandState(), 'lateNightKitchen'), false);

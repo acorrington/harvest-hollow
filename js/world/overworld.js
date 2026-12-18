@@ -17,15 +17,30 @@
  * That pure translation is also the v5 -> v6 save migration invariant (overworldMigration.js):
  * a saved tile or pixel position inside a legacy zone shifts by the same origin.
  *
- * Layout (120 x 96 tiles; x 0..119, y 0..95):
+ * Layout (120 x 96 tiles; x 0..119, y 0..95) — the Fromville-map layout pass:
  *
- *   - Homestead (upper hill, north-west): origin (10, 8)  -> x 10..57,  y 8..43
- *   - Crossroads (town cluster, centre-east): origin (66, 32) -> x 66..109, y 32..63
- *   - Deep Woods (surrounding forest, south-west): origin (6, 52) -> x 6..57, y 52..91
- *   - The open corridors carry the highway (NW edge -> upper hill -> town -> SE Crash Site),
- *     the forest scatter, the lake, ponds and the Fromville-inspired landmarks. The outer
- *     boundary ring is solid everywhere (the highway meets the NW edge at the ring, and the SE
- *     exit road ends inside the ring at y = 94 — no mouth opens the map edge to walk-offs).
+ *   - Homestead (upper hill, north-west):        origin (4, 2)   -> x 4..51,   y 2..37
+ *   - Crossroads (town cluster, near the centre): origin (52, 38) -> x 52..95,  y 38..69
+ *   - Deep Woods (forest, south-west):             origin (0, 56)  -> x 0..51,   y 56..95
+ *
+ *   The winding NW -> SE highway enters at the NW edge (west boundary, rows ~6-7), cuts diagonally
+ *   through the upper hill (Homestead row 20), runs diagonally down to the town's north avenue
+ *   (x 71-72), passes through the town loop / main street and exits at the town's south side, then
+ *   runs SE to the Crash Site roadblock on the vertical road at x 80-81 (rows 82-94). The Fallen
+ *   Tree sits on the west shoulder (79, 88), the mist loop-warp tiles at (80-81, 89-90) warp back
+ *   to the NW entrance (2, 11), and the epilogue exit tiles are (80-81, 91-94).
+ *
+ *   The town is the From map's cluster: the main street (rows 54-55) plus a north loop lane
+ *   (rows 50-51) joined by connectors (the oval loop), a north-south avenue (x 71-72) through the
+ *   middle, the four warpable shops (Forge, Apothecary, Diner, Watchtower) and two scenery
+ *   landmarks in the top-middle block (Clinic, Church). North of town sits the Colony House with
+ *   its Greenhouse, the town tarn (the map's "Bundles" pond), the Talisman Tome ring, the Bottle
+ *   Tree, the Log Cabins and the Lake in the north-east. The corridor between the hill and the
+ *   woods holds the Stone Circle and a pond; south of town sit the Car Graveyard, the Farway Tree
+ *   and the Crash Site; the Mine Entrance Arch ends the Deep Woods trail in the south-west.
+ *
+ *   The outer boundary ring is solid everywhere (the highway meets the ring at the NW edge, and
+ *   the SE exit road ends inside the ring at y = 94 — no mouth opens the map edge to walk-offs).
  *
  * No classes, no DOM, no engine imports.
  *
@@ -54,12 +69,19 @@ export const OVERWORLD_ZONE_SIZES = Object.freeze({
 /**
  * Legacy zone origins in overworld tiles — the single translation constant every legacy coordinate
  * (tiles, props, lights, saved positions) is offset by.
+ *
+ * Layout pass: Homestead up in the north-west corner (upper hill), Crossroads near the middle of
+ * the map (the From map's central town), Deep Woods along the south-west (the woods and the Mine
+ * Entrance Arch in the south-west). The three rectangles do not overlap:
+ *   homestead x 4..51,  y 2..37
+ *   crossroads x 52..95, y 38..69
+ *   woods      x 0..51,  y 56..95
  * @type {Readonly<Record<'homestead'|'crossroads'|'woods', { x: number, y: number }>>}
  */
 export const OVERWORLD_ORIGINS = Object.freeze({
-  homestead: Object.freeze({ x: 10, y: 8 }),
-  crossroads: Object.freeze({ x: 66, y: 32 }),
-  woods: Object.freeze({ x: 6, y: 52 }),
+  homestead: Object.freeze({ x: 4, y: 2 }),
+  crossroads: Object.freeze({ x: 52, y: 38 }),
+  woods: Object.freeze({ x: 0, y: 56 }),
 });
 
 /**
@@ -160,53 +182,67 @@ function at(zone, tx, ty) {
  * @type {Readonly<Record<string, any>>}
  */
 export const OVERWORLD_LANDMARKS = Object.freeze({
-  // --- Upper hill / Homestead cluster (legacy Homestead + (10, 8)) ---------------------------
-  farmhouseDoor: at('homestead', 24, 10), // (34, 18)
-  porch: at('homestead', 24, 11), // (34, 19) — porch light + every sleep/pass-out landing
-  porchChest: at('homestead', 22, 12), // (32, 20)
-  shippingBin: at('homestead', 27, 12), // (37, 20)
-  beacon1: at('homestead', 12, 31), // (22, 39)
-  field: Object.freeze({ x0: 10 + 8, y0: 8 + 20, x1: 10 + 17, y1: 8 + 27 }), // (18..27, 28..35)
-  pond: Object.freeze({ x0: 10 + 34, y0: 8 + 24, x1: 10 + 41, y1: 8 + 29 }), // (44..51, 32..37)
-  // --- Town cluster (legacy Crossroads + (66, 32)) ------------------------------------------
-  streetlamp: at('crossroads', 22, 15), // (88, 47)
-  forgeDoor: at('crossroads', 8, 10), // (74, 42)
-  forgeLanding: at('crossroads', 8, 11), // (74, 43)
-  apothecaryDoor: at('crossroads', 33, 10), // (99, 42)
-  apothecaryLanding: at('crossroads', 33, 11), // (99, 43)
-  dinerDoor: at('crossroads', 9, 21), // (75, 53)
-  dinerLanding: at('crossroads', 9, 20), // (75, 52)
-  watchtowerDoor: at('crossroads', 33, 21), // (99, 53)
-  watchtowerLanding: at('crossroads', 33, 20), // (99, 52)
-  // --- Deep Woods (legacy DeepWoods + (6, 52)) ------------------------------------------------
-  beacon2: at('woods', 41, 33), // (47, 85)
-  glade: Object.freeze({ x0: 6 + 38, y0: 52 + 30, x1: 6 + 44, y1: 52 + 36 }), // (44..50, 82..88)
+  // --- Upper hill / Homestead cluster (legacy Homestead + (4, 2)) ----------------------------
+  farmhouseDoor: at('homestead', 24, 10), // (28, 12)
+  porch: at('homestead', 24, 11), // (28, 13) — porch light + every sleep/pass-out landing
+  porchChest: at('homestead', 22, 12), // (26, 14)
+  shippingBin: at('homestead', 27, 12), // (31, 14)
+  beacon1: at('homestead', 12, 31), // (16, 33)
+  field: Object.freeze({ x0: 4 + 8, y0: 2 + 20, x1: 4 + 17, y1: 2 + 27 }), // (12..21, 22..29)
+  pond: Object.freeze({ x0: 4 + 34, y0: 2 + 24, x1: 4 + 41, y1: 2 + 29 }), // (38..45, 26..31)
+  // --- Town cluster (legacy Crossroads + (52, 38)) ------------------------------------------
+  streetlamp: at('crossroads', 22, 15), // (74, 53) — on the median between the loop lane and the street
+  forgeDoor: at('crossroads', 8, 10), // (60, 48)
+  forgeLanding: at('crossroads', 8, 11), // (60, 49)
+  apothecaryDoor: at('crossroads', 33, 10), // (85, 48)
+  apothecaryLanding: at('crossroads', 33, 11), // (85, 49)
+  dinerDoor: at('crossroads', 9, 21), // (61, 59)
+  dinerLanding: at('crossroads', 9, 20), // (61, 58)
+  watchtowerDoor: at('crossroads', 33, 21), // (85, 59)
+  watchtowerLanding: at('crossroads', 33, 20), // (85, 58)
+  // Scenery landmarks inside the town block (From-map named buildings; no interior warps).
+  clinicDoor: at('crossroads', 15, 8), // (67, 46)
+  churchDoor: at('crossroads', 24, 8), // (76, 46)
+  // Town street geometry (translated legacy rects): loop lane rows 50-51, median rows 52-53,
+  // main street rows 54-55, north-south avenue x 71-72 from the top row 38 down to the bottom 69.
+  townLoopLane: Object.freeze({ x0: 53, y0: 50, x1: 94, y1: 51 }),
+  townStreet: Object.freeze({ x0: 52, y0: 54, x1: 95, y1: 55 }),
+  townAvenue: Object.freeze({ x0: 71, y0: 38, x1: 72, y1: 69 }),
+  // --- Deep Woods (legacy DeepWoods + (0, 56)) ------------------------------------------------
+  beacon2: at('woods', 41, 33), // (41, 89)
+  glade: Object.freeze({ x0: 0 + 38, y0: 56 + 30, x1: 0 + 44, y1: 56 + 36 }), // (38..44, 86..92)
   // --- Gateway tiles carved through the old zone rings onto the highway / trails -------------
-  homesteadWestGate: at('homestead', 0, 18), // (10, 26) — NW highway enters the hill
-  homesteadEastGate: at('homestead', 47, 18), // (57, 26) — highway leaves the hill
-  homesteadSouthGate: at('homestead', 23, 35), // (33, 43) — trail down to the woods
-  woodsNorthGate: at('woods', 26, 0), // (32, 52) — the woods' north trail mouth
-  crossroadsWestGate: at('crossroads', 0, 16), // (66, 48) — town main street west
-  crossroadsEastGate: at('crossroads', 43, 16), // (109, 48) — town main street east, on to the Crash Site
+  homesteadWestGate: at('homestead', 0, 18), // (4, 20) — NW highway enters the hill
+  homesteadEastGate: at('homestead', 47, 18), // (51, 20) — highway leaves the hill
+  homesteadSouthGate: at('homestead', 23, 35), // (27, 37) — trail down to the woods
+  woodsNorthGate: at('woods', 26, 0), // (26, 56) — the woods' north trail mouth
+  crossroadsWestGate: at('crossroads', 0, 16), // (52, 54) — town main street west
+  crossroadsEastGate: at('crossroads', 43, 16), // (95, 54) — town main street east
   // --- Mine Entrance Arch (south / south-west, at the Deep Woods trail's end) ------------------
-  mineArch: Object.freeze({ x: 34, y: 92 }), // step-on warp tile -> Mine lobby
-  mineLanding: Object.freeze({ x: 34, y: 91 }), // where the Mine lobby's exit ladder + KeyM land (never the arch warp tile)
+  mineArch: Object.freeze({ x: 28, y: 94 }), // step-on warp tile -> Mine lobby
+  mineLanding: Object.freeze({ x: 28, y: 93 }), // where the Mine lobby's exit ladder + KeyM land (never the arch warp tile)
   // --- SE Crash Site / Fallen Tree roadblock --------------------------------------------------
-  fallenTree: Object.freeze({ x: 112, y: 88 }), // the Fallen Tree prop on the road's west shoulder
-  vanceExit: Object.freeze({ x: 114, y: 90 }), // Vance's post-win anchor on the road just before the exit tiles (a former mist tile)
+  fallenTree: Object.freeze({ x: 79, y: 88 }), // the Fallen Tree prop on the road's west shoulder
+  vanceExit: Object.freeze({ x: 81, y: 90 }), // Vance's post-win anchor on the road just before the exit tiles (a former mist tile)
+  // --- From-map named buildings north of town (scenery walls + door + windows, no interiors) ---
+  colonyHouse: Object.freeze({ x: 70, y: 25 }), // the Colony House door (footprint 66..74 x 18..25)
+  greenhouse: Object.freeze({ x: 79, y: 24 }), // the Greenhouse door (footprint 77..82 x 19..24)
   // --- Landmark centres (atmospheric props live around these) ---------------------------------
-  stoneCircle: Object.freeze({ x: 20, y: 48 }),
-  carGraveyard: Object.freeze({ x: 76, y: 71 }),
+  stoneCircle: Object.freeze({ x: 38, y: 47 }),
+  carGraveyard: Object.freeze({ x: 58, y: 75 }),
   bottleTree: Object.freeze({ x: 64, y: 7 }),
   lake: Object.freeze({ x0: 84, y0: 12, x1: 94, y1: 20 }),
-  middlePond: Object.freeze({ x0: 44, y0: 45, x1: 49, y1: 49 }),
-  // --- Fromville-map echoes (layout pass: closer to the reference map) -----------------------
-  townPond: Object.freeze({ x0: 69, y0: 23, x1: 75, y1: 28 }), // the small pond just north of town (the map's "Bundles" tarn)
-  talismanTome: Object.freeze({ x: 62, y: 21 }), // a small standing-stone ring around a slab, north-centre
-  farwayTree: Object.freeze({ x: 60, y: 91 }), // the south-edge bottle tree (the map's "Farway / Bottle Tree")
+  middlePond: Object.freeze({ x0: 8, y0: 42, x1: 13, y1: 47 }),
+  // The small tarn just north-west of town (the From map's "Bundles" pond), beside the highway's bend.
+  townPond: Object.freeze({ x0: 53, y0: 30, x1: 58, y1: 35 }),
+  // A small standing-stone ring around a slab, north-centre (the From map's Talisman Tome).
+  talismanTome: Object.freeze({ x: 62, y: 21 }),
+  // The south-edge bottle tree (the From map's "Farway / Bottle Tree").
+  farwayTree: Object.freeze({ x: 60, y: 91 }),
   // --- Highway endpoints ---------------------------------------------------------------------
-  loopLanding: Object.freeze({ x: 3, y: 12 }), // NW highway entrance: where the Loop Warp lands
-  start: Object.freeze({ x: 113, y: 87 }), // fresh-run spawn: the SE road beside the Fallen Tree
+  highwayEntry: Object.freeze({ x: 1, y: 6 }), // the NW highway mouth at the west boundary ring
+  loopLanding: Object.freeze({ x: 2, y: 11 }), // NW highway entrance: where the Loop Warp lands
+  start: Object.freeze({ x: 80, y: 87 }), // fresh-run spawn: the SE road beside the Fallen Tree
 });
 
 /**
@@ -236,10 +272,10 @@ export const OVERWORLD_PORCH_LANDING = Object.freeze({
  */
 export const OVERWORLD_LOOP_WARP = Object.freeze({
   triggerTiles: Object.freeze([
-    Object.freeze({ x: 113, y: 89 }),
-    Object.freeze({ x: 114, y: 89 }),
-    Object.freeze({ x: 113, y: 90 }),
-    Object.freeze({ x: 114, y: 90 }),
+    Object.freeze({ x: 80, y: 89 }),
+    Object.freeze({ x: 81, y: 89 }),
+    Object.freeze({ x: 80, y: 90 }),
+    Object.freeze({ x: 81, y: 90 }),
   ]),
   landing: Object.freeze({
     key: OVERWORLD_KEY,
@@ -254,12 +290,12 @@ export const OVERWORLD_LOOP_WARP = Object.freeze({
 export const OVERWORLD_LOOP_LANDING = OVERWORLD_LOOP_WARP.landing;
 
 /**
- * The Highway Exit's step-on region at the SE edge, open only once Beacon #3 is lit (the
- * `highwayOpen` state clears the Fallen Tree, lifts the mist and unwires the loop warps). The
- * region ends at y = 94: the bottom boundary ring (y = 95) is WALL even when open, so the exit
- * tiles can never walk the farmer off the map.
+ * The Highway Exit's step-on region inside the Crash Site's exit road, open only once Beacon #3
+ * is lit (the `highwayOpen` state clears the Fallen Tree, lifts the mist and unwires the loop
+ * warps). The region ends at y = 94: the bottom boundary ring (y = 95) is WALL even when open, so
+ * the exit tiles can never walk the farmer off the map.
  */
-export const OVERWORLD_HIGHWAY_EXIT = Object.freeze({ x0: 113, x1: 114, y0: 91, y1: 94 });
+export const OVERWORLD_HIGHWAY_EXIT = Object.freeze({ x0: 80, x1: 81, y0: 91, y1: 94 });
 
 /**
  * @param {number} tx @param {number} ty
@@ -292,7 +328,7 @@ export const OVERWORLD_BEACON_LIGHTS = Object.freeze([
 
 /**
  * The Roadside Lamps perk's three permanent streetlamps (errandDefs.js seeds them into the light
- * registry): the farm gate/highway pair and the town approach lamp, in overworld coordinates.
+ * registry): the farm-gate/highway pair and the town street lamp, in overworld coordinates.
  * @type {ReadonlyArray<{ key: string, kind: string, x: number, y: number, radius: number }>}
  */
 export const OVERWORLD_PERK_LIGHTS = Object.freeze([

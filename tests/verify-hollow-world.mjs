@@ -150,8 +150,8 @@ check('the unified Overworld is 120 x 96 tiles and the legacy zone origins sit i
   assert.equal(OVERWORLD_HEIGHT, 96);
   // The three legacy regions (Homestead / Crossroads / DeepWoods) are pure translations now.
   const L = OVERWORLD_LANDMARKS;
-  assert.equal(overworld.tileAt(L.porch.x, L.porch.y), TILE_TYPE.PATH); // legacy Homestead (24,11) -> (34,19)
-  assert.equal(overworld.tileAt(L.streetlamp.x, L.streetlamp.y + 1), TILE_TYPE.PATH); // legacy street row 16 -> 48
+  assert.equal(overworld.tileAt(L.porch.x, L.porch.y), TILE_TYPE.PATH); // legacy Homestead (24,11) -> (28,13)
+  assert.equal(overworld.tileAt(L.streetlamp.x, L.streetlamp.y + 1), TILE_TYPE.PATH); // legacy street row 16 -> 54
   assert.equal(overworld.tileAt(L.beacon1.x, L.beacon1.y), TILE_TYPE.GRASS);
 });
 
@@ -244,7 +244,7 @@ check('the Overworld perimeter ring is solid WALL all the way round (no walk-off
   }
   // Walking off the map never collides by itself (the collision core allows out-of-bounds), so the
   // ring is what keeps the farmer in: every ring tile blocks, including the old mouth spots.
-  for (const [tx, ty] of [[0, 5], [0, 6], [113, 95], [114, 95]]) {
+  for (const [tx, ty] of [[0, 5], [0, 6], [80, 95], [81, 95]]) {
     assert.equal(overworld.isCollidingPosition(probe(tx, ty), farmer), true, `ring (${tx},${ty}) must block`);
   }
 });
@@ -408,10 +408,10 @@ check('a hollow wall blocks without the Water key — walls are not watering-can
       `${key}: the can must not refill off a wall (the blocker: WALL tiles answered WATER_TILE)`,
     );
   }
-  // The other half: the Homestead pond (legacy (37,26) -> overworld (47,34)) is still water and refills.
-  assert.equal(overworld.tileAt(47, 34), TILE_TYPE.WATER, 'the pond centre must be WATER');
+  // The other half: the Homestead pond (legacy (37,26) -> overworld (41,28)) is still water and refills.
+  assert.equal(overworld.tileAt(41, 28), TILE_TYPE.WATER, 'the pond centre must be WATER');
   assert.equal(
-    overworld.canRefillWateringCanOnTile(47, 34),
+    overworld.canRefillWateringCanOnTile(41, 28),
     true,
     'the pond must still refill the can',
   );

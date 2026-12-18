@@ -734,7 +734,7 @@ check('CHECK_ACTION on the entrance ladder-up (115) climbs out to the Overworld 
   const { session } = makeHostSession(farmer);
   // The hollow world's unified overworld is the mine's home: the entrance exit lands on the
   // walkable tile north of the Mine Entrance Arch (`OVERWORLD_LANDMARKS.mineLanding`, overworld
-  // (34, 91) — never on the arch's own step-on warp tile), the same tile KeyM's mine-toggle lifts
+  // (28, 93) — never on the arch's own step-on warp tile), the same tile KeyM's mine-toggle lifts
   // to (game.js).
   const overworld = new GameLocation('', 'Overworld');
   overworld.setMap(createStubMap({ width: 64, height: 64 }));
@@ -746,8 +746,8 @@ check('CHECK_ACTION on the entrance ladder-up (115) climbs out to the Overworld 
   assert.equal(session.activeLocation, overworld);
   assert.equal(farmer.position.x, OVERWORLD_LANDMARKS.mineLanding.x * 64);
   assert.equal(farmer.position.y, OVERWORLD_LANDMARKS.mineLanding.y * 64);
-  assert.equal(OVERWORLD_LANDMARKS.mineLanding.x, 34);
-  assert.equal(OVERWORLD_LANDMARKS.mineLanding.y, 91);
+  assert.equal(OVERWORLD_LANDMARKS.mineLanding.x, 28);
+  assert.equal(OVERWORLD_LANDMARKS.mineLanding.y, 93);
   assert.equal(farmer.facingDirection, FACING.UP); // up the woods trail, away from the arch (the arch warp is south)
   const events = session.drainEvents();
   assert.ok(events.some((e) => e.type === 'WARPED' && e.key === OVERWORLD_KEY));

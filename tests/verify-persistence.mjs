@@ -1097,10 +1097,10 @@ check('perk lamps rebuild off the restored errand bag: a load re-seeds exactly w
     assert.equal(new Set(furniture().map((l) => l.id)).size, 5, 'no lamp duplicated');
     // The perk lamps land at their pinned spots — a kind count would not do: one of the two
     // statics is itself the Overworld town streetlamp, so streetlamps total four (1 static + 3 perk).
-    // Milestone 8: the three lamps live on the unified Overworld at (52,26), (56,24), (69,49).
+    // Milestone 8: the three lamps live on the unified Overworld at (46,20), (50,18), (55,55).
     const ids = new Set(furniture().map((l) => l.id));
     assert.ok(
-      ids.has('Overworld|streetlamp|52|26') && ids.has('Overworld|streetlamp|56|24') && ids.has('Overworld|streetlamp|69|49'),
+      ids.has('Overworld|streetlamp|46|20') && ids.has('Overworld|streetlamp|50|18') && ids.has('Overworld|streetlamp|55|55'),
       'the three perk lamps land at their pinned spots',
     );
 

@@ -525,7 +525,7 @@ class HollowLocation extends GameLocation {
 const MINE_LOBBY = Object.freeze({ key: 'Mine', x: 14, y: 3, facing: FACING.DOWN });
 
 /**
- * The Homestead layout (legacy 48x36, origin (10,8)): farmhouse exterior north-center with its
+ * The Homestead layout (legacy 48x36, origin (4,2)): farmhouse exterior north-center with its
  * door warp, the tilled field, the pond, the shipping bin and porch chest, the broken perimeter
  * fence, and Beacon #1 south of the field. No cross-zone warps: the overworld's gates and the
  * Mine Entrance Arch carry the exits now (legacy coords).
@@ -585,7 +585,7 @@ function buildHomesteadLayout() {
 }
 
 /**
- * The Hollow Crossroads layout (legacy 44x32, origin (66,32)): the four town building exteriors
+ * The Hollow Crossroads layout (legacy 44x32, origin (52,38)): the four town building exteriors
  * with door warps (The Forge, The Apothecary, Roadside Diner, The Watchtower) and the central
  * streetlamp. The highway's main street is two tiles wide (legacy rows 16-17) and runs straight
  * through; the Fallen Tree / mist roadblock moved to the overworld's SE Crash Site.
@@ -641,11 +641,33 @@ function buildCrossroadsLayout() {
   loc.addWarp(33, 21, { key: 'Watchtower', x: 6, y: 8, facing: FACING.UP });
   loc.fillRect(TILE_TYPE.PATH, 33, 17, 33, 20);
 
+  // The north-south avenue (the From map's road through the town): legacy columns 19-20 from the
+  // top ring row 1 down to the bottom ring row 31 — crossing the loop lane, the median and the
+  // main street. In the overworld it is x 71-72 (rows 38-69): the highway's way through town.
+  loc.fillRect(TILE_TYPE.PATH, 19, 1, 20, 31);
+
+  // Scenery landmarks in the top-middle block (the From map's Clinic and Church): solid WALL
+  // stubs with one DOOR tile and lit windows, each with a one-line interact stub — no interior
+  // warp, and deliberately NOT through `building()` so `footprints` stays the four warpable shops
+  // plus the farmhouse. Their stubs run down to the loop lane.
+  const scenery = (x0, y0, x1, y1, doorX, doorY, windows, kind, message) => {
+    loc.fillRect(TILE_TYPE.WALL, x0, y0, x1, y1);
+    loc.setTile(TILE_TYPE.DOOR, doorX, doorY);
+    for (const w of windows) loc.litWindows.push(w);
+    loc.addInteractable(doorX, doorY, { kind, message });
+  };
+  scenery(13, 3, 18, 8, 15, 8, [{ x: 14, y: 5, w: 2, h: 2 }, { x: 16, y: 5, w: 2, h: 2 }], 'clinic',
+    'The Clinic. The shutters are drawn; a hand-lettered card reads "back at dusk".');
+  loc.fillRect(TILE_TYPE.PATH, 15, 9, 15, 11);
+  scenery(22, 3, 27, 8, 24, 8, [{ x: 23, y: 5, w: 2, h: 2 }, { x: 25, y: 5, w: 2, h: 2 }], 'church',
+    'The Church. The door is unlocked, and the pews are full of dust.');
+  loc.fillRect(TILE_TYPE.PATH, 24, 9, 24, 11);
+
   return loc;
 }
 
 /**
- * The Deep Woods layout (legacy 52x40, origin (6,52)): dense pine groves, the winding dirt trail,
+ * The Deep Woods layout (legacy 52x40, origin (0,56)): dense pine groves, the winding dirt trail,
  * fallen logs, two Moon-Bloom clearings, and Beacon #2 in its misty glade. `{ woodsLit }` derives
  * Beacon #2's state: lit, the glade's fog ring lifts back to grass and the deeper forage patches
  * seed. The trail's north mouth is the overworld's `woodsNorthGate`; its south end sits above the
@@ -858,10 +880,11 @@ function roundPond(loc, r) {
 }
 
 /**
- * The Fromville-inspired landmarks around the valley: the Stone Circle (west of the highway
- * bend), the Car Graveyard (south of town), the Bottle Tree (north), and the log cabins above
- * the lake. Pure props + one-line interact stubs — no gameplay state.
- * @param {HollowLocation} loc @param {HollowLocation} overworld
+ * The Fromville-inspired landmarks around the valley: the Stone Circle (middle corridor), the
+ * Car Graveyard (south of town), the Talisman Tome, the Bottle Tree and Farway Tree, the log
+ * cabins above the lake, and the scenery-only Colony House and Greenhouse north of town. Pure
+ * props + one-line interact stubs — no gameplay state.
+ * @param {HollowLocation} loc
  */
 function addLandmarks(loc) {
   const L = OVERWORLD_LANDMARKS;
@@ -933,6 +956,25 @@ function addLandmarks(loc) {
   };
   cabin(69, 5, 74, 10, 71, 10, [{ x: 70, y: 7, w: 2, h: 2 }, { x: 73, y: 7, w: 2, h: 2 }], 'A log cabin. The shutters are latched from the inside.');
   cabin(77, 7, 82, 12, 79, 12, [{ x: 78, y: 9, w: 2, h: 2 }, { x: 81, y: 9, w: 2, h: 2 }], 'A second cabin, older than the first. The door is warm.');
+
+  // The Colony House (the From map's big house on the upper hill) and its Greenhouse, north of
+  // town: scenery WALL+DOOR buildings (no interior warps, no footprints). The Colony House's
+  // trail runs south from its door down to the highway's diagonal at (70, 37).
+  loc.fillRect(TILE_TYPE.WALL, 66, 18, 74, 25);
+  loc.setTile(TILE_TYPE.DOOR, L.colonyHouse.x, L.colonyHouse.y);
+  loc.litWindows.push({ x: 68, y: 20, w: 2, h: 2 }, { x: 72, y: 20, w: 2, h: 2 });
+  loc.addInteractable(L.colonyHouse.x, L.colonyHouse.y, {
+    kind: 'colonyHouse',
+    message: 'The Colony House. A long table, a cold hearth, and a note on the door that says WELCOME.',
+  });
+  carveTrail(loc, { x: L.colonyHouse.x, y: L.colonyHouse.y + 1 }, { x: L.colonyHouse.x, y: 37 });
+  loc.fillRect(TILE_TYPE.WALL, 77, 19, 82, 24);
+  loc.setTile(TILE_TYPE.DOOR, L.greenhouse.x, L.greenhouse.y);
+  loc.litWindows.push({ x: 78, y: 21, w: 2, h: 2 }, { x: 80, y: 21, w: 2, h: 2 });
+  loc.addInteractable(L.greenhouse.x, L.greenhouse.y, {
+    kind: 'greenhouse',
+    message: 'The Greenhouse. The glass is fogged from the inside, and something tall is growing in there.',
+  });
 }
 
 /**
@@ -1047,19 +1089,19 @@ function configureHighway(loc, highwayOpen) {
 
 /**
  * The Crash Site firebreak (Gate-2 blocker 3): the SE road's shoulders get a dense line of solid
- * trees on both sides (columns 112 and 115, rows 83-94), so the road columns 113-114 are the only
+ * trees on both sides (columns 79 and 82, rows 83-94), so the road columns 80-81 are the only
  * way down to the mist and the exit road. Before Beacon #3 the only way past the roadblock is the
  * Loop Warp; without the firebreak the shoulders would form a walkable grass bypass — the forest
  * scatter keeps every tile next to the road clear, so nothing else seals them. The Fallen Tree's
- * own tile (112,88) already holds its prop and is never stacked.
+ * own tile (79,88) already holds its prop and is never stacked.
  * @param {HollowLocation} loc the overworld
  * @returns {HollowLocation} loc
  */
 function sealCrashSiteFlanks(loc) {
   const fallen = OVERWORLD_LANDMARKS.fallenTree;
   for (let ty = 83; ty <= 94; ty++) {
-    for (const tx of [112, 115]) {
-      // (112,88) is the Fallen Tree's own tile: the tree prop IS the seal while the highway is
+    for (const tx of [fallen.x, fallen.x + 3]) {
+      // (79,88) is the Fallen Tree's own tile: the tree prop IS the seal while the highway is
       // closed, and the flip's removal leaves the gap the fresh open build has (snapshot parity).
       if (tx === fallen.x && ty === fallen.y) continue;
       if (loc.getObjectAt(tx, ty) != null) continue; // never stack
@@ -1093,33 +1135,38 @@ export function buildOverworld({ highwayOpen = false, woodsLit = false } = {}) {
   stampZone(loc, 'crossroads', buildCrossroadsLayout());
   stampZone(loc, 'woods', buildDeepWoodsLayout({ woodsLit }));
 
-  // 2. The winding diagonal highway (NW -> SE), 2 tiles wide throughout: NW edge -> upper hill
-  //    (straight through the Homestead along the old east road) -> town main street -> SE bend
-  //    -> the Crash Site roadblock. Gate tiles are the old rings' openings.
+  // 2. The winding NW -> SE highway (layout pass — a longer continuous diagonal): it enters at
+  //    the NW edge (west boundary, around row 6), cuts diagonally through the Homestead's west
+  //    gate, runs one tile tall along the hill's row 20 (the legacy east road's shape; keeps the
+  //    Night-1 rail watcher's pinned tile (28,21) = legacy (24,19) on grass), exits the east gate
+  //    (51,20), runs diagonally down to the town's north avenue (x 71-72, top row 38), passes
+  //    through the town loop / main street and the south avenue, then runs SE to the Crash Site
+  //    roadblock on the vertical road x 80-81 (rows 82-94).
   const G = OVERWORLD_LANDMARKS;
-  carveRoad(loc, { x: 0, y: 5 }, { x: G.homesteadWestGate.x, y: G.homesteadWestGate.y });
-  // Through the upper hill the road is one tile tall (row 26 = legacy Homestead row 18): the legacy
-  // east road's shape, and it keeps the Night-1 rail watcher's pinned tile (34,27 = legacy (24,19),
-  // 8 tiles south of the porch light) on grass.
+  carveRoad(loc, { x: G.highwayEntry.x, y: G.highwayEntry.y }, { x: G.homesteadWestGate.x, y: G.homesteadWestGate.y });
   loc.fillRect(TILE_TYPE.PATH, G.homesteadWestGate.x, G.homesteadWestGate.y, G.homesteadEastGate.x, G.homesteadEastGate.y);
-  carveRoad(loc, { x: G.homesteadEastGate.x, y: G.homesteadEastGate.y }, { x: G.crossroadsWestGate.x, y: G.crossroadsWestGate.y });
+  carveRoad(loc, { x: G.homesteadEastGate.x, y: G.homesteadEastGate.y }, { x: G.townAvenue.x0, y: G.townAvenue.y0 });
+  // The town's main street (legacy rows 16-17 -> overworld rows 54-55) from west gate to east gate.
   loc.fillRect(TILE_TYPE.PATH, G.crossroadsWestGate.x, G.crossroadsWestGate.y, G.crossroadsEastGate.x, G.crossroadsEastGate.y + 1);
-  carveRoad(loc, { x: G.crossroadsEastGate.x, y: G.crossroadsEastGate.y }, { x: 113, y: 64 });
-  carveRoad(loc, { x: 113, y: 64 }, { x: 113, y: 93 });
+  carveRoad(loc, { x: G.townAvenue.x0, y: G.townAvenue.y1 }, { x: 80, y: 82 });
+  carveRoad(loc, { x: 80, y: 82 }, { x: 80, y: 93 });
 
   // 3. The trail between the Homestead's south gate and the Deep Woods' north gate, and the stub
-  //    from the woods' south trail end down to the Mine Entrance Arch.
+  //    from the woods' south trail end to the Mine Entrance Arch (the arch sits on the trail end
+  //    tile itself; the landing tile north of it is forced walkable and cleared of any pine).
   carveTrail(loc, { x: G.homesteadSouthGate.x, y: G.homesteadSouthGate.y }, { x: G.woodsNorthGate.x, y: G.woodsNorthGate.y });
-  loc.setTile(TILE_TYPE.PATH, G.mineLanding.x, G.mineLanding.y);
-  loc.setTile(TILE_TYPE.PATH, G.mineArch.x, G.mineArch.y);
+  for (const p of [G.mineLanding, G.mineArch]) {
+    if (typeof loc.getObjectAt === 'function' && loc.getObjectAt(p.x, p.y) != null) loc.removeObjectAt(p.x, p.y);
+    loc.setTile(TILE_TYPE.PATH, p.x, p.y);
+  }
 
   // 4. The legacy Homestead north mine opening is sealed: its old ring tile (legacy 23,0 ->
-  //    overworld 33,8) holds a boulder, while (33,9) — legacy (23,1), where a migrated v5 save
+  //    overworld (27,2)) holds a boulder, while (27,3) — legacy (23,1), where a migrated v5 save
   //    might stand — stays walkable grass beside it.
-  loc.addProp({ kind: 'rock', tx: 33, ty: 8, solid: true });
+  loc.addProp({ kind: 'rock', tx: 27, ty: 2, solid: true });
 
   // 5. The Mine Entrance Arch (south / south-west): the step-on warp to the Mine lobby. The
-  //    lobby's exit ladder and the KeyM lift land on `mineLanding` (34,91), never on the warp.
+  //    lobby's exit ladder and the KeyM lift land on `mineLanding` (28,93), never on the warp.
   loc.addProp({ kind: 'mineArch', tx: G.mineArch.x, ty: G.mineArch.y, solid: false });
   loc.addInteractable(G.mineArch.x, G.mineArch.y, {
     kind: 'mineArch',

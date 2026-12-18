@@ -2247,7 +2247,7 @@ export function registerGame(engine, options = {}) {
       }
       case 'KeyM': {
         // Step 5: the Mine <-> Hollow toggle. From the entrance hall, M climbs out to the overworld's
-        // Mine Entrance Arch landing (34, 91) — the walkable tile north of the arch, never the arch's
+        // Mine Entrance Arch landing (28, 93) — the walkable tile north of the arch, never the arch's
         // own step-on warp tile. Everywhere else (the overworld, an interior, the farm, or a shaft
         // floor) it walks in: the Mine entrance's open tile (14, 3) facing DOWN. Both legs are one
         // atomic `WARP_LOCATION` (Game1.cs L9694-9721 `warpCharacter`): character-map move, key
@@ -2257,7 +2257,7 @@ export function registerGame(engine, options = {}) {
         if (state.sleeping || state.fadeTarget !== 0) return true;
         if (session.activeLocationKey === 'Mine') {
           // Milestone 8: the mine's exit lands on the walkable tile just north of the Mine Entrance
-          // Arch (OVERWORLD_LANDMARKS.mineLanding = overworld (34, 91)), facing UP the woods trail —
+          // Arch (OVERWORLD_LANDMARKS.mineLanding = overworld (28, 93)), facing UP the woods trail —
           // away from the arch (the arch's step-on warp lies one tile SOUTH of the landing).
           session.dispatch({
             type: 'WARP_LOCATION',
@@ -3305,8 +3305,8 @@ export function registerGame(engine, options = {}) {
     if (npc != null && dialogueOverlay != null) {
       // Milestone 5: the win's meeting — talking to Vance while the highway is open (Beacon #3
       // lit, the run not yet won) opens the epilogue card INSTEAD of his routine dialogue: the
-      // card is the meeting at the Highway Exit, and Vance is parked at the cleared edge (40,16)
-      // for exactly this window. `gameWon` latches both exits, so the routine lines resume once
+      // card is the meeting at the Highway Exit, and Vance is parked at the cleared edge
+      // (`OVERWORLD_LANDMARKS.vanceExit`, (81, 90)) for exactly this window. `gameWon` latches both exits, so the routine lines resume once
       // the choice lands (endless mode keeps him there too — the park override reads the same bag).
       if (
         npc.npcId === 'vance' && session.state.beacons?.mine === true

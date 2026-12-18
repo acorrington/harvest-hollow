@@ -104,13 +104,13 @@ check('Section 1: the overworld is 120 x 96 and the three legacy regions sit ins
   assert.equal(OVERWORLD_HEIGHT, 96);
   assert.equal(OVERWORLD_KEY, 'Overworld');
   assert.deepEqual(OVERWORLD_ORIGINS, {
-    homestead: { x: 10, y: 8 },
-    crossroads: { x: 66, y: 32 },
-    woods: { x: 6, y: 52 },
+    homestead: { x: 4, y: 2 },
+    crossroads: { x: 52, y: 38 },
+    woods: { x: 0, y: 56 },
   });
-  assert.deepEqual(overworldZoneRect('homestead'), { x0: 10, y0: 8, x1: 57, y1: 43 });
-  assert.deepEqual(overworldZoneRect('crossroads'), { x0: 66, y0: 32, x1: 109, y1: 63 });
-  assert.deepEqual(overworldZoneRect('woods'), { x0: 6, y0: 52, x1: 57, y1: 91 });
+  assert.deepEqual(overworldZoneRect('homestead'), { x0: 4, y0: 2, x1: 51, y1: 37 });
+  assert.deepEqual(overworldZoneRect('crossroads'), { x0: 52, y0: 38, x1: 95, y1: 69 });
+  assert.deepEqual(overworldZoneRect('woods'), { x0: 0, y0: 56, x1: 51, y1: 95 });
   // Every region fits inside the map and no two overlap.
   const rects = ['homestead', 'crossroads', 'woods'].map(overworldZoneRect);
   for (const r of rects) {
@@ -140,51 +140,64 @@ check('Section 1: pure translation maps every legacy tile/pixel onto the overwor
   assert.equal(legacyZoneOf('Mine'), null);
   assert.equal(legacyZoneOf('Forge'), null);
 
-  assert.deepEqual(legacyToOverworldTile('Homestead', 24, 11), { key: OVERWORLD_KEY, tx: 34, ty: 19 });
-  assert.deepEqual(legacyToOverworldTile('Crossroads', 22, 15), { key: OVERWORLD_KEY, tx: 88, ty: 47 });
-  assert.deepEqual(legacyToOverworldTile('DeepWoods', 41, 33), { key: OVERWORLD_KEY, tx: 47, ty: 85 });
+  assert.deepEqual(legacyToOverworldTile('Homestead', 24, 11), { key: OVERWORLD_KEY, tx: 28, ty: 13 });
+  assert.deepEqual(legacyToOverworldTile('Crossroads', 22, 15), { key: OVERWORLD_KEY, tx: 74, ty: 53 });
+  assert.deepEqual(legacyToOverworldTile('DeepWoods', 41, 33), { key: OVERWORLD_KEY, tx: 41, ty: 89 });
   assert.equal(legacyToOverworldTile('Mine', 1, 1), null);
-  assert.deepEqual(legacyToOverworldPoint('Homestead', 64, 128), { x: 64 + 10 * 64, y: 128 + 8 * 64 });
+  assert.deepEqual(legacyToOverworldPoint('Homestead', 64, 128), { x: 64 + 4 * 64, y: 128 + 2 * 64 });
   assert.equal(legacyToOverworldPoint('Mine', 64, 128), null);
-  assert.deepEqual(legacyToOverworldTile('crossroads', 0, 16), { key: OVERWORLD_KEY, tx: 66, ty: 48 });
+  assert.deepEqual(legacyToOverworldTile('crossroads', 0, 16), { key: OVERWORLD_KEY, tx: 52, ty: 54 });
 
-  assert.equal(overworldRegionAt(34, 19), 'homestead');
-  assert.equal(overworldRegionAt(88, 47), 'crossroads');
-  assert.equal(overworldRegionAt(47, 85), 'woods');
-  assert.equal(overworldRegionAt(3, 12), null, 'the NW highway entrance is open corridor, not a region');
-  assert.equal(overworldRegionAt(114, 92), null, 'the SE exit road is open corridor');
+  assert.equal(overworldRegionAt(28, 13), 'homestead');
+  assert.equal(overworldRegionAt(74, 53), 'crossroads');
+  assert.equal(overworldRegionAt(41, 89), 'woods');
+  assert.equal(overworldRegionAt(2, 11), null, 'the NW highway entrance is open corridor, not a region');
+  assert.equal(overworldRegionAt(100, 90), null, 'the SE exit road is open corridor');
 });
 
 check('Section 1: landmarks, landings, lights and forage spots are the translated legacy coordinates', () => {
-  assert.deepEqual(L.porch, { x: 34, y: 19 }); // legacy Homestead (24,11)
-  assert.deepEqual(L.porchChest, { x: 32, y: 20 });
-  assert.deepEqual(L.shippingBin, { x: 37, y: 20 });
-  assert.deepEqual(L.beacon1, { x: 22, y: 39 }); // legacy (12,31)
-  assert.deepEqual(L.beacon2, { x: 47, y: 85 }); // legacy DeepWoods (41,33)
-  assert.deepEqual(L.streetlamp, { x: 88, y: 47 }); // legacy Crossroads (22,15)
-  assert.deepEqual(L.forgeDoor, { x: 74, y: 42 });
-  assert.deepEqual(L.apothecaryDoor, { x: 99, y: 42 });
-  assert.deepEqual(L.dinerDoor, { x: 75, y: 53 });
-  assert.deepEqual(L.watchtowerDoor, { x: 99, y: 53 });
-  assert.deepEqual(L.field, { x0: 18, y0: 28, x1: 27, y1: 35 }); // legacy (8..17, 20..27)
-  assert.deepEqual(L.mineArch, { x: 34, y: 92 });
-  assert.deepEqual(L.mineLanding, { x: 34, y: 91 });
+  assert.deepEqual(L.porch, { x: 28, y: 13 }); // legacy Homestead (24,11) + (4,2)
+  assert.deepEqual(L.porchChest, { x: 26, y: 14 });
+  assert.deepEqual(L.shippingBin, { x: 31, y: 14 });
+  assert.deepEqual(L.beacon1, { x: 16, y: 33 }); // legacy (12,31)
+  assert.deepEqual(L.beacon2, { x: 41, y: 89 }); // legacy DeepWoods (41,33) + (0,56)
+  assert.deepEqual(L.streetlamp, { x: 74, y: 53 }); // legacy Crossroads (22,15) + (52,38)
+  assert.deepEqual(L.forgeDoor, { x: 60, y: 48 });
+  assert.deepEqual(L.apothecaryDoor, { x: 85, y: 48 });
+  assert.deepEqual(L.dinerDoor, { x: 61, y: 59 });
+  assert.deepEqual(L.watchtowerDoor, { x: 85, y: 59 });
+  assert.deepEqual(L.clinicDoor, { x: 67, y: 46 });
+  assert.deepEqual(L.churchDoor, { x: 76, y: 46 });
+  assert.deepEqual(L.field, { x0: 12, y0: 22, x1: 21, y1: 29 }); // legacy (8..17, 20..27) + (4,2)
+  assert.deepEqual(L.mineArch, { x: 28, y: 94 });
+  assert.deepEqual(L.mineLanding, { x: 28, y: 93 });
   assert.equal(L.mineLanding.y + 1, L.mineArch.y, 'the landing is directly north of the arch');
-  assert.deepEqual(L.fallenTree, { x: 112, y: 88 });
-  assert.deepEqual(L.vanceExit, { x: 114, y: 90 });
-  // Layout pass (closer to the From reference map): the north-of-town tarn, the Talisman Tome
-  // clearing and the south-edge Farway Tree.
-  assert.deepEqual(L.townPond, { x0: 69, y0: 23, x1: 75, y1: 28 });
+  assert.deepEqual(L.fallenTree, { x: 79, y: 88 });
+  assert.deepEqual(L.vanceExit, { x: 81, y: 90 });
+  // Layout pass (closer to the From reference map): the tarn north-west of town, the Talisman Tome
+  // clearing, the south-edge Farway Tree, the Colony House and its Greenhouse, and the town loop.
+  assert.deepEqual(L.townPond, { x0: 53, y0: 30, x1: 58, y1: 35 });
   assert.deepEqual(L.talismanTome, { x: 62, y: 21 });
   assert.deepEqual(L.farwayTree, { x: 60, y: 91 });
+  assert.deepEqual(L.colonyHouse, { x: 70, y: 25 });
+  assert.deepEqual(L.greenhouse, { x: 79, y: 24 });
+  assert.deepEqual(L.townLoopLane, { x0: 53, y0: 50, x1: 94, y1: 51 });
+  assert.deepEqual(L.townStreet, { x0: 52, y0: 54, x1: 95, y1: 55 });
+  assert.deepEqual(L.townAvenue, { x0: 71, y0: 38, x1: 72, y1: 69 });
+  assert.deepEqual(L.stoneCircle, { x: 38, y: 47 });
+  assert.deepEqual(L.carGraveyard, { x: 58, y: 75 });
+  // The town sits nearer the map centre than the old right-hand placement.
+  assert.ok(L.streetlamp.x > 50 && L.streetlamp.x < 90 && L.streetlamp.y > 40 && L.streetlamp.y < 64);
 
   assert.equal(OVERWORLD_START.key, OVERWORLD_KEY);
   assert.deepEqual({ x: OVERWORLD_START.x, y: OVERWORLD_START.y }, L.start);
-  assert.equal(OVERWORLD_START.x, 113);
+  assert.equal(OVERWORLD_START.x, 80);
   assert.equal(OVERWORLD_START.y, 87);
   assert.equal(OVERWORLD_START.facing, FACING.DOWN);
   assert.equal(OVERWORLD_LOOP_LANDING.x, L.loopLanding.x);
   assert.equal(OVERWORLD_LOOP_LANDING.y, L.loopLanding.y);
+  assert.equal(L.loopLanding.x, 2);
+  assert.equal(L.loopLanding.y, 11);
   assert.equal(OVERWORLD_PORCH_LANDING.x, L.porch.x);
   assert.equal(OVERWORLD_PORCH_LANDING.y, L.porch.y);
 
@@ -219,27 +232,34 @@ check('Section 1: landmarks, landings, lights and forage spots are the translate
 
 check('Section 2: the highway is a connected NW -> SE road through the hill, the town and the Crash Site', () => {
   const road = (x, y) => assert.equal(overworld.tileAt(x, y), TILE_TYPE.PATH, `(${x},${y}) must be PATH`);
-  road(1, 5); // just inside the NW mouth (0,5)/(0,6)
-  road(10, 26); // Homestead west gate
-  road(24, 26); // through the upper hill (legacy row 18)
-  road(34, 26); // in front of the farmhouse apron
-  road(57, 26); // Homestead east gate
-  road(62, 37); // mid-corridor bend
-  road(66, 48); // Crossroads west gate
-  road(88, 48); // town main street
-  road(109, 48); // Crossroads east gate
-  // The town loop (the From map's oval): a parallel north lane joined by west/east connectors.
-  road(68, 44);
-  road(88, 44);
-  road(108, 45);
-  road(67, 46);
-  road(68, 47);
-  road(108, 46);
-  road(107, 47);
-  road(111, 57); // SE bend
-  road(113, 70); // SE road column
-  road(113, 87); // the fresh-run spawn
-  road(114, 94); // the exit road behind the mist
+  road(1, 6); // the NW highway entry, just inside the west ring
+  road(3, 14); // the NW diagonal down to the hill
+  road(4, 20); // Homestead west gate
+  road(16, 20); // through the upper hill (row 20 = legacy row 18 + origin)
+  road(28, 20); // in front of the farmhouse apron
+  road(51, 20); // Homestead east gate
+  road(61, 29); // the long NE diagonal to town
+  road(71, 38); // town north avenue top
+  road(71, 45); // north avenue
+  road(74, 50); // loop lane (north lane)
+  road(88, 50); // town loop lane
+  road(71, 52); // the avenue crossing the median
+  road(74, 54); // main street
+  road(88, 54);
+  road(88, 55);
+  road(52, 54); // Crossroads west gate
+  road(95, 54); // Crossroads east gate
+  road(53, 52); // town loop west connector
+  road(54, 53);
+  road(94, 52); // town loop east connector
+  road(93, 53);
+  road(71, 60); // south avenue below the main street
+  road(71, 69); // town south exit
+  road(75, 75); // the SE diagonal to the Crash Site
+  road(80, 82); // Crash Site road column
+  road(81, 85);
+  road(81, 88); // the fresh-run spawn
+  road(81, 94); // the exit road behind the mist
   // The outer boundary ring is sealed at both highway ends: the road meets the NW ring (the
   // mouth tiles (0,5)/(0,6) are WALL) and the exit road ends inside the SE ring (y = 95 WALL
   // even once the highway opens), so nothing can walk off the map.
@@ -277,11 +297,11 @@ check('Section 2: the Mine Entrance Arch warps to the Mine lobby; the landing an
   assert.equal(warp.y, 3);
   assert.equal(overworld.interactableAt(L.mineArch.x, L.mineArch.y)?.kind, 'mineArch');
   assert.equal(overworld.getObjectAt(L.mineArch.x, L.mineArch.y)?.kind, 'mineArch');
-  // The legacy north mine opening (legacy Homestead 23,0 -> overworld 33,8) is sealed by a boulder;
-  // the tile below (33,9 = legacy 23,1) stays walkable grass for migrated v5 saves.
-  assert.equal(overworld.getObjectAt(33, 8)?.kind, 'rock');
-  assert.equal(overworld.tileAt(33, 9), TILE_TYPE.GRASS);
-  assert.equal(overworld.getObjectAt(33, 9), null);
+  // The legacy north mine opening (legacy Homestead 23,0 -> overworld (27,2)) is sealed by a boulder;
+  // the tile below (27,3 = legacy 23,1) stays walkable grass for migrated v5 saves.
+  assert.equal(overworld.getObjectAt(27, 2)?.kind, 'rock');
+  assert.equal(overworld.tileAt(27, 3), TILE_TYPE.GRASS);
+  assert.equal(overworld.getObjectAt(27, 3), null);
 });
 
 check('Section 2: the Fromville-inspired landmarks exist as props/stubs and the regions stay connected', () => {
@@ -299,18 +319,35 @@ check('Section 2: the Fromville-inspired landmarks exist as props/stubs and the 
   assert.ok([...overworld.objects.values()].filter((o) => o.kind === 'standingStone').length >= 14, 'the Stone Circle + Talisman Tome ring stones');
   assert.equal(overworld.interactableAt(L.farwayTree.x, L.farwayTree.y)?.kind, 'farwayTree');
   assert.equal(overworld.getObjectAt(L.farwayTree.x, L.farwayTree.y)?.kind, 'bottleTree');
-  // The north-of-town tarn (water, refillable).
-  assert.equal(overworld.tileAt(72, 25), TILE_TYPE.WATER);
-  assert.equal(overworld.canRefillWateringCanOnTile(72, 25), true, 'the town tarn refills the watering can');
+  // The north-west-of-town tarn (water, refillable).
+  assert.equal(overworld.tileAt(55, 32), TILE_TYPE.WATER);
+  assert.equal(overworld.canRefillWateringCanOnTile(55, 32), true, 'the town tarn refills the watering can');
   // Log cabins: two WALL+DOOR stubs in the NE clearing; their doors are interactables, not warps.
   assert.equal(overworld.tileAt(71, 10), TILE_TYPE.DOOR);
   assert.equal(overworld.warpAt(71, 10), null);
   assert.equal(overworld.interactableAt(71, 10)?.kind, 'cabin');
   assert.equal(overworld.tileAt(79, 12), TILE_TYPE.DOOR);
   assert.equal(overworld.warpAt(79, 12), null);
-  // Lake + pond are water.
+  // From-map named buildings: the Clinic & Church inside the town block (scenery, no warps), the
+  // Colony House & its Greenhouse north of town.
+  for (const [name, p, kind] of [
+    ['Clinic', L.clinicDoor, 'clinic'],
+    ['Church', L.churchDoor, 'church'],
+    ['Colony House', L.colonyHouse, 'colonyHouse'],
+    ['Greenhouse', L.greenhouse, 'greenhouse'],
+  ]) {
+    assert.equal(overworld.tileAt(p.x, p.y), TILE_TYPE.DOOR, `${name} door must be a DOOR tile`);
+    assert.equal(overworld.warpAt(p.x, p.y), null, `${name} is scenery — no interior warp`);
+    assert.equal(overworld.interactableAt(p.x, p.y)?.kind, kind, `${name} door interactable`);
+    assert.equal(overworld.tileAt(p.x, p.y - 1), TILE_TYPE.WALL, `${name} wall above the door`);
+  }
+  assert.equal(overworld.tileAt(L.clinicDoor.x - 2, L.clinicDoor.y - 3), TILE_TYPE.WALL, 'the Clinic footprint is solid');
+  assert.equal(overworld.tileAt(L.churchDoor.x, L.churchDoor.y - 3), TILE_TYPE.WALL, 'the Church footprint is solid');
+  assert.equal(overworld.tileAt(L.colonyHouse.x - 2, L.colonyHouse.y - 4), TILE_TYPE.WALL, 'the Colony House footprint is solid');
+  assert.equal(overworld.tileAt(L.greenhouse.x, L.greenhouse.y - 2), TILE_TYPE.WALL, 'the Greenhouse footprint is solid');
+  // Lake + ponds are water.
   assert.equal(overworld.tileAt(89, 16), TILE_TYPE.WATER);
-  assert.equal(overworld.tileAt(46, 47), TILE_TYPE.WATER);
+  assert.equal(overworld.tileAt(10, 44), TILE_TYPE.WATER);
   // The forest scatter planted trees outside the regions, never inside them.
   const outsideTrees = [...overworld.objects.values()].filter((o) => o.kind === 'tree' && overworldRegionAt(o.tx, o.ty) === null && o.tx > 12);
   assert.ok(outsideTrees.length > 100, `expected a surrounding forest, found ${outsideTrees.length} scattered pines`);
@@ -346,8 +383,12 @@ check('Section 2: the Fromville-inspired landmarks exist as props/stubs and the 
   standable(L.watchtowerLanding, 'watchtower landing');
   standable(L.stoneCircle, 'stone circle heart');
   standable(L.talismanTome, 'talisman tome heart');
+  standable(L.clinicDoor, 'Clinic door');
+  standable(L.churchDoor, 'Church door');
+  standable(L.colonyHouse, 'Colony House door');
+  standable(L.greenhouse, 'Greenhouse door');
   standable({ x: L.field.x0 + 1, y: L.field.y0 + 1 }, 'homestead field');
-  standable({ x: 34, y: 91 }, 'mine landing via the woods trail');
+  standable({ x: 28, y: 93 }, 'mine landing via the woods trail');
   // Interactable-only landmarks (solid props) are reachable from at least one adjacent tile.
   const adjacentReachable = (p, name) => assert.ok(
     [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => seen.has(`${p.x + dx},${p.y + dy}`)),
@@ -392,7 +433,7 @@ check('Section 2: the Crash Site firebreak funnels the road into the mist — no
   // Closed world: both shoulders are solid firebreak trees for rows 83-94 (the Fallen Tree's own
   // tile excepted), and NO exit tile can be reached without stepping on the mist.
   for (let ty = 83; ty <= 94; ty++) {
-    for (const tx of [112, 115]) {
+    for (const tx of [79, 82]) {
       assert.ok(overworld.getObjectAt(tx, ty) != null, `firebreak (${tx},${ty}) must hold a solid prop`);
       assert.equal(overworld.isCollidingPosition(probe(tx, ty), park), true, `firebreak (${tx},${ty}) must block`);
     }
@@ -408,7 +449,7 @@ check('Section 2: the Crash Site firebreak funnels the road into the mist — no
   }
 
   // Open world (Beacon #3 lit): the mist is PATH, the exit tiles are reachable on foot, and Vance's
-  // post-win anchor (114,90) is a road tile just before the exit.
+  // post-win anchor (81,90) is a road tile just before the exit.
   const open = buildHollowWorld({ highwayOpen: true }).locations.get(OVERWORLD_KEY);
   const openReach = flood(open, true);
   for (const [tx, ty] of exitTiles) {
@@ -514,11 +555,11 @@ check('Section 4: static and beacon lights key on the Overworld and answer safet
   const registry = createLightRegistry();
   for (const l of OVERWORLD_STATIC_LIGHTS) seedStaticLight(registry, l.key, l.x, l.y, l.kind, l.radius);
   const night = 23 * 60; // night, well past the curfew and nightfall
-  // The farmhouse porch (34,19) is absolute-safe; the far Homestead field (20,30) is not.
+  // The farmhouse porch (28,13) is absolute-safe; a far field-edge tile (20,30) is not.
   assert.deepEqual(getSafetyState(registry, OVERWORLD_KEY, L.porch.x, L.porch.y, { minute: night }), { safe: true, tier: 'absolute' });
   assert.equal(getSafetyState(registry, OVERWORLD_KEY, 20, 30, { minute: night }).tier, 'none');
   assert.equal(getSafetyState(registry, OVERWORLD_KEY, 20, 30, { minute: night }).safe, false);
-  // The town streetlamp (88,47) covers the street; a tile in the Homestead region is not covered.
+  // The town streetlamp (74,53) covers the street; a tile in the Homestead region is not covered.
   assert.equal(getSafetyState(registry, OVERWORLD_KEY, L.streetlamp.x, L.streetlamp.y + 1, { minute: night }).tier, 'absolute');
   assert.equal(getSafetyState(registry, OVERWORLD_KEY, 30, 26, { minute: night }).tier, 'none');
   // A sealed light keyed to a legacy zone key no longer matches the unified location.
@@ -531,9 +572,9 @@ check('Section 4: static and beacon lights key on the Overworld and answer safet
   assert.equal(getSafetyState(registry, OVERWORLD_KEY, L.beacon1.x + 7, L.beacon1.y, { minute: night }).tier, 'absolute');
   assert.equal(getSafetyState(registry, OVERWORLD_KEY, L.beacon1.x + 8, L.beacon1.y, { minute: night }).tier, 'none');
   // Placed torch on the overworld: small tier at night; the tile still reads safe by day.
-  placeLight(registry, { locationKey: OVERWORLD_KEY, x: 20, y: 30, kind: 'torch' });
-  assert.equal(getSafetyState(registry, OVERWORLD_KEY, 20, 30, { minute: night }).tier, 'small');
-  assert.equal(getSafetyState(registry, OVERWORLD_KEY, 20, 30, { minute: 12 * 60 }).safe, true);
+  placeLight(registry, { locationKey: OVERWORLD_KEY, x: 40, y: 40, kind: 'torch' });
+  assert.equal(getSafetyState(registry, OVERWORLD_KEY, 40, 40, { minute: night }).tier, 'small');
+  assert.equal(getSafetyState(registry, OVERWORLD_KEY, 40, 40, { minute: 12 * 60 }).safe, true);
   // Daytime at an uncovered tile: safe without any cover.
   assert.deepEqual(getSafetyState(registry, OVERWORLD_KEY, 5, 45, { minute: 12 * 60 }), { safe: true, tier: 'none' });
 });

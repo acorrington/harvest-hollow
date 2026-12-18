@@ -628,7 +628,7 @@ export const stardewCommands = {
       const tile = mineTileAt(loc, command.tileX, command.tileY);
       if (tile === MINE_TILES.LADDER_UP_EXIT) {
         // U (115) at the entrance: climb out to the overworld's Mine Entrance Arch landing — the
-        // walkable tile north of the arch (OVERWORLD_LANDMARKS.mineLanding = overworld (34, 91)),
+        // walkable tile north of the arch (OVERWORLD_LANDMARKS.mineLanding = overworld (28, 93)),
         // facing UP the woods trail, away from the arch (the arch's step-on warp is one tile
         // SOUTH of the landing) — the same landing and facing KeyM uses. One atomic warp ({@link
         // warpFarmer}): character-map move, key switch, tile, facing, flag clear, WARPED — the

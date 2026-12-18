@@ -882,7 +882,7 @@ check('highway: the closed Overworld pins the SE Fallen Tree, the MIST roadblock
   const tree = OVERWORLD_LANDMARKS.fallenTree;
   assert.equal(overworld.getObjectAt(tree.x, tree.y)?.kind, 'tree');
   assert.equal(overworld.interactableAt(tree.x, tree.y)?.kind, 'fallenTree');
-  assert.equal(tree.x, 112);
+  assert.equal(tree.x, 79);
   assert.equal(tree.y, 88);
   for (const t of OVERWORLD_LOOP_WARP.triggerTiles) {
     assert.equal(overworld.tileAt(t.x, t.y), TILE_TYPE.MIST, `mist (${t.x},${t.y}) must be MIST`);
@@ -938,8 +938,8 @@ check('highway: open -> closed flips back exactly to the pristine build, idempot
 
 check('highway: the epilogue trigger tiles pin (the SE exit road, and only there)', () => {
   const { x0, x1, y0, y1 } = OVERWORLD_HIGHWAY_EXIT;
-  assert.equal(x0, 113);
-  assert.equal(x1, 114);
+  assert.equal(x0, 80);
+  assert.equal(x1, 81);
   assert.equal(y0, 91);
   assert.equal(y1, 94);
   assert.equal(isHighwayExitTile(x0, y0), true);
@@ -1002,12 +1002,12 @@ check('beacon topology: relit Beacon #2 == the fresh woodsLit build; unlight == 
 check('rail geometry: the watcher stands walkable exactly 8 tiles south of the porch light', () => {
   const overworld = buildHollowWorld().locations.get(OVERWORLD_KEY);
   const porch = OVERWORLD_LANDMARKS.porch;
-  assert.equal(porch.x, 34, 'the porch light tile is legacy Homestead (24,11) + origin (10,8)');
-  assert.equal(porch.y, 19);
+  assert.equal(porch.x, 28, 'the porch light tile is legacy Homestead (24,11) + origin (4,2)');
+  assert.equal(porch.y, 13);
   assert.equal(overworld.tileAt(porch.x, porch.y), TILE_TYPE.PATH); // the porch light tile
-  const watch = { x: porch.x, y: porch.y + 8 }; // (34, 27) — legacy Homestead (24, 19)
-  assert.equal(watch.x, 34);
-  assert.equal(watch.y, 27);
+  const watch = { x: porch.x, y: porch.y + 8 }; // (28, 21) - legacy Homestead (24, 19)
+  assert.equal(watch.x, 28);
+  assert.equal(watch.y, 21);
   assert.equal(overworld.tileAt(watch.x, watch.y), TILE_TYPE.GRASS); // the watcher's pinned tile
   assert.notEqual(overworld.isCollidingPosition(probe(watch.x, watch.y), parkedFarmer()), true, 'the watcher tile must be walkable');
   assert.equal(Math.hypot(watch.x - porch.x, watch.y - porch.y), 8);
@@ -1015,14 +1015,13 @@ check('rail geometry: the watcher stands walkable exactly 8 tiles south of the p
 
 check('rail geometry: the crawler band sits on the far-field soil tiles', () => {
   const overworld = buildHollowWorld().locations.get(OVERWORLD_KEY);
-  // The field is soil from (18,28) to (27,35) on the Overworld (legacy (8,20)-(17,27) + origin);
-  // the crawlers roll onto its southern two rows (34-35) and its corners.
+  // The field is soil from (12,22) to (21,29) on the Overworld (legacy (8,20)-(17,27) + origin);
   const f = OVERWORLD_LANDMARKS.field;
-  assert.equal(f.x0, 18);
-  assert.equal(f.x1, 27);
-  assert.equal(f.y1 - 1, 34);
-  assert.equal(f.y1, 35);
-  for (const [tx, ty] of [[f.x0, f.y1 - 1], [f.x1, f.y1], [20, f.y1 - 1], [f.x0, f.y0], [f.x1, f.y0]]) {
+  assert.equal(f.x0, 12);
+  assert.equal(f.x1, 21);
+  assert.equal(f.y1 - 1, 28);
+  assert.equal(f.y1, 29);
+  for (const [tx, ty] of [[f.x0, f.y1 - 1], [f.x1, f.y1], [14, f.y1 - 1], [f.x0, f.y0], [f.x1, f.y0]]) {
     assert.equal(overworld.tileAt(tx, ty), TILE_TYPE.SOIL, `band tile ${tx},${ty} must be soil`);
   }
 });
