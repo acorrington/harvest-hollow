@@ -896,10 +896,11 @@ check('SAVE_GAME -> mutate -> LOAD_GAME restores money, position, tool and stami
     assert.deepEqual(receipt.summary, {
       date: `Y${session.state.date.year} S${session.state.date.season} D${session.state.date.dayOfMonth}`,
       money: moneyAtSave,
-      // Milestone 5 (Q-1): a fresh run boots at the Crossroads east edge (CROSSROADS_START) and the
-      // farmer never leaves it here, so the slot records the location he actually stands in at save
-      // time — `captureLocation` reads `farmer.currentLocation`, not the farm the world owns.
-      location: 'Crossroads',
+      // Milestone 5/8 (Q-1): a fresh run boots at the SE Crash Site beside the Fallen Tree
+      // (OVERWORLD_START, on the unified Overworld) and the farmer never leaves it here, so the slot
+      // records the location he actually stands in at save time — `captureLocation` reads
+      // `farmer.currentLocation`, not the farm the world owns.
+      location: 'Overworld',
     });
 
     const envelope = saves.load('slot1');
@@ -972,8 +973,8 @@ check('the night rides the save: the lantern bag and placed lights round-trip, s
     night.lantern.fuel = 63.5;
     night.lantern.isOn = true;
     night.lantern.autoOnFiredToday = true;
-    placeLight(night.lightRegistry, { locationKey: 'Homestead', x: 24, y: 11, kind: 'torch' });
-    placeLight(night.lightRegistry, { locationKey: 'Homestead', x: 20, y: 20, kind: 'ward' });
+    placeLight(night.lightRegistry, { locationKey: 'Overworld', x: 34, y: 19, kind: 'torch' });
+    placeLight(night.lightRegistry, { locationKey: 'Overworld', x: 30, y: 26, kind: 'ward' });
     placeLight(night.lightRegistry, { locationKey: 'UndergroundMine7', x: 5, y: 9, kind: 'torch' });
 
     session.dispatch({ type: 'SAVE_GAME', slot: 'night' });
@@ -985,10 +986,10 @@ check('the night rides the save: the lantern bag and placed lights round-trip, s
     assert.deepEqual(payload.state.night.lantern, { fuel: 63.5, isOn: true, autoOnFiredToday: true });
     assert.deepEqual(
       payload.state.night.placedLights.map((r) => `${r.locationKey}|${r.kind}`).sort(),
-      ['Homestead|torch', 'Homestead|ward', 'UndergroundMine7|torch'],
+      ['Overworld|torch', 'Overworld|ward', 'UndergroundMine7|torch'],
     );
-    const torchRow = payload.state.night.placedLights.find((r) => r.kind === 'torch' && r.locationKey === 'Homestead');
-    assert.deepEqual(torchRow, { locationKey: 'Homestead', x: 24, y: 11, kind: 'torch', nightsLeft: 2 });
+    const torchRow = payload.state.night.placedLights.find((r) => r.kind === 'torch' && r.locationKey === 'Overworld');
+    assert.deepEqual(torchRow, { locationKey: 'Overworld', x: 34, y: 19, kind: 'torch', nightsLeft: 2 });
 
     // ---- mutate everything, then load it back --------------------------------
     night.lantern.fuel = 3;
@@ -1007,13 +1008,13 @@ check('the night rides the save: the lantern bag and placed lights round-trip, s
     );
 
     // The placed rows swap in: the live extra torch is gone, the shaft torch never survives, the
-    // two Homestead rows land with their nights.
+    // two Overworld rows land with their nights.
     const lights = night.lightRegistry.lights;
-    assert.equal(lights.filter((l) => l.placed).length, 2, 'only the two Homestead rows survive the load');
+    assert.equal(lights.filter((l) => l.placed).length, 2, 'only the two Overworld rows survive the load');
     assert.ok(!lights.some((l) => /^UndergroundMine\d+$/.test(l.locationKey)), 'the shaft torch never survives');
     assert.ok(!lights.some((l) => l.locationKey === 'Farm' && l.kind === 'torch'), 'the live extra torch is replaced');
-    const homesteadTorch = lights.find((l) => l.locationKey === 'Homestead' && l.kind === 'torch');
-    assert.equal(homesteadTorch?.nightsLeft, 2, 'the torch keeps its two nights');
+    const overworldTorch = lights.find((l) => l.locationKey === 'Overworld' && l.kind === 'torch');
+    assert.equal(overworldTorch?.nightsLeft, 2, 'the torch keeps its two nights');
 
     // The two static lights re-seeded by the shell are untouched — never duplicated by the import
     // (the M5 Beacons boot dark, so they add no static row to this fresh-run save).
@@ -1095,10 +1096,11 @@ check('perk lamps rebuild off the restored errand bag: a load re-seeds exactly w
     assert.equal(furniture().length, 5, 'the load re-seeds 2 statics + the 3 roadside lamps');
     assert.equal(new Set(furniture().map((l) => l.id)).size, 5, 'no lamp duplicated');
     // The perk lamps land at their pinned spots — a kind count would not do: one of the two
-    // statics is itself the Crossroads streetlamp, so streetlamps total four (1 static + 3 perk).
+    // statics is itself the Overworld town streetlamp, so streetlamps total four (1 static + 3 perk).
+    // Milestone 8: the three lamps live on the unified Overworld at (52,26), (56,24), (69,49).
     const ids = new Set(furniture().map((l) => l.id));
     assert.ok(
-      ids.has('Homestead|streetlamp|42|18') && ids.has('Homestead|streetlamp|46|16') && ids.has('Crossroads|streetlamp|3|17'),
+      ids.has('Overworld|streetlamp|52|26') && ids.has('Overworld|streetlamp|56|24') && ids.has('Overworld|streetlamp|69|49'),
       'the three perk lamps land at their pinned spots',
     );
 
@@ -1240,9 +1242,9 @@ check('the validate gate through the game: a foreign payload is refused before a
     expectSaveCode(() => session.importSnapshot({ ...envelope.payload, version: NaN }), 'VALIDATION_FAILED');
     expectSaveCode(() => session.importSnapshot({ ...envelope.payload, version: 1.5 }), 'VALIDATION_FAILED');
     assert.equal(player.money, moneyBefore, 'a rejected load must not touch the wallet');
-    // Milestone 5 boot is the Crossroads (CROSSROADS_START), so "no warp" means the active key is
+    // Milestone 5/8 boot is the Overworld (OVERWORLD_START), so "no warp" means the active key is
     // still where it booted.
-    assert.equal(session.activeLocationKey, 'Crossroads', 'a rejected load must not warp anyone');
+    assert.equal(session.activeLocationKey, 'Overworld', 'a rejected load must not warp anyone');
 
     engine.destroy();
   } finally {

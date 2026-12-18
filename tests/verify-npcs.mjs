@@ -99,6 +99,7 @@ import {
   pinnedObjective,
   faintPenalty,
 } from '../js/errands/ErrandManager.js';
+import { OVERWORLD_KEY, OVERWORLD_ORIGINS, OVERWORLD_PERK_LIGHTS } from '../js/world/overworld.js';
 import {
   ERRANDS,
   ERRAND_IDS,
@@ -170,8 +171,9 @@ check('every townsfolk has three routine anchors with a location and a tile', ()
       assert.equal(Number.isInteger(anchor.tile.x), true, `${id}.${state}: tile.x must be an integer`);
       assert.equal(Number.isInteger(anchor.tile.y), true, `${id}.${state}: tile.y must be an integer`);
     }
-    // The errand anchor is always out at the Crossroads; work/indoor are at the home building.
-    assert.equal(routine.errand.location, 'Crossroads', `${id}: the midday anchor is the Crossroads`);
+    // The errand anchor is always out on the unified Overworld's town cluster (Milestone 8); the
+    // work/indoor anchors are at the home building.
+    assert.equal(routine.errand.location, OVERWORLD_KEY, `${id}: the midday anchor is the Overworld`);
     assert.equal(routine.work.location, TOWNSFOLK[id].home, `${id}: the work anchor is the home`);
     assert.equal(routine.indoor.location, TOWNSFOLK[id].home, `${id}: the indoor anchor is the home`);
   }
@@ -273,8 +275,11 @@ check('routineAt: hands back the matching anchor for the state at a minute', () 
 
   const noon = routineAt(gideon, 800);
   assert.equal(noon.state, 'errand');
-  assert.equal(noon.location, 'Crossroads');
-  assert.deepEqual(noon.tile, { x: 15, y: 15 });
+  assert.equal(noon.location, OVERWORLD_KEY);
+  assert.deepEqual(noon.tile, {
+    x: OVERWORLD_ORIGINS.crossroads.x + 15,
+    y: OVERWORLD_ORIGINS.crossroads.y + 15,
+  });
 
   const night = routineAt(gideon, 1200);
   assert.equal(night.state, 'indoor');
@@ -383,7 +388,7 @@ check('createStardewState seeds four townsfolk flags and a fresh errand bag', ()
 });
 
 check('the serializer round-trips npcs and errands through a farmer-less session', () => {
-  assert.equal(SAVE_GAME_VERSION, 5, 'the save schema must be at v5 (M5: beacons, lantern, progression)');
+  assert.equal(SAVE_GAME_VERSION, 6, 'the save schema must be at v6 (M8: unified overworld)');
   assert.equal(SAVE_GAME_TAG, 'harvest-hollow');
 
   const source = new GameSession({ ruleset: stardewDemoRuleset });
@@ -610,7 +615,11 @@ check('hasPerk / perkLights: the Roadside Lamps perk seeds three lamps, and only
   assert.equal(lamps.length, 3, 'three permanent streetlamps');
   assert.deepEqual(
     lamps.map((l) => [l.key, l.x, l.y, l.radius]),
-    [['Homestead', 42, 18, 7.0], ['Homestead', 46, 16, 7.0], ['Crossroads', 3, 17, 7.0]],
+    OVERWORLD_PERK_LIGHTS.map((l) => [l.key, l.x, l.y, l.radius]),
+  );
+  assert.deepEqual(
+    lamps.map((l) => [l.key, l.x, l.y, l.radius]),
+    [[OVERWORLD_KEY, 52, 26, 7.0], [OVERWORLD_KEY, 56, 24, 7.0], [OVERWORLD_KEY, 69, 49, 7.0]],
   );
   // A different perk does not light the lamps.
   assert.equal(hasPerk(createErrandState(), 'lateNightKitchen'), false);

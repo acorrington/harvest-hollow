@@ -1215,30 +1215,30 @@ check('the demo farm boots, renders and plays a whole day headlessly', () => {
       false,
       'the farmer must be driven through the location, not registered directly',
     );
-    // Milestone 5 boot: the session opens at the Crossroads east edge — 6:00 AM beside the Fallen
-    // Tree, where Vance finds the farmer (beat 1) — not the Homestead porch. The boot `WARP_LOCATION`
-    // moved the farmer into the Crossroads' character map and spliced the stale farm membership out,
-    // so he belongs to exactly one location. The farm stays registered for the serializer's
-    // persistence contract but no longer holds him.
-    const crossroads = session.locations.get('Crossroads');
-    assert.ok(crossroads, 'the session must register the Crossroads under key "Crossroads"');
-    assert.equal(session.activeLocationKey, 'Crossroads', 'the game must boot at the Crossroads');
-    assert.equal(crossroads.characters.includes(player), true, 'the boot warp never moved the farmer into the Crossroads');
+    // Milestone 5/8 boot: the session opens at the unified Overworld's SE Crash Site beside the
+    // Fallen Tree (`OVERWORLD_START`, 113,87) — 6:00 AM, where Vance finds the farmer (beat 1) —
+    // not the porch. The boot `WARP_LOCATION` moved the farmer into the Overworld's character map
+    // and spliced the stale farm membership out, so he belongs to exactly one location. The farm
+    // stays registered for the serializer's persistence contract but no longer holds him.
+    const overworld = session.locations.get('Overworld');
+    assert.ok(overworld, 'the session must register the unified Overworld under key "Overworld"');
+    assert.equal(session.activeLocationKey, 'Overworld', 'the game must boot on the Overworld');
+    assert.equal(overworld.characters.includes(player), true, 'the boot warp never moved the farmer onto the Overworld');
     assert.equal(world.characters.includes(player), false, 'the farm must drop the farmer on the boot warp');
     assert.equal(
       engine.drawLayers.includes(player),
       false,
       'the farmer must not have its own draw layer any more',
     );
-    // `CROSSROADS_START` faces the farmer east (`FACING.RIGHT`), down the road toward the tree line.
-    assert.equal(player.facingDirection, mainModule.FACING.RIGHT);
+    // `OVERWORLD_START` faces the farmer down (`FACING.DOWN`) toward the Fallen Tree roadblock.
+    assert.equal(player.facingDirection, mainModule.FACING.DOWN);
     // Phase 11.0: the sim runs at the source's own 64 px tiles, so the landing numbers are the
-    // source's: `centerOnTile(39, 16)` — `CROSSROADS_START` — puts the 48x32 box (Character.cs
+    // source's: `centerOnTile(113, 87)` — `OVERWORLD_START` — puts the 48x32 box (Character.cs
     // L1355) centred on the tile: `position` is the tile origin, the bounding box sits at its (8, 16).
-    assert.deepEqual(player.position, { x: 2496, y: 1024 }, 'the boot should centre the box on tile 39,16');
-    assert.deepEqual(player.getBoundingBox(), { x: 2504, y: 1040, width: 48, height: 32 });
-    assert.deepEqual(player.tile, { x: 39, y: 16 });
-    assert.deepEqual(player.feetTile(), { tx: 39, ty: 16 });
+    assert.deepEqual(player.position, { x: 7232, y: 5568 }, 'the boot should centre the box on tile 113,87');
+    assert.deepEqual(player.getBoundingBox(), { x: 7240, y: 5584, width: 48, height: 32 });
+    assert.deepEqual(player.tile, { x: 113, y: 87 });
+    assert.deepEqual(player.feetTile(), { tx: 113, ty: 87 });
     assert.equal(player.isMoving(), false, 'a spawned farmer should not be mid-step');
 
     // Milestone 5: a fresh run boots EMPTY-HANDED — the five starter tools are the porch chest's
@@ -1678,9 +1678,11 @@ check('the demo farm boots, renders and plays a whole day headlessly', () => {
     // covering the parent and the visible world — `world.viewport`, the culling window the location draws
     // against — is what grows and shrinks.
     //
-    // Milestone 7 replaced "zoom = fit" with a tiles-across policy clamped to 24-64 CSS px per 16 px
-    // tile (k 1.5-4). Stub parent is 2560x1440: the tile budget asks for k 6.67, the legibility ceiling
-    // stops it at k 4, so the default view is 40 tiles across (2560 sim px), not the authored 1280.
+    // Milestone 7 replaced "zoom = fit" with a tiles-across policy; Milestone 8 retuned it to the
+    // closer camera: 16 across / 8 tall, k clamped to [2, 8] (32-128 CSS px per 16 px tile) with a
+    // viewport-relative zoom-out floor (auto * 0.65). Stub parent is 2560x1440: the tile budget asks
+    // for k 10 (2560/(16*16)), the ceiling stops it at k 8, so the default view is 20 tiles across
+    // (1280 sim px wide, 720 tall) — the authored 1280x720 shape, at 8x art scale.
     const view = engine.view;
     // Enough of a context for `beginHud`, which saves, pins an absolute transform and hands back the area.
     const hudTransforms = [];
@@ -1691,16 +1693,18 @@ check('the demo farm boots, renders and plays a whole day headlessly', () => {
     };
     const K_MIN = viewPolicyModule.K_MIN;
     const K_MAX = viewPolicyModule.K_MAX;
-    assert.ok(Math.abs(view.scale - K_MAX) < 1e-6, `a 2560x1440 window is capped at the 64px ceiling (k 4), got ${view.scale}`);
+    const viewShape = { cssWidth: 2560, cssHeight: 1440, deviceClass: 'fine' };
+    const floorK = viewPolicyModule.zoomFloorFor(viewShape);
+    assert.ok(Math.abs(view.scale - K_MAX) < 1e-6, `a 2560x1440 window is capped at the 128px ceiling (k 8), got ${view.scale}`);
     assert.ok(
       Math.abs(view.cssWidth - 2560) < 1 && Math.abs(view.cssHeight - 1440) < 1,
       `the canvas must cover its parent before zooming (${view.cssWidth}x${view.cssHeight})`,
     );
     const defaultView = { width: world.viewport.width, height: world.viewport.height };
-    // The viewport is handed over in sim px: 40 tiles at 64 sim px each is 2560 x 1440 sim px.
+    // The viewport is handed over in sim px: 20 tiles at 64 sim px each is 1280 x 720 sim px.
     assert.deepEqual(
       defaultView,
-      { width: 2560, height: 1440 },
+      { width: 1280, height: 720 },
       'unexpected default visible world',
     );
 
@@ -1770,8 +1774,10 @@ check('the demo farm boots, renders and plays a whole day headlessly', () => {
       drive(engine, 1);
     }
     const minZoom = view.scale;
-    // `K_MIN` in the view policy: the 24 px/tile legibility floor.
-    assert.ok(Math.abs(minZoom - K_MIN) < 1e-6, `zoom-out floor is k ${minZoom.toFixed(2)}, expected k ${K_MIN}`);
+    // `zoomFloorFor` in the view policy: the viewport-relative floor (auto * 0.65 = 5.2 here) —
+    // k can never fall below it (nor below the absolute K_MIN = 2 legibility floor).
+    assert.ok(Math.abs(minZoom - floorK) < 1e-6, `zoom-out floor is k ${minZoom.toFixed(2)}, expected k ${floorK}`);
+    assert.ok(floorK > K_MIN, 'on a big window the viewport-relative floor is the binding one');
     assert.ok(
       Math.abs(view.cssWidth - 2560) < 1 && Math.abs(view.cssHeight - 1440) < 1,
       'and it still fills the parent at the floor',
@@ -1949,8 +1955,7 @@ check('the mine entrance warps both ways and renders its full viewport headlessl
     const { world, player, session } = game;
     const mine = session.locations.get('Mine');
     assert.ok(mine, 'the session must register the mine entrance under key "Mine"');
-    const homestead = session.locations.get('Homestead');
-    const crossroads = session.locations.get('Crossroads');
+    const overworld = session.locations.get('Overworld');
 
     const engineErrors = [];
     engine.on('error', ({ where, error }) => engineErrors.push(`${where}: ${error && error.message}`));
@@ -1966,9 +1971,9 @@ check('the mine entrance warps both ways and renders its full viewport headlessl
     drive(engine, 2);
     assert.ok(engine.ticks > 0, 'the farm stayed frozen after the card lifted');
 
-    // ---- Crossroads -> Mine: the M toggle walks in -------------------------------
+    // ---- Overworld -> Mine: the M toggle walks in -------------------------------
     //
-    // Milestone 5: the game boots at the Crossroads, and the M toggle is one atomic WARP_LOCATION
+    // Milestone 5/8: the game boots on the Overworld, and the M toggle is one atomic WARP_LOCATION
     // from any non-mine location into the Mine entrance's open tile (14, 3) facing DOWN —
     // `MINE_LOBBY_LANDING`. The toggle is a raw hotkey listener, so it fires on the keydown with no
     // frame to drive.
@@ -1976,7 +1981,7 @@ check('the mine entrance warps both ways and renders its full viewport headlessl
     keys.up('KeyM');
     assert.equal(session.activeLocationKey, 'Mine', 'the M toggle never warped onto the mine');
     assert.equal(mine.characters.includes(player), true, 'the warp must move the farmer into the mine');
-    assert.equal(crossroads.characters.includes(player), false, 'the Crossroads must drop the farmer on the warp');
+    assert.equal(overworld.characters.includes(player), false, 'the Overworld must drop the farmer on the warp');
     assert.deepEqual(player.position, { x: 896, y: 192 }, 'arrival centres the box on tile (14, 3)');
     assert.deepEqual(player.tile, { x: 14, y: 3 }, 'the farmer must stand on the arrival tile');
     assert.equal(player.facingDirection, mainModule.FACING.DOWN, 'the arrival faces the farmer down (explicit int facing)');
@@ -2021,21 +2026,22 @@ check('the mine entrance warps both ways and renders its full viewport headlessl
       'the engine draw seam never routed the mine tiles into the world buffer',
     );
 
-    // ---- Mine -> Homestead: the M toggle climbs out -----------------------------
+    // ---- Mine -> Overworld: the M toggle climbs out ----------------------------
     //
-    // From the entrance hall, KeyM climbs out to the Homestead's north trail and lands one tile
-    // inside the ring opening (23, 1) facing back down the trail (game.js L817-821). The toggle is
-    // a raw hotkey listener, so it fires on the keydown with no frame to drive; the leg is one
-    // atomic WARP_LOCATION (Game1.cs L9694-9721 warpCharacter): character-map move, key switch,
-    // tile, facing.
+    // From the entrance hall, KeyM climbs out to the Overworld's Mine Entrance Arch landing — the
+    // walkable tile directly north of the arch (34, 91), never the arch's own step-on warp tile —
+    // facing back down the trail (game.js KeyM). The toggle is a raw hotkey listener, so it fires
+    // on the keydown with no frame to drive; the leg is one atomic WARP_LOCATION (Game1.cs
+    // L9694-9721 warpCharacter): character-map move, key switch, tile, facing.
     keys.down('KeyM');
     keys.up('KeyM');
-    assert.equal(session.activeLocationKey, 'Homestead', 'the M toggle never climbed back out of the mine');
-    assert.equal(homestead.characters.includes(player), true, 'the return warp must move the farmer back to the Homestead');
+    assert.equal(session.activeLocationKey, 'Overworld', 'the M toggle never climbed back out of the mine');
+    assert.equal(overworld.characters.includes(player), true, 'the return warp must move the farmer back to the Overworld');
     assert.equal(mine.characters.includes(player), false, 'the mine must drop the farmer on the return');
-    assert.deepEqual(player.position, { x: 23 * 64, y: 1 * 64 }, 'the return lands inside the north ring opening');
-    assert.deepEqual(player.tile, { x: 23, y: 1 }, 'the farmer stands one tile inside the ring opening');
-    assert.equal(player.facingDirection, mainModule.FACING.DOWN, 'the return warp faces the farmer down the trail');
+    assert.deepEqual(player.position, { x: 34 * 64, y: 91 * 64 }, 'the return lands north of the Mine Entrance Arch');
+    assert.deepEqual(player.tile, { x: 34, y: 91 }, 'the farmer stands one tile north of the arch');
+    assert.equal(player.facingDirection, mainModule.FACING.UP, 'the return warp faces the farmer up the trail, away from the arch');
+    assert.equal(overworld.warpAt(player.tilePoint.x, player.tilePoint.y), null, 'the mine landing is never the arch warp tile');
 
     assert.deepEqual(engineErrors, [], `engine errors: ${engineErrors.join('; ')}`);
 
@@ -2760,7 +2766,7 @@ check('the night session: the 18:00 curfew locks the town doors, bypassCurfew re
 
     // The farmhouse is never locked, and neither are the outdoor zones or the Mine.
     assert.equal(session.dispatch({ type: 'WARP_LOCATION', key: 'Farmhouse', x: 7, y: 8 }), true, 'the farmhouse door stays open past curfew');
-    assert.equal(session.dispatch({ type: 'WARP_LOCATION', key: 'DeepWoods', x: 5, y: 5 }), true, 'the outdoors never lock');
+    assert.equal(session.dispatch({ type: 'WARP_LOCATION', key: 'Overworld', x: 34, y: 19 }), true, 'the outdoors never lock');
     assert.equal(session.dispatch({ type: 'WARP_LOCATION', key: 'Mine', x: 14, y: 3 }), true, 'the Mine never locks');
 
     // bypassCurfew: the serializer's load-time re-dispatch walks through a locked door.
@@ -2777,18 +2783,18 @@ check('the night session: the 18:00 curfew locks the town doors, bypassCurfew re
     night.lantern.isOn = true;
     night.lantern.autoOnFiredToday = true;
     const fuelAtRollover = night.lantern.fuel;
-    placeLight(night.lightRegistry, { locationKey: 'Homestead', x: 24, y: 11, kind: 'torch' });
-    placeLight(night.lightRegistry, { locationKey: 'Homestead', x: 20, y: 20, kind: 'ward' });
+    placeLight(night.lightRegistry, { locationKey: 'Overworld', x: 34, y: 19, kind: 'torch' });
+    placeLight(night.lightRegistry, { locationKey: 'Overworld', x: 30, y: 26, kind: 'ward' });
     placeLight(night.lightRegistry, { locationKey: 'UndergroundMine3', x: 2, y: 2, kind: 'torch' });
 
     session.dispatch({ type: 'ADVANCE_DAY' });
 
-    // The Homestead torch aged exactly one night; the ward is untouched; the shaft torch went with
+    // The Overworld torch aged exactly one night; the ward is untouched; the shaft torch went with
     // the shaft; the auto-light latch cleared for tomorrow. The fuel is NOT consumed by the rollover
     // — it burns with elapsed minutes, not with the day.
-    const homesteadTorches = night.lightRegistry.lights.filter((l) => l.locationKey === 'Homestead' && l.kind === 'torch');
-    assert.equal(homesteadTorches.length, 1, 'the aged torch stays');
-    assert.equal(homesteadTorches[0].nightsLeft, 1, 'the torch aged exactly one night');
+    const overworldTorches = night.lightRegistry.lights.filter((l) => l.locationKey === 'Overworld' && l.kind === 'torch');
+    assert.equal(overworldTorches.length, 1, 'the aged torch stays');
+    assert.equal(overworldTorches[0].nightsLeft, 1, 'the torch aged exactly one night');
     assert.ok(night.lightRegistry.lights.some((l) => l.kind === 'ward'), 'the ward survives the night');
     assert.ok(!night.lightRegistry.lights.some((l) => /^UndergroundMine\d+$/.test(l.locationKey)), 'shaft lights prune on the day roll');
     assert.equal(night.lantern.autoOnFiredToday, false, 'the auto-light latch cleared for tomorrow');
@@ -2796,6 +2802,53 @@ check('the night session: the 18:00 curfew locks the town doors, bypassCurfew re
     // must not burn through the new day — `tickLantern` spends fuel every tick it is lit.
     assert.equal(night.lantern.isOn, false, 'the rollover snuffs a still-lit lantern');
     assert.equal(night.lantern.fuel, fuelAtRollover, 'the rollover does not burn fuel');
+  } finally {
+    doc.getElementById = savedGetElementById;
+    doc.documentElement = savedDocumentElement;
+  }
+});
+
+check('Milestone 8: Night 2+ raids spawn in a 10-24 tile ring around the farmer on the unified Overworld', () => {
+  const canvas = makeCanvas({ parentWidth: 2560, parentHeight: 1440 });
+  const savedGetElementById = doc.getElementById;
+  const savedDocumentElement = doc.documentElement;
+  doc.getElementById = (id) => (id === 'game' ? canvas : null);
+  doc.documentElement = { setAttribute() {}, dataset: {} };
+  try {
+    const game = mainModule.startGame({ canvas });
+    const engine = game.engine;
+    const { world, player, session } = game;
+    engine.stop();
+    own(engine);
+    engine.start();
+    keys.down('Enter');
+    keys.up('Enter');
+    drive(engine, 2);
+    assert.equal(session.activeLocationKey, 'Overworld');
+    const loc = session.activeLocation;
+    // Day 3, intro closed, no beacon lit: the standard outdoor raid is allowed on the Overworld.
+    session.state.daysPlayed = 3;
+    session.state.progression.day1IntroDone = true;
+    session.state.beacons = { homestead: false, woods: false, mine: false };
+    // Force the dusk -> night phase edge: one tick at dusk, then the tick that crosses nightfall.
+    world.clock = hollowClockModule.NIGHTFALL_MINUTE - 1;
+    drive(engine, 1);
+    world.clock = hollowClockModule.NIGHTFALL_MINUTE;
+    drive(engine, 1);
+
+    const raid = loc.characters.filter((c) => c.isMonster === true && c.outdoorRaid === true);
+    assert.ok(raid.length >= 1, `expected the Night 2+ raid to spawn, got ${raid.length} monsters`);
+    assert.ok(raid.length <= 3, 'the raid is capped at three');
+    const px = player.tilePoint.x;
+    const py = player.tilePoint.y;
+    for (const monster of raid) {
+      const tx = monster.tilePoint.x;
+      const ty = monster.tilePoint.y;
+      const dist = Math.hypot(tx - px, ty - py);
+      assert.ok(dist >= 9.4, `raid monster at (${tx},${ty}) is ${dist.toFixed(1)} tiles away — inside the 10-tile ring`);
+      assert.ok(dist <= 24.6, `raid monster at (${tx},${ty}) is ${dist.toFixed(1)} tiles away — beyond the 24-tile ring`);
+      assert.ok(tx >= 0 && ty >= 0 && tx < loc.width && ty < loc.height, 'raid monster stays on the map');
+    }
   } finally {
     doc.getElementById = savedGetElementById;
     doc.documentElement = savedDocumentElement;

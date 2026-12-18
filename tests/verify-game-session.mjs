@@ -40,6 +40,7 @@ import { FACING } from '../js/characters/Character.js';
 import { Pickaxe } from '../js/tools/Pickaxe.js';
 import { UPGRADE_TIER } from '../js/tools/Tool.js';
 import { ELEVATOR_CHECKPOINTS, getUnlockedElevatorFloors } from '../js/locations/mineElevator.js';
+import { OVERWORLD_KEY, OVERWORLD_LANDMARKS } from '../js/world/overworld.js';
 
 const results = [];
 function check(name, fn) {
@@ -727,26 +728,29 @@ check('CHECK_ACTION exit switches to the Mine even with no farmer (warp skipped,
   assert.ok(events.some((e) => e.type === 'LOCATION_SWITCHED' && e.key === 'Mine'));
 });
 
-check('CHECK_ACTION on the entrance ladder-up (115) climbs out to the Homestead trail, not the old farm', () => {
+check('CHECK_ACTION on the entrance ladder-up (115) climbs out to the Overworld mine landing, not the old farm', () => {
   resetStatics();
   const farmer = new Farmer({ tileSize: 64, stamina: 270, collides: () => false });
   const { session } = makeHostSession(farmer);
-  // The milestone-1 hollow world replaced the old farm as the mine's home: the entrance exit lands
-  // where KeyM's mine-toggle lands (game.js), not on `farm.mineEntranceTile` — warping there would
-  // strand the farmer on the pre-hollow map no hollow warp reaches.
-  const homestead = new GameLocation('', 'Homestead');
-  homestead.setMap(createStubMap({ width: 64, height: 64 }));
-  session.locations.set('Homestead', homestead);
+  // The hollow world's unified overworld is the mine's home: the entrance exit lands on the
+  // walkable tile north of the Mine Entrance Arch (`OVERWORLD_LANDMARKS.mineLanding`, overworld
+  // (34, 91) — never on the arch's own step-on warp tile), the same tile KeyM's mine-toggle lifts
+  // to (game.js).
+  const overworld = new GameLocation('', 'Overworld');
+  overworld.setMap(createStubMap({ width: 64, height: 64 }));
+  session.locations.set(OVERWORLD_KEY, overworld);
   // The entrance hall's U sits at (14, 2) (`MINE_ENTRANCE`), (14, 3) is the standard arrival tile.
   session.dispatch({ type: 'WARP_LOCATION', key: 'Mine', x: 14, y: 3 });
   session.dispatch({ type: 'CHECK_ACTION', tileX: 14, tileY: 2 });
-  assert.equal(session.activeLocationKey, 'Homestead');
-  assert.equal(session.activeLocation, homestead);
-  assert.equal(farmer.position.x, 23 * 64); // the trail one tile inside the north ring opening (23, 0)
-  assert.equal(farmer.position.y, 1 * 64);
-  assert.equal(farmer.facingDirection, FACING.DOWN); // back down the trail, away from the mine mouth
+  assert.equal(session.activeLocationKey, OVERWORLD_KEY);
+  assert.equal(session.activeLocation, overworld);
+  assert.equal(farmer.position.x, OVERWORLD_LANDMARKS.mineLanding.x * 64);
+  assert.equal(farmer.position.y, OVERWORLD_LANDMARKS.mineLanding.y * 64);
+  assert.equal(OVERWORLD_LANDMARKS.mineLanding.x, 34);
+  assert.equal(OVERWORLD_LANDMARKS.mineLanding.y, 91);
+  assert.equal(farmer.facingDirection, FACING.UP); // up the woods trail, away from the arch (the arch warp is south)
   const events = session.drainEvents();
-  assert.ok(events.some((e) => e.type === 'WARPED' && e.key === 'Homestead'));
+  assert.ok(events.some((e) => e.type === 'WARPED' && e.key === OVERWORLD_KEY));
 });
 
 // ---------------------------------------------------------------------------

@@ -7,7 +7,7 @@
  *
  * The four Day-1 beats (the spec's own):
  *
- *   beat1  6:00 AM   the Crossroads east edge — the fallen tree, Vance's greeting, the Personal
+ *   beat1  6:00 AM   the SE Crash Site - the fallen tree, Vance's greeting, the Personal
  *                    Lantern + Homestead key hand-off. Completed by the shell when Vance is met
  *                    AND the fallen tree has been inspected.
  *   beat2  ~7:00 AM  the fog walks the player to the Homestead west edge — the porch chest
@@ -47,7 +47,7 @@
 export const BEATS = Object.freeze([
   Object.freeze({
     id: 'beat1',
-    objective: 'The highway is down. Find Vance at the Crossroads east edge — past the fallen tree.',
+    objective: 'The highway is down. Find Vance at the Crash Site - past the fallen tree.',
   }),
   Object.freeze({
     id: 'beat2',

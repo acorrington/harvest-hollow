@@ -1,11 +1,13 @@
 /**
- * hollowWorld.js — Milestone 1's walkable topology: four outdoor zones, five enterable interiors
- * and the highway loop warp, built as procedural tile/building stubs.
+ * hollowWorld.js — Milestone 8's unified overworld and interiors: the ONE continuous 120 x 96
+ * `Overworld` location (built from the three legacy zone layouts by origin translation, plus the
+ * NW -> SE highway, trails, ponds, landmarks, Mine Entrance Arch and SE Crash Site) and the five
+ * warp-connected interiors (Farmhouse, Forge, Apothecary, Diner, Watchtower).
  *
  * Host-side module (the audit treats `src/games/` as host-side) and deliberately Node-safe: nothing
  * at module level touches the DOM, and the terrain bake ({@link HollowLocation#bakeTerrain}) is
  * guarded on `document` — the same contract `ruleset/stubMap.js` keeps, which is what lets
- * `tests/verify-hollow-world.mjs` build the whole world headless.
+ * `tests/verify-hollow-world.mjs` and `verify-milestone8.mjs` build the whole world headless.
  *
  * The shapes mirror the farm exactly, so the ported collision code reads them the way it reads
  * everything else:
@@ -24,25 +26,33 @@
  *     `WATER_TILE` carries both, so a wall never becomes a watering-can refill source
  *     ({@link GameLocation#canRefillWateringCanOnTile} L2299-2303 reads the property directly).
  *     Out of bounds gets the impassable tile on purpose — `isCollidingPosition` does NOT stop a
- *     character leaving the map (L2502-2513 returns false), so every zone frames itself with a solid
- *     ring of WALL tiles, carved only at its warp openings (DOOR tiles).
+ *     character leaving the map (L2502-2513 returns false), so the overworld frames itself with a
+ *     solid ring of WALL tiles around the whole 120x96 boundary.
  *   - {@link HollowLocation} is a `GameLocation` with a `Uint8Array` tile grid, an interactable
  *     table (doors, beacons, the fallen tree, interior props) and a step-on warp table. It inherits
  *     `update` (L2752), so the engine's rebound farm tick drives the farmer here exactly like the
  *     farm and the mine.
  *
+ * The coordinate vocabulary lives in `js/world/overworld.js`: `OVERWORLD_KEY`, the origin constants
+ * (`OVERWORLD_ORIGINS`), `OVERWORLD_LANDMARKS`, the static/beacon light coordinates, the Loop Warp
+ * table and `isHighwayExitTile`. The shell re-exports the names the rest of the shell/tests speak
+ * (`HOLLOW_STATIC_LIGHTS`, `HOLLOW_BEACON_LIGHTS`, `PORCH_LANDING`, `HOLLOW_LOOP_LANDING`, ...).
+ *
  * The warp vocabulary: a warp is a tile the farmer steps onto (or interacts with from beside).
  * `buildHollowWorld()` returns the registered locations plus the landing constants the shell
- * needs — {@link HOLLOW_START} (boot / warp-home), {@link CROSSROADS_START} (the Milestone-5
- * fresh-run spawn at the Crossroads east edge) and {@link HOLLOW_LOOP_LANDING} (the highway
- * loop's no-exit arrival on the Homestead's west side). Milestone 5 derives two zone topologies
- * from the beacons bag: `buildHollowWorld({ highwayOpen, woodsLit })` clears the Crossroads
- * roadblock and lifts the Deep Woods glade fog; {@link applyBeaconRelight} and {@link applyHighwayState} apply the same
- * changes in place the moment a relight (or a reset / load) lands.
+ * needs — {@link OVERWORLD_START} (the fresh-run spawn at the SE Crash Site, beside the Fallen
+ * Tree), {@link OVERWORLD_LOOP_LANDING} (the Loop Warp's NW highway entrance arrival),
+ * {@link OVERWORLD_PORCH_LANDING} (every sleep/pass-out wake), and the five interiors' exit
+ * landings. Milestone 5/8 derive the topology from the beacons bag: `buildHollowWorld({
+ * highwayOpen, woodsLit })` clears the SE roadblock and lifts the Deep Woods glade fog;
+ * {@link applyBeaconRelight} and {@link applyHighwayState} apply the same changes in place the
+ * moment a relight (or a reset / load) lands.
  *
- * Persistence note: only the Farm world and the Mine are restored from a save (serializer.js);
- * the hollow zones are deterministic and rebuilt at boot, so a save taken inside one warps the
- * farmer back onto the rebuilt tile, which is always walkable.
+ * Persistence note: the Farm world, the Mine, the unified overworld's dynamic terrain features
+ * (`locations.Overworld.terrainFeatures`, v6) and the placed lights are restored from a save
+ * (serializer.js); the overworld's static layout is deterministic and rebuilt at boot, and a v5
+ * save's legacy zone coordinates are migrated onto the overworld by origin offsets
+ * (`js/world/overworldMigration.js`).
  */
 import { GameLocation, LAYER } from '../../../js/locations/GameLocation.js';
 import { FACING } from '../../../js/characters/Character.js';
@@ -50,6 +60,13 @@ import { makeRandom } from '../../../engine/math.js';
 import {
   SIM_TILE, ART_TILE, TILE_TYPE, COLORS, WATER_TILE, WALL_TILE, DIGGABLE_TILE,
 } from '../constants.js';
+import {
+  OVERWORLD_KEY, OVERWORLD_WIDTH, OVERWORLD_HEIGHT, OVERWORLD_ORIGINS, OVERWORLD_LANDMARKS,
+  OVERWORLD_START, OVERWORLD_PORCH_LANDING, OVERWORLD_LOOP_WARP, OVERWORLD_LOOP_LANDING,
+  OVERWORLD_STATIC_LIGHTS, OVERWORLD_BEACON_LIGHTS, OVERWORLD_HIGHWAY_EXIT,
+  OVERWORLD_MOON_BLOOM_FORAGE_SPOTS, OVERWORLD_GHOST_CAP_FORAGE_SPOTS, OVERWORLD_DEEP_GHOST_CAP_FORAGE_SPOTS,
+  isHighwayExitTile, overworldRegionAt, gladeBorderTiles, legacyToOverworldTile,
+} from '../../../js/world/overworld.js';
 
 /**
  * @typedef {Object} HollowPropSpec
@@ -488,132 +505,54 @@ class HollowLocation extends GameLocation {
 }
 
 // ---------------------------------------------------------------------------
-// The zone builders
+// Milestone 8: the unified overworld (120 x 96) + the five interiors
+//
+// The three legacy zone LAYOUTS (Homestead 48x36, Crossroads 44x32, DeepWoods 52x40) are still
+// authored in their own legacy coordinates below — their builders are the Milestone 1-5 geometry
+// unchanged — and `stampZone` translates them onto the unified overworld by the origin constants
+// in `js/world/overworld.js` (pure offset: overworld = legacy + origin). The connecting highway,
+// trails, ponds, lake, landmark props, forest scatter, the SE Crash Site roadblock, the NW loop
+// landing and the Mine Entrance Arch are authored directly in overworld coordinates.
+//
+// What was the legacy zone ring: each layout's outer WALL ring is NOT stamped — only its interior
+// is. The overworld's own outer boundary is a single unbroken WALL ring around 120x96: the highway
+// meets the ring at the NW edge and the SE exit road ends inside it (the bottom ring row stays
+// WALL even when the highway is open), so nothing can walk off the map. The old ring tiles become
+// the zone's edge grass/forest and the gateways the highway and trails pass through.
 // ---------------------------------------------------------------------------
-
-/** The shell's boot / warp-home landing: the Homestead path south of the farmhouse door. */
-export const HOLLOW_START = Object.freeze({ key: 'Homestead', x: 23, y: 14, facing: FACING.DOWN });
-
-/** The highway loop's arrival: the Homestead's west side, facing back into the valley. */
-export const HOLLOW_LOOP_LANDING = Object.freeze({ key: 'Homestead', x: 2, y: 18, facing: FACING.RIGHT });
-
-/**
- * Milestone 2: the farmhouse porch landing — the tile just south of the farmhouse door, under the
- * porch light. Every pass-out warps here (the Farmhouse interior's exit lands on the same tile), so
- * waking at 2:00 AM always wakes the farmer at home's door, not wherever the day ended.
- */
-export const PORCH_LANDING = Object.freeze({ key: 'Homestead', x: 24, y: 11, facing: FACING.DOWN });
-
-/**
- * Milestone 2: the static lights the world builder owns — world furniture, not save data, so the
- * shell re-seeds this table into the light registry at every boot and the serializer never stores
- * it. Each entry is one {@link import('../../../js/lighting/LightRegistry.js').seedStaticLight}
- * argument: `{ key, kind, x, y, radius }`. Radii follow the kind tiers (HollowClock/Lantern/
- * LightRegistry): the Crossroads streetlamp 7.0, the farmhouse porch 7.0.
- *
- * Milestone 5: the two zone Beacons are NO LONGER in this table — a fresh run boots with them dark
- * (the M1–M4 "lit at boot" pin is retired). Their lights live in {@link HOLLOW_BEACON_LIGHTS} below
- * and the shell seeds an entry only while the matching `state.beacons` flag is lit: at boot for a
- * loaded save, and in place the moment a relight lands.
- * @type {ReadonlyArray<{ key: string, kind: string, x: number, y: number, radius: number }>}
- */
-export const HOLLOW_STATIC_LIGHTS = Object.freeze([
-  Object.freeze({ key: 'Crossroads', kind: 'streetlamp', x: 22, y: 15, radius: 7.0 }), // the town's one light
-  Object.freeze({ key: 'Homestead', kind: 'porch', x: 24, y: 11, radius: 7.0 }), // the farmhouse porch
-]);
-
-/**
- * Milestone 5: the two zone Beacons as seedable lights — the statics' shape plus the `beaconId`
- * the serializer's beacons bag keys on (`js/lighting/beacons.js`). Beacon #3 has no light entry:
- * it lives in the Mine's F15 chamber, and the shell gates that chamber's brazier seed light on
- * the same flag (commands.js `enterMineLevel`).
- * @type {ReadonlyArray<{ beaconId: string, key: string, kind: string, x: number, y: number, radius: number }>}
- */
-export const HOLLOW_BEACON_LIGHTS = Object.freeze([
-  Object.freeze({ beaconId: 'homestead', key: 'Homestead', kind: 'beacon', x: 12, y: 31, radius: 7.5 }), // Beacon #1
-  Object.freeze({ beaconId: 'woods', key: 'DeepWoods', kind: 'beacon', x: 41, y: 33, radius: 7.5 }), // Beacon #2, misty glade
-]);
-
-/**
- * Milestone 5: the fresh-run spawn — the Crossroads east edge, on the main street beside the
- * Fallen Tree, where Vance finds the farmer at 6:00 AM on Day 1 (beat 1). Only a NEW run and the
- * KeyR reset spawn here; a loaded save always lands where its own state says (Q-1 — never hijack
- * a load into the tutorial).
- */
-export const CROSSROADS_START = Object.freeze({ key: 'Crossroads', x: 39, y: 16, facing: FACING.RIGHT });
-
-/**
- * Milestone 5: the Highway Exit — the east end of the Crossroads main street, walkable only once
- * Beacon #3 is lit (`buildCrossroads({ highwayOpen })` clears the tree and unwires the loop
- * warps). {@link isHighwayExitTile} is the shell's step-on test for the epilogue.
- */
-export const HIGHWAY_EXIT_ROW = 16;
-export const HIGHWAY_EXIT_X0 = 41;
-
-/**
- * @param {number} tx @param {number} ty
- * @returns {boolean} true for the open highway's step-on tiles (row 16, x ≥ 41)
- */
-export function isHighwayExitTile(tx, ty) {
-  return ty === HIGHWAY_EXIT_ROW && tx >= HIGHWAY_EXIT_X0;
-}
-
-/**
- * Milestone 5: the night forage spots, in tile units. The Moon-Blooms sit at the two clearings'
- * bloom props (the shell gates the pick on `isNight` and the daily `foragedToday` bag before the
- * engine harvest ever runs — Q-148 discipline); the Ghost-Caps are one patch per clearing,
- * night-fruiting forage. The Deep patches seed only once Beacon #2 is lit ("deeper foraging").
- * @type {ReadonlyArray<{ tx: number, ty: number }>}
- */
-export const MOON_BLOOM_FORAGE_SPOTS = Object.freeze([
-  Object.freeze({ tx: 10, ty: 12 }), // clearing one, west woods
-  Object.freeze({ tx: 34, ty: 26 }), // clearing two, mid-woods
-]);
-
-/** @type {ReadonlyArray<{ tx: number, ty: number }>} */
-export const GHOST_CAP_FORAGE_SPOTS = Object.freeze([
-  Object.freeze({ tx: 13, ty: 12 }), // clearing one
-  Object.freeze({ tx: 36, ty: 26 }), // clearing two
-]);
-
-/** @type {ReadonlyArray<{ tx: number, ty: number }>} Beacon #2's unlock — seeded on relight only. */
-export const DEEP_GHOST_CAP_FORAGE_SPOTS = Object.freeze([
-  Object.freeze({ tx: 20, ty: 33 }), // south trail bend
-  Object.freeze({ tx: 34, ty: 37 }), // below the glade
-]);
 
 /** The mine lobby landing — the same constant the shell's `MINE_LOBBY_LANDING` carries. */
 const MINE_LOBBY = Object.freeze({ key: 'Mine', x: 14, y: 3, facing: FACING.DOWN });
 
 /**
- * The Homestead (48x36): farmhouse exterior north-center with its door warp, the tilled field, the
- * pond, the shipping bin and porch chest, the broken perimeter fence, and Beacon #1 south of the
- * field. Exits: North → Mine Lobby, East road → Hollow Crossroads, South trail → Deep Woods.
+ * The Homestead layout (legacy 48x36, origin (10,8)): farmhouse exterior north-center with its
+ * door warp, the tilled field, the pond, the shipping bin and porch chest, the broken perimeter
+ * fence, and Beacon #1 south of the field. No cross-zone warps: the overworld's gates and the
+ * Mine Entrance Arch carry the exits now (legacy coords).
  * @returns {HollowLocation}
  */
-function buildHomestead() {
+function buildHomesteadLayout() {
   const loc = new HollowLocation({
-    key: 'Homestead', name: 'The Homestead', width: 48, height: 36,
+    key: 'HomesteadLayout', name: 'The Homestead', width: 48, height: 36,
     isOutdoors: true, fill: TILE_TYPE.GRASS, seed: 0x1f0e00,
   });
   loc.wallRing([[23, 0], [47, 18], [23, 35]]);
 
-  // The farmhouse: a solid stub north-center, one door on its south face. Milestone 2: two warm
-  // windows on the facade — the shell paints them amber behind the darkness.
+  // The farmhouse: a solid stub north-center, one door on its south face, two warm windows.
   loc.building(20, 4, 28, 10, 24, 10);
   loc.litWindows.push({ x: 22, y: 6, w: 2, h: 2 }, { x: 26, y: 6, w: 2, h: 2 });
   loc.addInteractable(24, 10, { kind: 'door', message: 'The farmhouse door.' });
   loc.addWarp(24, 10, { key: 'Farmhouse', x: 7, y: 8, facing: FACING.UP });
 
-  // Paths: the door apron south to the south trail, and the east road to the Crossroads.
+  // Paths: the door apron south to the south trail, and the east road to the old Crossroads gate.
   loc.fillRect(TILE_TYPE.PATH, 23, 11, 23, 34);
   loc.setTile(TILE_TYPE.PATH, 24, 11);
   loc.fillRect(TILE_TYPE.PATH, 24, 18, 46, 18);
 
-  // The tilled field: worked ground, the one diggable soil in the zones.
+  // The tilled field: worked ground, the one diggable soil in the overworld.
   loc.fillRect(TILE_TYPE.SOIL, 8, 20, 17, 27);
 
-  // The pond, corners carved back to grass so the water reads rounded.
+  // The pond (north-east of the farmhouse), corners carved back to grass so the water reads rounded.
   loc.fillRect(TILE_TYPE.WATER, 34, 24, 41, 29);
   for (const [cx, cy] of [[34, 24], [41, 24], [34, 29], [41, 29]]) loc.setTile(TILE_TYPE.GRASS, cx, cy);
 
@@ -628,12 +567,11 @@ function buildHomestead() {
     loc.addProp({ kind: 'tree', tx, ty, variant, solid: true });
   }
 
-  // Beacon #1: DARK at boot (Milestone 5) — south of the field, its crown cold until the player
-  // relights it in person (the shell's recipe check). A LIT beacon is the free lantern top-up;
-  // `applyBeaconRelight` flips both of these in place.
+  // Beacon #1: DARK at boot — south of the field, its crown cold until relit in person.
   loc.addProp({ kind: 'beacon', tx: 12, ty: 31, solid: true });
   loc.addInteractable(12, 31, {
     kind: 'beacon',
+    beaconId: 'homestead',
     message: 'Beacon #1. Its crown is cold — oil-soaked wood and copper, the old way. It could be relit.',
   });
 
@@ -643,32 +581,25 @@ function buildHomestead() {
   loc.addProp({ kind: 'bin', tx: 27, ty: 12, solid: true });
   loc.addInteractable(27, 12, { kind: 'bin', message: 'The shipping bin. Overnight goods will sell here.' });
 
-  // Exits: North → the Mine Lobby, East road → Hollow Crossroads, South trail → Deep Woods.
-  loc.addWarp(23, 0, MINE_LOBBY);
-  loc.addWarp(47, 18, { key: 'Crossroads', x: 2, y: 16, facing: FACING.RIGHT });
-  loc.addWarp(23, 35, { key: 'DeepWoods', x: 26, y: 2, facing: FACING.DOWN });
   return loc;
 }
 
 /**
- * Hollow Crossroads (44x32): four town building exteriors with door warps (The Forge, The
- * Apothecary, Roadside Diner, The Watchtower), the central streetlamp, and the Fallen Tree / Foggy
- * Highway Roadblock on the far east. Exits: West → Homestead, East highway mist → the loop warp.
- *
- * Milestone 5: `{ highwayOpen }` derives the Beacon #3 state — the tree is cleared, the mist loop
- * warps unwired and the road runs east to the epilogue's step-on tiles ({@link isHighwayExitTile}).
- * @param {{ highwayOpen?: boolean }} [options]
+ * The Hollow Crossroads layout (legacy 44x32, origin (66,32)): the four town building exteriors
+ * with door warps (The Forge, The Apothecary, Roadside Diner, The Watchtower) and the central
+ * streetlamp. The highway's main street is two tiles wide (legacy rows 16-17) and runs straight
+ * through; the Fallen Tree / mist roadblock moved to the overworld's SE Crash Site.
  * @returns {HollowLocation}
  */
-function buildCrossroads({ highwayOpen = false } = {}) {
+function buildCrossroadsLayout() {
   const loc = new HollowLocation({
-    key: 'Crossroads', name: 'Hollow Crossroads', width: 44, height: 32,
+    key: 'CrossroadsLayout', name: 'Hollow Crossroads', width: 44, height: 32,
     isOutdoors: true, fill: TILE_TYPE.GRASS, seed: 0x2c0de0,
   });
   loc.wallRing([[0, 16]]);
 
-  // The main street, east to the roadblock.
-  loc.fillRect(TILE_TYPE.PATH, 1, 16, 42, 16);
+  // The main street: two tiles wide, west gate to east gate (the highway runs through town).
+  loc.fillRect(TILE_TYPE.PATH, 1, 16, 42, 17);
 
   // The central streetlamp: the town's one light, barely holding.
   loc.addProp({ kind: 'lamp', tx: 22, ty: 15, solid: true });
@@ -702,56 +633,26 @@ function buildCrossroads({ highwayOpen = false } = {}) {
   loc.addWarp(33, 21, { key: 'Watchtower', x: 6, y: 8, facing: FACING.UP });
   loc.fillRect(TILE_TYPE.PATH, 33, 17, 33, 20);
 
-  // The Fallen Tree: the highway is down, and the fog will not let you pass — not yet. Milestone 5:
-  // beat 1's roadblock; Beacon #3 clears it and opens the exit instead.
-  if (!highwayOpen) {
-    loc.addProp({ kind: 'tree', tx: 40, ty: 17, variant: 1, solid: true });
-    loc.addInteractable(40, 17, {
-      kind: 'fallenTree',
-      message: 'The highway tree is down. The fog will not let you pass — not yet.',
-    });
-
-    // The Foggy Highway Roadblock: walkable mist on the far east — step in and the loop warp takes
-    // you back to the Homestead's west side (the shell wraps this in its fade-out schedule).
-    for (const ty of [15, 16, 17]) {
-      loc.setTile(TILE_TYPE.MIST, 43, ty);
-      loc.addWarp(43, ty, { ...HOLLOW_LOOP_LANDING, fade: true });
-    }
-  } else {
-    // Beacon #3 is lit: the tree is gone, the fog lifts and the road runs east out of the valley.
-    // The path reaches the map edge; the epilogue's step-on test reads {@link isHighwayExitTile}.
-    loc.setTile(TILE_TYPE.PATH, 43, 16);
-    loc.addInteractable(40, 17, {
-      kind: 'highwayOpen',
-      message: 'The highway runs open to the world beyond. Vance waits at the cleared edge.',
-    });
-  }
-
-  // Exits: West → Homestead (the ring opening), East → the loop warp above.
-  loc.addWarp(0, 16, { key: 'Homestead', x: 46, y: 18, facing: FACING.LEFT });
   return loc;
 }
 
 /**
- * The Deep Woods (52x40): dense pine groves, a winding dirt trail, fallen logs, two Moon-Bloom
- * clearings, and Beacon #2 in a misty glade. Exit: North → Homestead.
- *
- * Milestone 5: `{ woodsLit }` derives Beacon #2's state — lit, the glade's fog ring lifts back to
- * grass and the deeper forage patches seed ({@link seedDeepForaging}). The night forage (Moon-
- * Bloom picks and Ghost-Cap patches) is in the clearing tables either way; the shell gates the
- * picks on the clock and the daily `foragedToday` bag.
+ * The Deep Woods layout (legacy 52x40, origin (6,52)): dense pine groves, the winding dirt trail,
+ * fallen logs, two Moon-Bloom clearings, and Beacon #2 in its misty glade. `{ woodsLit }` derives
+ * Beacon #2's state: lit, the glade's fog ring lifts back to grass and the deeper forage patches
+ * seed. The trail's north mouth is the overworld's `woodsNorthGate`; its south end sits above the
+ * Mine Entrance Arch.
  * @param {{ woodsLit?: boolean }} [options]
  * @returns {HollowLocation}
  */
-function buildDeepWoods({ woodsLit = false } = {}) {
+function buildDeepWoodsLayout({ woodsLit = false } = {}) {
   const loc = new HollowLocation({
-    key: 'DeepWoods', name: 'The Deep Woods', width: 52, height: 40,
+    key: 'WoodsLayout', name: 'The Deep Woods', width: 52, height: 40,
     isOutdoors: true, fill: TILE_TYPE.GRASS, seed: 0x7e0d99,
   });
   loc.wallRing([[26, 0]]);
 
   // The winding trail: straight from the north opening for four tiles, then a sine meander south.
-  // Straight head keeps the arrival tile ({@link HOLLOW_START}'s counterpart, 26,2) on the path.
   for (let ty = 1; ty <= 38; ty++) {
     const tx = ty <= 4 ? 26 : 26 + Math.round(4 * Math.sin((ty - 4) * 0.45));
     loc.setTile(TILE_TYPE.PATH, tx, ty);
@@ -769,17 +670,26 @@ function buildDeepWoods({ woodsLit = false } = {}) {
     });
   }
 
-  // Milestone 5: the Ghost-Cap forage — one patch per clearing, night-fruiting. Planted before the
-  // scatter below so the grove never stacks a pine on a patch.
-  for (const spot of GHOST_CAP_FORAGE_SPOTS) {
-    loc.addProp({ kind: 'ghostCap', tx: spot.tx, ty: spot.ty, solid: false });
-    loc.addInteractable(spot.tx, spot.ty, {
+  // The Ghost-Cap forage — one patch per clearing, night-fruiting. Planted before the scatter
+  // below so the grove never stacks a pine on a patch (legacy coordinates).
+  for (const legacy of [[13, 12], [36, 26]]) {
+    loc.addProp({ kind: 'ghostCap', tx: legacy[0], ty: legacy[1], solid: false });
+    loc.addInteractable(legacy[0], legacy[1], {
       kind: 'ghostCap',
       message: 'Ghost-Caps. Pale and cold to the touch — they only fruit after dark.',
     });
   }
   // Beacon #2's unlock: the deeper patches south, seeded only once the beacon is lit.
-  if (woodsLit) seedDeepForaging(loc);
+  if (woodsLit) {
+    for (const legacy of [[20, 33], [34, 37]]) {
+      if (loc.getObjectAt(legacy[0], legacy[1]) != null) continue;
+      loc.addProp({ kind: 'ghostCap', tx: legacy[0], ty: legacy[1], solid: false });
+      loc.addInteractable(legacy[0], legacy[1], {
+        kind: 'ghostCap',
+        message: 'Ghost-Caps. Pale and cold to the touch — they only fruit after dark.',
+      });
+    }
+  }
 
   // The fallen logs: the woods' own roadblocks, half-swallowed by needles.
   for (const [tx, ty] of [[20, 20], [30, 12], [16, 30], [40, 8]]) {
@@ -787,8 +697,6 @@ function buildDeepWoods({ woodsLit = false } = {}) {
   }
 
   // Beacon #2 in its misty glade: a fog-rimmed clearing with the second beacon at its heart.
-  // Milestone 5: the fog ring stands until the beacon is lit — `applyBeaconRelight` lifts it in
-  // place on a relight, and a loaded save builds without it.
   const glade = { x0: 38, y0: 30, x1: 44, y1: 36 };
   if (!woodsLit) {
     for (let tx = glade.x0; tx <= glade.x1; tx++) {
@@ -803,6 +711,7 @@ function buildDeepWoods({ woodsLit = false } = {}) {
   loc.addProp({ kind: 'beacon', tx: 41, ty: 33, solid: true, lit: woodsLit });
   loc.addInteractable(41, 33, {
     kind: 'beacon',
+    beaconId: 'woods',
     message: woodsLit
       ? 'Beacon #2 — lit, its glow pushing back the glade mist. It refills your lantern.'
       : 'Beacon #2. Its crown is cold under the glade mist — iron, moon-bloom and shadow dust would wake it.',
@@ -832,20 +741,382 @@ function buildDeepWoods({ woodsLit = false } = {}) {
     planted++;
   }
 
-  // Exit: North → Homestead, landing on the trail just inside the south opening.
-  loc.addWarp(26, 0, { key: 'Homestead', x: 23, y: 34, facing: FACING.UP });
   return loc;
 }
 
 /**
- * Milestone 5: seeds Beacon #2's deeper forage patches into a built Deep Woods — idempotent (an
- * occupied tile is skipped, never stacked) so a relight and a fresh `woodsLit` build land the same
- * woods. The scatter's own `getObjectAt` guard keeps pines off these tiles on a fresh build.
- * @param {HollowLocation} loc a Deep Woods location
+ * Stamp one legacy zone layout onto the overworld at its origin: the interior tiles, the props,
+ * the interactables, the footprints, the lit windows and the door warps, all translated by the
+ * pure origin offset. The layout's outer ring is deliberately skipped (the overworld's own ring
+ * and the gateways replace it).
+ * @param {HollowLocation} overworld @param {'homestead'|'crossroads'|'woods'} zone @param {HollowLocation} sub
+ * @returns {HollowLocation} overworld
+ */
+function stampZone(overworld, zone, sub) {
+  const origin = OVERWORLD_ORIGINS[zone];
+  for (let ty = 1; ty < sub.height - 1; ty++) {
+    for (let tx = 1; tx < sub.width - 1; tx++) {
+      overworld.setTile(sub.tiles[sub.index(tx, ty)], tx + origin.x, ty + origin.y);
+    }
+  }
+  for (const prop of sub.objects.values()) {
+    prop.tx += origin.x;
+    prop.ty += origin.y;
+    overworld.placeObject(prop);
+  }
+  for (const info of sub.interactables.values()) {
+    const { tx, ty, ...rest } = info; // strip the legacy tx/ty so addInteractable's own win
+    overworld.addInteractable(tx + origin.x, ty + origin.y, rest);
+  }
+  for (const fp of sub.footprints) {
+    overworld.footprints.push({
+      x0: fp.x0 + origin.x, y0: fp.y0 + origin.y, x1: fp.x1 + origin.x, y1: fp.y1 + origin.y,
+      doorX: fp.doorX + origin.x, doorY: fp.doorY + origin.y,
+    });
+  }
+  for (const w of sub.litWindows) overworld.litWindows.push({ x: w.x + origin.x, y: w.y + origin.y, w: w.w, h: w.h });
+  for (const warp of sub.warps.values()) {
+    overworld.addWarp(warp.tx + origin.x, warp.ty + origin.y, {
+      key: warp.key, x: warp.x, y: warp.y, facing: warp.facing, ...(warp.fade ? { fade: true } : {}),
+    });
+  }
+  return overworld;
+}
+
+/** One 2x2 PATH block — the highway's brush. The outer boundary ring is never painted here, so
+ * the map's solid ring stays unbroken all the way round.
+ * @param {HollowLocation} loc @param {number} x @param {number} y */
+function stampRoadBlock(loc, x, y) {
+  for (let dy = 0; dy <= 1; dy++) {
+    for (let dx = 0; dx <= 1; dx++) {
+      const tx = x + dx;
+      const ty = y + dy;
+      if (!loc.inBounds(tx, ty)) continue;
+      if (tx === 0 || ty === 0 || tx === loc.width - 1 || ty === loc.height - 1) continue;
+      loc.setTile(TILE_TYPE.PATH, tx, ty);
+    }
+  }
+}
+
+/**
+ * Carve a 2-tile-wide highway segment between two overworld tiles (stepping along the longer
+ * axis and stamping a 2x2 PATH block at each step — a clean diagonal band on the 16 px grid).
+ * @param {HollowLocation} loc @param {{x:number,y:number}} a @param {{x:number,y:number}} b
+ */
+function carveRoad(loc, a, b) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const steps = Math.max(Math.abs(dx), Math.abs(dy));
+  if (steps === 0) {
+    stampRoadBlock(loc, a.x, a.y);
+    return;
+  }
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    stampRoadBlock(loc, Math.round(a.x + dx * t), Math.round(a.y + dy * t));
+  }
+}
+
+/**
+ * Carve a 1-tile dirt trail between two overworld tiles; only paints bare grass (never over a
+ * road, a building or water), so a trail can never bisect a landmark.
+ * @param {HollowLocation} loc @param {{x:number,y:number}} a @param {{x:number,y:number}} b
+ */
+function carveTrail(loc, a, b) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const steps = Math.max(Math.abs(dx), Math.abs(dy));
+  for (let i = 0; i <= steps; i++) {
+    const t = steps === 0 ? 0 : i / steps;
+    const x = Math.round(a.x + dx * t);
+    const y = Math.round(a.y + dy * t);
+    if (loc.inBounds(x, y) && loc.tileAt(x, y) === TILE_TYPE.GRASS) loc.setTile(TILE_TYPE.PATH, x, y);
+  }
+}
+
+/**
+ * Round a rectangular pond's corners back to grass (the legacy ponds' shape): the four corners
+ * plus the two tiles beside each corner on the long edges.
+ * @param {HollowLocation} loc @param {{x0:number,y0:number,x1:number,y1:number}} r
+ */
+function roundPond(loc, r) {
+  const cuts = [
+    [r.x0, r.y0], [r.x0 + 1, r.y0], [r.x0, r.y0 + 1],
+    [r.x1, r.y0], [r.x1 - 1, r.y0], [r.x1, r.y0 + 1],
+    [r.x0, r.y1], [r.x0 + 1, r.y1], [r.x0, r.y1 - 1],
+    [r.x1, r.y1], [r.x1 - 1, r.y1], [r.x1, r.y1 - 1],
+  ];
+  for (const [tx, ty] of cuts) loc.setTile(TILE_TYPE.GRASS, tx, ty);
+}
+
+/**
+ * The Fromville-inspired landmarks around the valley: the Stone Circle (west of the highway
+ * bend), the Car Graveyard (south of town), the Bottle Tree (north), and the log cabins above
+ * the lake. Pure props + one-line interact stubs — no gameplay state.
+ * @param {HollowLocation} loc @param {HollowLocation} overworld
+ */
+function addLandmarks(loc) {
+  const L = OVERWORLD_LANDMARKS;
+
+  // Stone Circle: a ring of mossy standing stones around an empty heart.
+  const sc = L.stoneCircle;
+  const stones = [[-3, -2], [0, -3], [3, -2], [4, 0], [3, 2], [0, 3], [-3, 2], [-4, 0]];
+  stones.forEach(([dx, dy], i) => {
+    if (loc.tileAt(sc.x + dx, sc.y + dy) === TILE_TYPE.GRASS) {
+      loc.addProp({ kind: 'standingStone', tx: sc.x + dx, ty: sc.y + dy, variant: i % 3, solid: true });
+    }
+  });
+  loc.addInteractable(sc.x, sc.y, {
+    kind: 'stoneCircle',
+    message: 'A ring of standing stones. The moss grows inward; nobody remembers why.',
+  });
+
+  // Car Graveyard: rusted wrecks in a clearing south of town.
+  const cg = L.carGraveyard;
+  const wrecks = [[-4, -1, 0], [0, 1, 1], [3, -2, 2], [-1, 4, 0], [5, 3, 1]];
+  for (const [dx, dy, variant] of wrecks) {
+    if (loc.tileAt(cg.x + dx, cg.y + dy) === TILE_TYPE.GRASS) {
+      loc.addProp({ kind: 'carWreck', tx: cg.x + dx, ty: cg.y + dy, variant, solid: true });
+    }
+  }
+  loc.addInteractable(cg.x, cg.y + 1, {
+    kind: 'carWreck',
+    message: 'A rusted car, its doors open to the fog. Nobody remembers driving it here.',
+  });
+
+  // Bottle Tree: a dead tree hung with bottles that hum when the fog leans in.
+  const bt = L.bottleTree;
+  loc.addProp({ kind: 'bottleTree', tx: bt.x, ty: bt.y, solid: true });
+  loc.addInteractable(bt.x, bt.y, {
+    kind: 'bottleTree',
+    message: 'A dead tree hung with bottles. They hum when the fog leans in.',
+  });
+
+  // Log Cabin clearing on the lake's west shore: two cabins nobody answers. Painted as plain
+  // WALL blocks + a DOOR tile (not through `building()`): they are scenery, not warpable exterior
+  // footprints — `footprints` stays the five real building exteriors.
+  const cabin = (x0, y0, x1, y1, doorX, doorY, windows, message) => {
+    loc.fillRect(TILE_TYPE.WALL, x0, y0, x1, y1);
+    loc.setTile(TILE_TYPE.DOOR, doorX, doorY);
+    for (const w of windows) loc.litWindows.push(w);
+    loc.addInteractable(doorX, doorY, { kind: 'cabin', message });
+  };
+  cabin(69, 5, 74, 10, 71, 10, [{ x: 70, y: 7, w: 2, h: 2 }, { x: 73, y: 7, w: 2, h: 2 }], 'A log cabin. The shutters are latched from the inside.');
+  cabin(77, 7, 82, 12, 79, 12, [{ x: 78, y: 9, w: 2, h: 2 }, { x: 81, y: 9, w: 2, h: 2 }], 'A second cabin, older than the first. The door is warm.');
+}
+
+/**
+ * The overworld's water: the lake in the north-east and the small pond in the middle corridor.
+ * @param {HollowLocation} loc
+ */
+function paintWater(loc) {
+  const lake = OVERWORLD_LANDMARKS.lake;
+  loc.fillRect(TILE_TYPE.WATER, lake.x0, lake.y0, lake.x1, lake.y1);
+  roundPond(loc, lake);
+  const pond = OVERWORLD_LANDMARKS.middlePond;
+  loc.fillRect(TILE_TYPE.WATER, pond.x0, pond.y0, pond.x1, pond.y1);
+  roundPond(loc, pond);
+}
+
+/**
+ * The surrounding forest: a deterministic scatter of pines and boulders over the open ground
+ * outside the three legacy regions. Seeded, so a rebuild is the same woods. A tile is skipped
+ * when it or a neighbour is not plain grass (roads, water, walls, doors, mist, soil), or when the
+ * tile / a neighbour carries a prop or an interactable — so landmarks and the highway always stay
+ * clear and the road network is never walled off.
+ * @param {HollowLocation} loc
+ */
+function scatterForest(loc) {
+  const random = makeRandom(loc.seed ^ 0x5f0e57);
+
+  const blocked = (tx, ty) => {
+    if (overworldRegionAt(tx, ty) != null) return true; // the legacy regions keep their own planting
+    if (loc.tileAt(tx, ty) !== TILE_TYPE.GRASS) return true;
+    if (loc.getObjectAt(tx, ty) != null || loc.interactableAt(tx, ty) != null) return true;
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (dx === 0 && dy === 0) continue;
+        const x = tx + dx;
+        const y = ty + dy;
+        if (!loc.inBounds(x, y)) return true;
+        if (loc.tileAt(x, y) !== TILE_TYPE.GRASS) return true;
+        if (loc.interactableAt(x, y) != null) return true;
+      }
+    }
+    return false;
+  };
+
+  let planted = 0;
+  let guard = 0;
+  while (planted < 520 && guard < 30000) {
+    guard++;
+    const tx = 2 + Math.floor(random() * (loc.width - 4));
+    const ty = 2 + Math.floor(random() * (loc.height - 4));
+    if (blocked(tx, ty)) continue;
+    loc.addProp({ kind: 'tree', tx, ty, variant: Math.floor(random() * 3), solid: true });
+    planted++;
+  }
+  let rocks = 0;
+  guard = 0;
+  while (rocks < 70 && guard < 6000) {
+    guard++;
+    const tx = 2 + Math.floor(random() * (loc.width - 4));
+    const ty = 2 + Math.floor(random() * (loc.height - 4));
+    if (blocked(tx, ty)) continue;
+    loc.addProp({ kind: 'rock', tx, ty, solid: true });
+    rocks++;
+  }
+}
+
+/**
+ * The SE Crash Site roadblock's state — the shared body of {@link buildOverworld} and
+ * {@link applyHighwayState}. `false`: the Fallen Tree prop on the west shoulder and the four mist
+ * tiles with their fade loop warps back to the NW entrance. `true` (Beacon #3 lit): the tree is
+ * gone, the mist is PATH, the loop warps are unwired and the epilogue's exit tiles
+ * ({@link isHighwayExitTile}, rows 91-94) are open. The outer boundary ring is never touched: the
+ * bottom ring tile at y = 95 stays WALL both ways, so the exit road can never walk off the map.
+ * Idempotent and reversible both ways.
+ * @param {HollowLocation} loc the overworld
+ * @param {boolean} highwayOpen
+ * @returns {HollowLocation} loc
+ */
+function configureHighway(loc, highwayOpen) {
+  const tree = OVERWORLD_LANDMARKS.fallenTree;
+  const trigger = OVERWORLD_LOOP_WARP.triggerTiles;
+  if (highwayOpen) {
+    if (typeof loc.getObjectAt === 'function') {
+      const existing = loc.getObjectAt(tree.x, tree.y);
+      if (existing != null && existing.kind === 'tree') loc.removeObjectAt(tree.x, tree.y);
+    }
+    loc.addInteractable(tree.x, tree.y, {
+      kind: 'highwayOpen',
+      message: 'The highway runs open to the world beyond. Vance waits at the cleared edge.',
+    });
+    for (const t of trigger) {
+      loc.setTile(TILE_TYPE.PATH, t.x, t.y);
+      loc.removeWarp(t.x, t.y);
+    }
+    return loc;
+  }
+  const hasTree = typeof loc.getObjectAt === 'function' && loc.getObjectAt(tree.x, tree.y) != null;
+  if (!hasTree) loc.addProp({ kind: 'tree', tx: tree.x, ty: tree.y, variant: 1, solid: true });
+  loc.addInteractable(tree.x, tree.y, {
+    kind: 'fallenTree',
+    message: 'The highway tree is down. The fog will not let you pass — not yet.',
+  });
+  for (const t of trigger) {
+    loc.setTile(TILE_TYPE.MIST, t.x, t.y);
+    loc.addWarp(t.x, t.y, { ...OVERWORLD_LOOP_LANDING, fade: true });
+  }
+  return loc;
+}
+
+/**
+ * The Crash Site firebreak (Gate-2 blocker 3): the SE road's shoulders get a dense line of solid
+ * trees on both sides (columns 112 and 115, rows 83-94), so the road columns 113-114 are the only
+ * way down to the mist and the exit road. Before Beacon #3 the only way past the roadblock is the
+ * Loop Warp; without the firebreak the shoulders would form a walkable grass bypass — the forest
+ * scatter keeps every tile next to the road clear, so nothing else seals them. The Fallen Tree's
+ * own tile (112,88) already holds its prop and is never stacked.
+ * @param {HollowLocation} loc the overworld
+ * @returns {HollowLocation} loc
+ */
+function sealCrashSiteFlanks(loc) {
+  const fallen = OVERWORLD_LANDMARKS.fallenTree;
+  for (let ty = 83; ty <= 94; ty++) {
+    for (const tx of [112, 115]) {
+      // (112,88) is the Fallen Tree's own tile: the tree prop IS the seal while the highway is
+      // closed, and the flip's removal leaves the gap the fresh open build has (snapshot parity).
+      if (tx === fallen.x && ty === fallen.y) continue;
+      if (loc.getObjectAt(tx, ty) != null) continue; // never stack
+      loc.addProp({ kind: 'tree', tx, ty, variant: (tx + ty) % 3, solid: true });
+    }
+  }
+  return loc;
+}
+
+/**
+ * Builds the unified overworld (120x96): the three legacy zone layouts composed by origin, the
+ * winding NW -> SE highway, the connecting trails, the lake and pond, the Fromville-inspired
+ * landmarks, the forest scatter, the Mine Entrance Arch (south / south-west) and the SE Crash
+ * Site roadblock. `{ highwayOpen }` derives the Beacon #3 state (tree cleared, mist lifted, exit
+ * open); `{ woodsLit }` derives Beacon #2's state (glade fog lifted, deeper forage seeded).
+ * @param {{ highwayOpen?: boolean, woodsLit?: boolean }} [options]
+ * @returns {HollowLocation}
+ */
+export function buildOverworld({ highwayOpen = false, woodsLit = false } = {}) {
+  const loc = new HollowLocation({
+    key: OVERWORLD_KEY, name: 'The Hollow', width: OVERWORLD_WIDTH, height: OVERWORLD_HEIGHT,
+    isOutdoors: true, fill: TILE_TYPE.GRASS, seed: 0x0e0a11,
+  });
+  // The outer ring: solid all the way round, NO openings. The collision core lets a character walk
+  // out of bounds, so the ring is the only border guard — the NW highway meets the ring at the
+  // west edge (the road tiles stop at x = 1) and the SE exit road ends at y = 94 inside the ring.
+  loc.wallRing();
+
+  // 1. The three legacy regions, translated by their origins (interior + props + doors).
+  stampZone(loc, 'homestead', buildHomesteadLayout());
+  stampZone(loc, 'crossroads', buildCrossroadsLayout());
+  stampZone(loc, 'woods', buildDeepWoodsLayout({ woodsLit }));
+
+  // 2. The winding diagonal highway (NW -> SE), 2 tiles wide throughout: NW edge -> upper hill
+  //    (straight through the Homestead along the old east road) -> town main street -> SE bend
+  //    -> the Crash Site roadblock. Gate tiles are the old rings' openings.
+  const G = OVERWORLD_LANDMARKS;
+  carveRoad(loc, { x: 0, y: 5 }, { x: G.homesteadWestGate.x, y: G.homesteadWestGate.y });
+  // Through the upper hill the road is one tile tall (row 26 = legacy Homestead row 18): the legacy
+  // east road's shape, and it keeps the Night-1 rail watcher's pinned tile (34,27 = legacy (24,19),
+  // 8 tiles south of the porch light) on grass.
+  loc.fillRect(TILE_TYPE.PATH, G.homesteadWestGate.x, G.homesteadWestGate.y, G.homesteadEastGate.x, G.homesteadEastGate.y);
+  carveRoad(loc, { x: G.homesteadEastGate.x, y: G.homesteadEastGate.y }, { x: G.crossroadsWestGate.x, y: G.crossroadsWestGate.y });
+  loc.fillRect(TILE_TYPE.PATH, G.crossroadsWestGate.x, G.crossroadsWestGate.y, G.crossroadsEastGate.x, G.crossroadsEastGate.y + 1);
+  carveRoad(loc, { x: G.crossroadsEastGate.x, y: G.crossroadsEastGate.y }, { x: 113, y: 64 });
+  carveRoad(loc, { x: 113, y: 64 }, { x: 113, y: 93 });
+
+  // 3. The trail between the Homestead's south gate and the Deep Woods' north gate, and the stub
+  //    from the woods' south trail end down to the Mine Entrance Arch.
+  carveTrail(loc, { x: G.homesteadSouthGate.x, y: G.homesteadSouthGate.y }, { x: G.woodsNorthGate.x, y: G.woodsNorthGate.y });
+  loc.setTile(TILE_TYPE.PATH, G.mineLanding.x, G.mineLanding.y);
+  loc.setTile(TILE_TYPE.PATH, G.mineArch.x, G.mineArch.y);
+
+  // 4. The legacy Homestead north mine opening is sealed: its old ring tile (legacy 23,0 ->
+  //    overworld 33,8) holds a boulder, while (33,9) — legacy (23,1), where a migrated v5 save
+  //    might stand — stays walkable grass beside it.
+  loc.addProp({ kind: 'rock', tx: 33, ty: 8, solid: true });
+
+  // 5. The Mine Entrance Arch (south / south-west): the step-on warp to the Mine lobby. The
+  //    lobby's exit ladder and the KeyM lift land on `mineLanding` (34,91), never on the warp.
+  loc.addProp({ kind: 'mineArch', tx: G.mineArch.x, ty: G.mineArch.y, solid: false });
+  loc.addInteractable(G.mineArch.x, G.mineArch.y, {
+    kind: 'mineArch',
+    message: 'The mine entrance arch. Cold air breathes out of the dark.',
+  });
+  loc.addWarp(G.mineArch.x, G.mineArch.y, { ...MINE_LOBBY });
+
+  // 6. Ponds, the lake, and the Fromville-inspired landmarks.
+  paintWater(loc);
+  addLandmarks(loc);
+
+  // 7. The SE Crash Site roadblock (Fallen Tree + mist loop warps, or the open exit).
+  configureHighway(loc, highwayOpen);
+
+  // 8. The forest scatter last, so every road, pond, landmark and the Crash Site are already on
+  //    the grid and stay clear; then the Crash Site's tree firebreak along the road shoulders
+  //    (the scatter never plants next to a road, so these flanks are placed here).
+  scatterForest(loc);
+  sealCrashSiteFlanks(loc);
+
+  return loc;
+}
+
+/**
+ * Seeds Beacon #2's deeper forage patches into the overworld — idempotent (an occupied tile is
+ * skipped, never stacked) so a relight and a fresh `woodsLit` build land the same woods.
+ * @param {HollowLocation} loc the overworld
  * @returns {HollowLocation} loc, for chaining
  */
 export function seedDeepForaging(loc) {
-  for (const spot of DEEP_GHOST_CAP_FORAGE_SPOTS) {
+  for (const spot of OVERWORLD_DEEP_GHOST_CAP_FORAGE_SPOTS) {
     if (typeof loc.getObjectAt === 'function' && loc.getObjectAt(spot.tx, spot.ty) != null) continue;
     loc.addProp({ kind: 'ghostCap', tx: spot.tx, ty: spot.ty, solid: false });
     loc.addInteractable(spot.tx, spot.ty, {
@@ -857,47 +1128,43 @@ export function seedDeepForaging(loc) {
 }
 
 /**
- * Milestone 5: the in-place relight application. The shell calls this right after
- * {@link import('../../../js/lighting/beacons.js').relightBeacon} flips the flag, so a relit world
- * and a world rebuilt from a lit save are identical without a teardown (Q-7):
+ * Milestone 5's in-place relight application, Milestone 8's overworld coordinates. The shell calls
+ * this right after `relightBeacon` flips the flag, so a relit world and a world rebuilt from a lit
+ * save are identical without a teardown (Q-7):
  *
- *   homestead  the beacon's crown lights — the prop's `lit` and the interactable's line.
- *   woods      the same, plus the glade's fog ring lifts back to grass (the baked terrain redraws)
- *              and the deeper forage patches seed.
+ *   homestead  Beacon #1's crown lights — the prop's `lit` and the interactable's line.
+ *   woods      the same on Beacon #2, plus the glade's fog ring lifts back to grass and the
+ *              deeper forage patches seed.
  *
- * Idempotent — a second call changes nothing. The Mine beacon has no world entry here: its brazier
- * seed light is gated in commands.js `enterMineLevel` off the same flag.
- * @param {HollowLocation} loc the zone location (Homestead or DeepWoods)
+ * Idempotent. The Mine beacon has no world entry here (its brazier seed light is gated in
+ * commands.js `enterMineLevel` off the same flag).
+ * @param {HollowLocation} loc the overworld location
  * @param {'homestead'|'woods'} id the beacon id
  * @returns {HollowLocation} loc, for chaining
  */
 export function applyBeaconRelight(loc, id) {
   if (id === 'homestead') {
-    const prop = typeof loc.getObjectAt === 'function' ? loc.getObjectAt(12, 31) : null;
+    const b = OVERWORLD_LANDMARKS.beacon1;
+    const prop = typeof loc.getObjectAt === 'function' ? loc.getObjectAt(b.x, b.y) : null;
     if (prop != null) prop.lit = true;
-    const info = loc.interactableAt(12, 31);
+    const info = loc.interactableAt(b.x, b.y);
     if (info != null) {
       info.message = 'Beacon #1 — its flame burns steady in the dark. Its warmth refills your lantern.';
     }
     return loc;
   }
   if (id === 'woods') {
-    const prop = typeof loc.getObjectAt === 'function' ? loc.getObjectAt(41, 33) : null;
+    const b = OVERWORLD_LANDMARKS.beacon2;
+    const prop = typeof loc.getObjectAt === 'function' ? loc.getObjectAt(b.x, b.y) : null;
     if (prop != null) prop.lit = true;
-    // The glade fog lifts: every MIST tile on the ring goes back to grass, and the baked terrain
-    // redraws from the grid (`bakeTerrain` is a no-op under Node — the headless suites stay paint-free).
-    const glade = { x0: 38, y0: 30, x1: 44, y1: 36 };
-    for (let tx = glade.x0; tx <= glade.x1; tx++) {
-      if (loc.tileAt(tx, glade.y0) === TILE_TYPE.MIST) loc.setTile(TILE_TYPE.GRASS, tx, glade.y0);
-      if (loc.tileAt(tx, glade.y1) === TILE_TYPE.MIST) loc.setTile(TILE_TYPE.GRASS, tx, glade.y1);
-    }
-    for (let ty = glade.y0; ty <= glade.y1; ty++) {
-      if (loc.tileAt(glade.x0, ty) === TILE_TYPE.MIST) loc.setTile(TILE_TYPE.GRASS, glade.x0, ty);
-      if (loc.tileAt(glade.x1, ty) === TILE_TYPE.MIST) loc.setTile(TILE_TYPE.GRASS, glade.x1, ty);
+    // The glade fog lifts: the ring's MIST tiles go back to grass; the baked terrain redraws from
+    // the grid (`bakeTerrain` is a no-op under Node — the headless suites stay paint-free).
+    for (const t of gladeBorderTiles()) {
+      if (loc.tileAt(t.x, t.y) === TILE_TYPE.MIST) loc.setTile(TILE_TYPE.GRASS, t.x, t.y);
     }
     loc.bakeTerrain();
     seedDeepForaging(loc);
-    const info = loc.interactableAt(41, 33);
+    const info = loc.interactableAt(b.x, b.y);
     if (info != null) {
       info.message = 'Beacon #2 — lit, its glow pushing back the glade mist. It refills your lantern.';
     }
@@ -907,51 +1174,39 @@ export function applyBeaconRelight(loc, id) {
 }
 
 /**
- * Milestone 5: the inverse of {@link applyBeaconRelight} — the KeyR fresh-run flip that puts a
- * lit world back to its dark build state, so a reset run's zones are identical to a fresh boot's
- * (the same Q-7 discipline the relight keeps for lit saves):
- *
- *   homestead  the crown goes cold again — the prop's `lit` and the interactable's line.
- *   woods      the same, plus the glade fog ring returns to MIST, the deeper Ghost-Cap patches
- *              `seedDeepForaging` planted leave (prop and line), and the baked terrain redraws.
- *
- * Idempotent — a second call changes nothing.
- * @param {HollowLocation} loc the zone location (Homestead or DeepWoods)
+ * Milestone 5's inverse of {@link applyBeaconRelight} — the KeyR fresh-run flip that puts a lit
+ * world back to its dark build state (homestead: crown cold; woods: glade fog returns, the deeper
+ * Ghost-Cap patches leave, the terrain redraws). Idempotent.
+ * @param {HollowLocation} loc the overworld location
  * @param {'homestead'|'woods'} id the beacon id
  * @returns {HollowLocation} loc, for chaining
  */
 export function applyBeaconUnlight(loc, id) {
   if (id === 'homestead') {
-    const prop = typeof loc.getObjectAt === 'function' ? loc.getObjectAt(12, 31) : null;
+    const b = OVERWORLD_LANDMARKS.beacon1;
+    const prop = typeof loc.getObjectAt === 'function' ? loc.getObjectAt(b.x, b.y) : null;
     if (prop != null) prop.lit = false;
-    const info = loc.interactableAt(12, 31);
+    const info = loc.interactableAt(b.x, b.y);
     if (info != null) {
       info.message = 'Beacon #1. Its crown is cold — oil-soaked wood and copper, the old way. It could be relit.';
     }
     return loc;
   }
   if (id === 'woods') {
-    const prop = typeof loc.getObjectAt === 'function' ? loc.getObjectAt(41, 33) : null;
+    const b = OVERWORLD_LANDMARKS.beacon2;
+    const prop = typeof loc.getObjectAt === 'function' ? loc.getObjectAt(b.x, b.y) : null;
     if (prop != null) prop.lit = false;
     // The glade fog returns: the ring tiles go back under MIST whatever they grew into.
-    const glade = { x0: 38, y0: 30, x1: 44, y1: 36 };
-    for (let tx = glade.x0; tx <= glade.x1; tx++) {
-      loc.setTile(TILE_TYPE.MIST, tx, glade.y0);
-      loc.setTile(TILE_TYPE.MIST, tx, glade.y1);
-    }
-    for (let ty = glade.y0; ty <= glade.y1; ty++) {
-      loc.setTile(TILE_TYPE.MIST, glade.x0, ty);
-      loc.setTile(TILE_TYPE.MIST, glade.x1, ty);
-    }
-    // The deeper patches leave — the base clearing's Ghost-Caps (built unconditionally) stay.
-    for (const spot of DEEP_GHOST_CAP_FORAGE_SPOTS) {
+    for (const t of gladeBorderTiles()) loc.setTile(TILE_TYPE.MIST, t.x, t.y);
+    // The deeper patches leave — the clearings' own Ghost-Caps (built unconditionally) stay.
+    for (const spot of OVERWORLD_DEEP_GHOST_CAP_FORAGE_SPOTS) {
       loc.removeInteractable(spot.tx, spot.ty);
       if (typeof loc.getObjectAt === 'function' && loc.getObjectAt(spot.tx, spot.ty)?.kind === 'ghostCap') {
         loc.removeObjectAt(spot.tx, spot.ty);
       }
     }
     loc.bakeTerrain();
-    const info = loc.interactableAt(41, 33);
+    const info = loc.interactableAt(b.x, b.y);
     if (info != null) {
       info.message = 'Beacon #2. Its crown is cold under the glade mist — iron, moon-bloom and shadow dust would wake it.';
     }
@@ -961,68 +1216,32 @@ export function applyBeaconUnlight(loc, id) {
 }
 
 /**
- * Milestone 5: the in-place Highway Exit flip for a built Crossroads — the same two states
- * {@link buildCrossroads}'s `{ highwayOpen }` option derives, applied without a teardown (Q-7): a
- * Beacon #3 relight, a KeyR reset and a loaded save's rebuild all land an identical Crossroads,
- * because the town characters live inside this location instance and are never rebuilt.
- *
- *   open    the fallen tree comes down (its prop leaves `objects`), the fog ring unwires, tile
- *           43,16 opens to PATH and the ring at 43,15/43,17 returns to WALL — the road runs east
- *           to the epilogue's step-on tiles ({@link isHighwayExitTile}).
- *   closed  the tree prop and its `fallenTree` line come back, the three MIST tiles and their fade
- *           loop warps are re-planted, and 43,16 goes back under the wall ring.
- *
- * Idempotent both ways — a second call changes nothing. The Mine beacon (#3) has no other world
- * entry: its brazier seed light is gated in commands.js `enterMineLevel` off the same flag.
- * @param {HollowLocation} loc the Crossroads location
+ * Milestone 5's in-place Highway Exit flip, Milestone 8's SE Crash Site coordinates on the
+ * unified overworld. Idempotent and reversible both ways: a Beacon #3 relight, a KeyR reset and
+ * a loaded save's rebuild all land the identical overworld, and the town characters' live
+ * locations never need rebuilding.
+ * @param {HollowLocation} loc the overworld location
  * @param {boolean} highwayOpen true once Beacon #3 is lit (`state.beacons.mine`)
  * @returns {HollowLocation} loc, for chaining
  */
 export function applyHighwayState(loc, highwayOpen) {
-  const hasTree = typeof loc.getObjectAt === 'function' && loc.getObjectAt(40, 17) != null;
-  if (highwayOpen) {
-    if (hasTree) loc.removeObjectAt(40, 17);
-    loc.addInteractable(40, 17, {
-      kind: 'highwayOpen',
-      message: 'The highway runs open to the world beyond. Vance waits at the cleared edge.',
-    });
-    // The ring's two corners stay WALL (the closed build overpainted them with walkable MIST);
-    // the middle opens to PATH, so the road reaches the map edge.
-    loc.setTile(TILE_TYPE.WALL, 43, 15);
-    loc.setTile(TILE_TYPE.PATH, 43, 16);
-    loc.setTile(TILE_TYPE.WALL, 43, 17);
-    loc.removeWarp(43, 15);
-    loc.removeWarp(43, 16);
-    loc.removeWarp(43, 17);
-    loc.bakeTerrain();
-    return loc;
-  }
-  if (!hasTree) {
-    loc.addProp({ kind: 'tree', tx: 40, ty: 17, variant: 1, solid: true });
-  }
-  loc.addInteractable(40, 17, {
-    kind: 'fallenTree',
-    message: 'The highway tree is down. The fog will not let you pass — not yet.',
-  });
-  for (const ty of [15, 16, 17]) {
-    loc.setTile(TILE_TYPE.MIST, 43, ty);
-    loc.addWarp(43, ty, { ...HOLLOW_LOOP_LANDING, fade: true });
-  }
+  configureHighway(loc, highwayOpen);
   loc.bakeTerrain();
   return loc;
 }
 
 /**
  * One interior builder: floor, solid wall ring, a south-face door that warps back out to the
- * exterior porch, and the room's props with their one-line stub interactions.
+ * exterior porch (in the unified overworld at the door's landmark tile), and the room's props with
+ * their one-line stub interactions.
  * @param {Object} options
  * @param {string} options.key @param {string} options.name
  * @param {number} options.width @param {number} options.height
  * @param {number} options.doorX the south-wall door tile
- * @param {{ key: string, x: number, y: number, facing?: number }} options.exit the porch landing
+ * @param {{ key: string, x: number, y: number, facing?: number }} options.exit the overworld landing
  * @param {Array<HollowPropSpec & { message?: string, interactKind?: string }>} options.props
  * @param {number} [options.seed]
- * @param {boolean} [options.curfewLocked=false] Milestone 2: the town interiors lock at 18:00
+ * @param {boolean} [options.curfewLocked=false] the town interiors lock at 18:00
  * @returns {HollowLocation}
  */
 function buildInterior({ key, name, width, height, doorX, exit, props, seed, curfewLocked = false }) {
@@ -1033,7 +1252,7 @@ function buildInterior({ key, name, width, height, doorX, exit, props, seed, cur
   });
   loc.wallRing([[doorX, height - 1]]);
 
-  // The door: walkable, warps back out to the porch facing away from the building.
+  // The door: walkable, warps back out to the porch landing facing away from the building.
   loc.addInteractable(doorX, height - 1, { kind: 'door', message: 'The door.' });
   loc.addWarp(doorX, height - 1, { ...exit, facing: exit.facing ?? FACING.DOWN });
 
@@ -1051,23 +1270,22 @@ function buildInterior({ key, name, width, height, doorX, exit, props, seed, cur
 }
 
 /**
- * Builds all eight hollow locations (four outdoor zones less the mine, and the five interiors) and
- * wires every warp between them. The shell registers the returned map beside `'Farm'` and `'Mine'`.
+ * Builds the hollow world: the ONE unified outdoor `Overworld` location (120x96) plus the five
+ * warp-connected interiors. The shell registers the returned map beside `'Farm'` and `'Mine'`.
  *
- * Milestone 5: the options derive the Beacon-state topology — `highwayOpen` clears the Crossroads
- * roadblock and opens the Highway Exit, `woodsLit` lifts the Deep Woods glade fog and seeds the
- * deeper forage. A fresh run passes neither; a loaded save passes the serializer's beacons bag.
+ * `highwayOpen` clears the SE Crash Site roadblock and opens the Highway Exit; `woodsLit` lifts
+ * the Deep Woods glade fog and seeds the deeper forage. A fresh run passes neither; a loaded save
+ * passes the serializer's beacons bag.
  * @param {{ highwayOpen?: boolean, woodsLit?: boolean }} [options]
  * @returns {{ locations: Map<string, HollowLocation> }}
  */
 export function buildHollowWorld({ highwayOpen = false, woodsLit = false } = {}) {
-  const homestead = buildHomestead();
-  const crossroads = buildCrossroads({ highwayOpen });
-  const deepWoods = buildDeepWoods({ woodsLit });
+  const overworld = buildOverworld({ highwayOpen, woodsLit });
+  const L = OVERWORLD_LANDMARKS;
 
   const farmhouse = buildInterior({
     key: 'Farmhouse', name: 'Farmhouse', width: 14, height: 10, doorX: 7, seed: 0x3a9b00,
-    exit: { key: 'Homestead', x: 24, y: 11 },
+    exit: { key: OVERWORLD_KEY, x: L.porch.x, y: L.porch.y },
     props: [
       { kind: 'bed', tx: 2, ty: 2, solid: true, interactKind: 'bed', message: 'The bed. Sleep until morning.' },
       { kind: 'chest', tx: 11, ty: 2, solid: true, message: 'The storage chest. Home is where the clutter is.' },
@@ -1079,7 +1297,7 @@ export function buildHollowWorld({ highwayOpen = false, woodsLit = false } = {})
   const forge = buildInterior({
     key: 'Forge', name: 'The Forge', width: 14, height: 10, doorX: 7, seed: 0x4f0a33,
     curfewLocked: true,
-    exit: { key: 'Crossroads', x: 8, y: 11 },
+    exit: { key: OVERWORLD_KEY, x: L.forgeLanding.x, y: L.forgeLanding.y },
     props: [
       { kind: 'counter', tx: 3, ty: 3, solid: true, message: 'The forge counter. Tools to be mended, someday.' },
       { kind: 'furnace', tx: 11, ty: 2, solid: true, message: 'The smelting furnace. Cold, but not unused.' },
@@ -1091,7 +1309,7 @@ export function buildHollowWorld({ highwayOpen = false, woodsLit = false } = {})
   const apothecary = buildInterior({
     key: 'Apothecary', name: 'The Apothecary', width: 14, height: 10, doorX: 7, seed: 0x5a9c00,
     curfewLocked: true,
-    exit: { key: 'Crossroads', x: 33, y: 11 },
+    exit: { key: OVERWORLD_KEY, x: L.apothecaryLanding.x, y: L.apothecaryLanding.y },
     props: [
       { kind: 'counter', tx: 4, ty: 3, solid: true, message: 'The herbalist counter. Jars of things half-named.' },
       { kind: 'press', tx: 11, ty: 3, solid: true, message: 'The oil press. It smells of pine and rain.' },
@@ -1106,11 +1324,9 @@ export function buildHollowWorld({ highwayOpen = false, woodsLit = false } = {})
     curfewLocked: true,
     // The exterior door faces north (the building sits south of the street), so the porch landing
     // is the stub tile just north of it, facing back up the stub toward the street.
-    exit: { key: 'Crossroads', x: 9, y: 20, facing: FACING.UP },
+    exit: { key: OVERWORLD_KEY, x: L.dinerLanding.x, y: L.dinerLanding.y, facing: FACING.UP },
     props: [
       { kind: 'counter', tx: 5, ty: 3, solid: true, message: 'The diner counter. Coffee, once there is a diner.' },
-      // Milestone 3: the notice board is the town's errand queue — `interactKind: 'board'` is the tag
-      // `tryInteract`'s branch reads to open the errand overlay (Marge's talk branch has no anchor here).
       { kind: 'board', tx: 10, ty: 10, solid: true, interactKind: 'board', message: 'The town notice board. Most of the notices are older than the fog.' },
       { kind: 'booth', tx: 3, ty: 7, solid: true, message: 'A booth. The seat still holds the warmth of nobody.' },
       { kind: 'booth', tx: 3, ty: 4, solid: true, message: 'A booth. The seat still holds the warmth of nobody.' },
@@ -1121,7 +1337,7 @@ export function buildHollowWorld({ highwayOpen = false, woodsLit = false } = {})
   const watchtower = buildInterior({
     key: 'Watchtower', name: 'The Watchtower', width: 12, height: 10, doorX: 6, seed: 0x7a2b00,
     curfewLocked: true,
-    exit: { key: 'Crossroads', x: 33, y: 20, facing: FACING.UP },
+    exit: { key: OVERWORLD_KEY, x: L.watchtowerLanding.x, y: L.watchtowerLanding.y, facing: FACING.UP },
     props: [
       { kind: 'table', tx: 6, ty: 4, solid: true, message: 'The valley map table. The hollow is smaller than it used to be.' },
       { kind: 'rope', tx: 2, ty: 2, solid: false, message: 'The bell rope. It would carry a long way — if there were a bell.' },
@@ -1130,9 +1346,7 @@ export function buildHollowWorld({ highwayOpen = false, woodsLit = false } = {})
   });
 
   const locations = new Map([
-    ['Homestead', homestead],
-    ['Crossroads', crossroads],
-    ['DeepWoods', deepWoods],
+    [OVERWORLD_KEY, overworld],
     ['Farmhouse', farmhouse],
     ['Forge', forge],
     ['Apothecary', apothecary],
@@ -1144,3 +1358,22 @@ export function buildHollowWorld({ highwayOpen = false, woodsLit = false } = {})
 }
 
 export { HollowProp, HollowMap, HollowLocation };
+
+// ---------------------------------------------------------------------------
+// Re-exports: the canonical overworld coordinate table (js/world/overworld.js) plus the familiar
+// shell/test names, kept as thin aliases so every consumer reads one source of truth.
+// ---------------------------------------------------------------------------
+export {
+  OVERWORLD_KEY, OVERWORLD_WIDTH, OVERWORLD_HEIGHT, OVERWORLD_ORIGINS, OVERWORLD_LANDMARKS,
+  OVERWORLD_START, OVERWORLD_PORCH_LANDING, OVERWORLD_LOOP_WARP, OVERWORLD_LOOP_LANDING,
+  OVERWORLD_HIGHWAY_EXIT, isHighwayExitTile, overworldRegionAt, legacyToOverworldTile,
+} from '../../../js/world/overworld.js';
+
+/** Legacy alias for the Loop Warp's NW landing (`OVERWORLD_LOOP_LANDING`). */
+export const HOLLOW_LOOP_LANDING = OVERWORLD_LOOP_LANDING;
+export const PORCH_LANDING = OVERWORLD_PORCH_LANDING;
+export const HOLLOW_STATIC_LIGHTS = OVERWORLD_STATIC_LIGHTS;
+export const HOLLOW_BEACON_LIGHTS = OVERWORLD_BEACON_LIGHTS;
+export const MOON_BLOOM_FORAGE_SPOTS = OVERWORLD_MOON_BLOOM_FORAGE_SPOTS;
+export const GHOST_CAP_FORAGE_SPOTS = OVERWORLD_GHOST_CAP_FORAGE_SPOTS;
+export const DEEP_GHOST_CAP_FORAGE_SPOTS = OVERWORLD_DEEP_GHOST_CAP_FORAGE_SPOTS;

@@ -22,8 +22,11 @@ import {
   PX_PER_TILE,
   K_MIN,
   K_MAX,
+  ZOOM_OUT_FACTOR,
   fovFor,
   fieldOfViewScale,
+  autoScaleFor,
+  zoomFloorFor,
   computeZoomPlan,
   stepZoom,
   zoomLabel,
@@ -70,74 +73,106 @@ function check(name, fn) {
 // Section 1: the view policy
 // ---------------------------------------------------------------------------
 
-check('Section 1: FOV budgets and the legibility clamp are pinned', () => {
-  assert.deepEqual(FOV.fine, { across: 24, tall: 12 });
-  assert.deepEqual(FOV.touch, { across: 14, tall: 10 });
-  assert.equal(PX_PER_TILE.min, 24);
-  assert.equal(PX_PER_TILE.max, 64);
-  assert.equal(K_MIN, 1.5);
-  assert.equal(K_MAX, 4);
-  assert.equal(fovFor('touch').across, 14);
-  assert.equal(fovFor('anything-else').across, 24, 'unknown classes get the desktop budget');
+check('Section 1: FOV budgets and the legibility clamp are pinned (Milestone 8: the closer camera)', () => {
+  assert.deepEqual(FOV.fine, { across: 16, tall: 8 });
+  assert.deepEqual(FOV.touch, { across: 10, tall: 10 });
+  assert.equal(PX_PER_TILE.min, 32);
+  assert.equal(PX_PER_TILE.max, 128);
+  assert.equal(K_MIN, 2);
+  assert.equal(K_MAX, 8);
+  assert.equal(ZOOM_OUT_FACTOR, 0.65);
+  assert.equal(fovFor('touch').across, 10);
+  assert.equal(fovFor('anything-else').across, 16, 'unknown classes get the desktop budget');
 });
 
-check('Section 1: desktop 1222x1186 gets 24 tiles across (~51 px/tile)', () => {
+check('Section 1: desktop 1222x1186 gets 16 tiles across (~76 px/tile) — the intimate camera', () => {
   const field = fieldOfViewScale({ cssWidth: 1222, cssHeight: 1186, deviceClass: 'fine' });
   assert.equal(field.limitedBy, 'width');
-  assert.ok(Math.abs(field.k - 1222 / (24 * 16)) < 1e-9);
+  assert.ok(Math.abs(field.k - 1222 / (16 * 16)) < 1e-9);
   const plan = computeZoomPlan({ cssWidth: 1222, cssHeight: 1186, deviceClass: 'fine' });
   assert.equal(plan.auto, true);
   assert.equal(plan.clamped, false);
-  assert.ok(Math.abs(plan.k * 16 - 50.9) < 0.2, 'about 51 CSS px per tile');
+  assert.ok(Math.abs(plan.k * 16 - 76.4) < 0.1, 'about 76 CSS px per tile');
   const view = tilesVisible(1222, 1186, plan.k);
-  assert.ok(Math.abs(view.x - 24) < 1e-6);
-  assert.ok(view.y > 23 && view.y < 24);
+  assert.ok(Math.abs(view.x - 16) < 1e-6);
+  assert.ok(view.y > 15 && view.y < 16);
+  assert.ok(plan.k >= K_MIN && plan.k <= K_MAX);
 });
 
-check('Section 1: phone 390x844 (touch) gets 14 tiles across (28 px/tile) — not 4.9', () => {
+check('Section 1: 1920x920 desktop stays inside the 14-18 tiles-across band (height-limited)', () => {
+  const field = fieldOfViewScale({ cssWidth: 1920, cssHeight: 920, deviceClass: 'fine' });
+  assert.equal(field.limitedBy, 'height', 'the 8-tall budget binds on a 16:9 monitor');
+  const plan = computeZoomPlan({ cssWidth: 1920, cssHeight: 920, deviceClass: 'fine' });
+  const view = tilesVisible(1920, 920, plan.k);
+  assert.ok(view.x >= 14 && view.x <= 18, `expected 14-18 across, got ${view.x.toFixed(2)}`);
+  assert.ok(view.x > 16 && view.x < 17, 'about 16.7 across');
+  assert.ok(Math.abs(view.y - 8) < 1e-6);
+});
+
+check('Section 1: phone 390x844 (touch) gets 10 tiles across (39 px/tile) with the thumb clearance', () => {
   const plan = computeZoomPlan({ cssWidth: 390, cssHeight: 844, deviceClass: 'touch' });
   assert.equal(plan.clamped, false);
-  assert.ok(Math.abs(plan.k * 16 - 27.86) < 0.05);
   const view = tilesVisible(390, 844, plan.k);
-  assert.ok(Math.abs(view.x - 14) < 1e-6);
-  // The pre-M7 behaviour: the raw window fit was 390/1280 = 0.305 => 4.9 px/tile.
-  assert.ok(plan.k > 0.305 * 5, 'the new default is more than five times the old scale');
+  assert.ok(view.x >= 9 && view.x <= 12, `expected 9-12 across, got ${view.x.toFixed(2)}`);
+  assert.ok(Math.abs(view.x - 10) < 1e-6);
+  assert.ok(Math.abs(plan.k * 16 - 39) < 0.01);
 });
 
-check('Section 1: landscape phone 844x390 (touch) is height-limited, still readable', () => {
+check('Section 1: landscape phone 844x390 (touch) is height-limited, still readable (10 tall)', () => {
   const field = fieldOfViewScale({ cssWidth: 844, cssHeight: 390, deviceClass: 'touch' });
   assert.equal(field.limitedBy, 'height');
   const plan = computeZoomPlan({ cssWidth: 844, cssHeight: 390, deviceClass: 'touch' });
   assert.ok(Math.abs(plan.k - 390 / (10 * 16)) < 1e-9, 'the short axis supplies the tiles');
   const view = tilesVisible(844, 390, plan.k);
   assert.ok(Math.abs(view.y - 10) < 1e-6);
-  assert.ok(view.x > 20 && view.x < 22);
+  assert.ok(view.x > 21 && view.x < 22);
 });
 
-check('Section 1: a 2560px desktop is stopped by the ceiling, not by the tile budget', () => {
+check('Section 1: a 2560px desktop is stopped by the ceiling (128 px/tile), not by the tile budget', () => {
   const plan = computeZoomPlan({ cssWidth: 2560, cssHeight: 1440, deviceClass: 'fine' });
   assert.equal(plan.clamped, true);
   assert.equal(plan.k, K_MAX);
-  assert.equal(plan.k * 16, 64);
+  assert.equal(plan.k * 16, 128);
   const view = tilesVisible(2560, 1440, plan.k);
-  assert.ok(Math.abs(view.x - 40) < 1e-6, '40 tiles across at the ceiling');
+  assert.ok(Math.abs(view.x - 20) < 1e-6, '20 tiles across at the ceiling');
 });
 
-check('Section 1: a 320px phone is saved by the floor (24 px/tile minimum)', () => {
-  const plan = computeZoomPlan({ cssWidth: 320, cssHeight: 800, deviceClass: 'touch' });
-  assert.equal(plan.clamped, true, 'the tile budget asks for 1.43, below the floor');
+check('Section 1: a 280px phone is saved by the floor (32 px/tile minimum)', () => {
+  const plan = computeZoomPlan({ cssWidth: 280, cssHeight: 800, deviceClass: 'touch' });
+  assert.equal(plan.clamped, true, 'the tile budget asks for 1.75, below the floor');
   assert.equal(plan.k, K_MIN);
-  assert.equal(plan.k * 16, 24);
+  assert.equal(plan.k * 16, 32);
 });
 
-check('Section 1: a stored user zoom is absolute and clamped into the same range', () => {
-  const inRange = computeZoomPlan({ cssWidth: 1222, cssHeight: 1186, deviceClass: 'fine', userK: 2 });
-  assert.equal(inRange.k, 2);
+check('Section 1: the viewport-relative zoom-out floor stops the player revealing the whole overworld', () => {
+  // Desktop 1222: auto 4.77 -> floor = auto * 0.65 = 3.10 (never below K_MIN) => at most ~24.6 tiles across.
+  const desktop = computeZoomPlan({ cssWidth: 1222, cssHeight: 1186, deviceClass: 'fine', userK: 1 });
+  assert.ok(Math.abs(desktop.k - desktop.autoK * 0.65) < 1e-9);
+  assert.equal(desktop.clamped, true);
+  const desktopView = tilesVisible(1222, 1186, desktop.k);
+  assert.ok(desktopView.x < 26 && desktopView.x > 24, `desktop zoom-out stops at ~${desktopView.x.toFixed(1)} tiles`);
+  assert.ok(desktopView.x < 120, 'nowhere near the whole 120-wide overworld');
+  // Phone 390: auto 2.44 -> 2.44 * 0.65 = 1.58 < K_MIN, so the absolute 32 px/tile floor wins.
+  const phone = computeZoomPlan({ cssWidth: 390, cssHeight: 844, deviceClass: 'touch', userK: 0.5 });
+  assert.equal(phone.floorK, K_MIN);
+  assert.equal(phone.k, K_MIN);
+  assert.ok(tilesVisible(390, 844, phone.k).x < 13, 'a phone can widen to only ~12.2 tiles across');
+  // A stored user zoom above the floor is honoured as-is.
+  const kept = computeZoomPlan({ cssWidth: 1222, cssHeight: 1186, deviceClass: 'fine', userK: 4 });
+  assert.equal(kept.k, 4);
+  assert.equal(kept.clamped, false);
+  assert.equal(zoomFloorFor({ cssWidth: 390, cssHeight: 844, deviceClass: 'touch' }), K_MIN);
+  assert.equal(autoScaleFor({ cssWidth: 390, cssHeight: 844, deviceClass: 'touch' }), 390 / 160);
+});
+
+check('Section 1: a stored user zoom is absolute and clamped into [floorK, K_MAX]', () => {
+  const inRange = computeZoomPlan({ cssWidth: 1222, cssHeight: 1186, deviceClass: 'fine', userK: 4 });
+  assert.equal(inRange.k, 4);
   assert.equal(inRange.auto, false);
   assert.equal(inRange.limitedBy, 'user');
 
   const low = computeZoomPlan({ cssWidth: 1222, cssHeight: 1186, deviceClass: 'fine', userK: 0.4 });
-  assert.equal(low.k, K_MIN);
+  assert.equal(low.k, low.floorK);
   assert.equal(low.clamped, true);
 
   const high = computeZoomPlan({ cssWidth: 1222, cssHeight: 1186, deviceClass: 'fine', userK: 9 });
@@ -149,19 +184,22 @@ check('Section 1: a stored user zoom is absolute and clamped into the same range
   }
 });
 
-check('Section 1: the zoom keys step 1.25x from the applied scale and stop at the bounds', () => {
-  assert.deepEqual(stepZoom(2, 1), { userK: 2.5 });
-  assert.deepEqual(stepZoom(2, -1), { userK: 1.6 });
-  assert.deepEqual(stepZoom(3.6, 1), { userK: K_MAX }, 'a step past the ceiling returns the ceiling');
-  assert.deepEqual(stepZoom(1.6, -1), { userK: K_MIN }, 'a step past the floor returns the floor');
+check('Section 1: the zoom keys step 1.25x from the applied scale and stop at [floorK, K_MAX]', () => {
+  assert.deepEqual(stepZoom(4, 1), { userK: 5 });
+  assert.deepEqual(stepZoom(4, -1), { userK: 3.2 });
+  assert.deepEqual(stepZoom(7, 1, 2), { userK: K_MAX }, 'a step past the ceiling returns the ceiling');
+  assert.deepEqual(stepZoom(2.2, -1, 2), { userK: 2 }, 'a step past the floor returns the floor');
   assert.deepEqual(stepZoom(2, 0), { userK: 'auto' }, '0 resets to auto');
   assert.deepEqual(stepZoom(NaN, 1), { userK: K_MIN * 1.25 }, 'a broken current scale starts at the floor');
+  // The dead-zone guard: at the viewport-relative floor, zooming in climbs immediately.
+  assert.deepEqual(stepZoom(3.1, 1, 3.1), { userK: 3.1 * 1.25 });
+  assert.deepEqual(stepZoom(3.1, -1, 3.1), { userK: 3.1 });
 });
 
 check('Section 1: the zoom caption is relative to the device default', () => {
-  assert.equal(zoomLabel(3.18, 3.18), 'x1.00 of the default view');
+  assert.equal(zoomLabel(4.77, 4.77), 'x1.00 of the default view');
   assert.equal(zoomLabel(4, 2), 'x2.00 of the default view');
-  assert.equal(zoomLabel(2, NaN), 'x1.33 of the default view', 'a missing auto scale falls back to the floor');
+  assert.equal(zoomLabel(2, NaN), 'x1.00 of the default view', 'a missing auto scale falls back to K_MIN');
 });
 
 // ---------------------------------------------------------------------------

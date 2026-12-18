@@ -33,12 +33,15 @@
  * @module js/monsters/nightSpawnPlan
  */
 
+import { OVERWORLD_KEY } from '../world/overworld.js';
+
 /** The night-1 rail's scripted pieces: crawler count range, the dormant-stare geometry. */
 export const NIGHT1_RAIL = Object.freeze({
   crawlerCountRange: Object.freeze([1, 2]),
   dormantStare: Object.freeze({
     archetype: 'hollowed',
-    /** Tiles beyond the porch light's edge the Hollowed stands at when the night begins. */
+    /** Tiles beyond the farmhouse porch light's tile the Hollowed stands at when the night begins
+     * (due south — the shell derives the tile from the overworld's porch-light coordinate). */
     standoffTiles: 8,
     /** Approach distance (tiles) at which the watcher melts back into the pines (Q-6). */
     meltDistance: 2.5,
@@ -50,9 +53,18 @@ const MINE_KEY = /^UndergroundMine\d+$/;
 /**
  * Tonight's spawn plan for the shell's raid spawner. Pure over its inputs; see the module doc for
  * the precedence.
+ *
+ * Milestone 8: the three outdoor zones are one `Overworld` location, so the Homestead-specific
+ * branches (Night-1 rail, Beacon #1 crawler suppression) key on the REGION the farmer stands in,
+ * passed by the shell (`region: 'homestead' | 'crossroads' | 'woods' | null`, derived from the
+ * farmer's tile with `overworldRegionAt`). Legacy callers that still pass `locationKey:
+ * 'Homestead'` keep their meaning through the same inference.
+ *
  * @param {object} [plan]
  * @param {number} [plan.daysPlayed=1] the 1-based day counter
  * @param {string} [plan.locationKey=''] the location the raid would spawn in
+ * @param {'homestead'|'crossroads'|'woods'|null} [plan.region=null] on 'Overworld': which legacy
+ *   region of the unified map the farmer stands in
  * @param {{ homestead: boolean, woods: boolean, mine: boolean }} [plan.beacons=null] the live beacon bag
  * @param {boolean} [plan.day1IntroDone=false] the Day-1 onboarding's closed flag (sleep/pass-out)
  * @param {boolean} [plan.isMidnightSurge=false] whether the clock is past midnight
@@ -64,6 +76,7 @@ const MINE_KEY = /^UndergroundMine\d+$/;
 export function getNightSpawnPlan({
   daysPlayed = 1,
   locationKey = '',
+  region = null,
   beacons = null,
   day1IntroDone = false,
   isMidnightSurge = false,
@@ -75,15 +88,19 @@ export function getNightSpawnPlan({
     return { ...quiet, reason: 'mine-bands' };
   }
 
+  // The Homestead's own rules live on its region of the unified overworld (legacy key fallback
+  // for callers that still speak zone keys directly).
+  const inHomestead = locationKey === OVERWORLD_KEY ? region === 'homestead' : locationKey === 'Homestead';
+
   // 2. Beacon #3 lifts the fog: the outdoor night spawns stop. (Endless keeps the mine's bands.)
   if (beacons?.mine === true) {
     return { ...quiet, reason: 'beacon-3-highway-open' };
   }
 
-  // 3. Night 1 — the safety rail. Only the Homestead carries the scripted scare; the midnight
-  //    surge is suppressed so the first night cannot escalate past it.
+  // 3. Night 1 — the safety rail. Only the Homestead region carries the scripted scare; the
+  //    midnight surge is suppressed so the first night cannot escalate past it.
   if (daysPlayed === 1 && day1IntroDone !== true) {
-    if (locationKey === 'Homestead') {
+    if (inHomestead) {
       return {
         allowRaid: false, // the rail REPLACES the raid — one scripted night, no accumulation
         roster: [],
@@ -97,7 +114,7 @@ export function getNightSpawnPlan({
   }
 
   // 4. Beacon #1 secures the yard: the crawlers are excluded, the wisps are not.
-  if (locationKey === 'Homestead' && beacons?.homestead === true) {
+  if (inHomestead && beacons?.homestead === true) {
     return {
       allowRaid: true,
       roster: ['wispLure'],

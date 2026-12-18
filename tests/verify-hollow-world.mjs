@@ -1,31 +1,27 @@
 /**
- * verify-hollow-world.mjs — Milestone 1 checks for the Harvest Hollow world topology
- * (`games/harvest-hollow/world/hollowWorld.js`): the walkable shape of the four outdoor zones, the
- * five enterable interiors and the highway loop warp, built as procedural tile/building stubs on
- * top of the ported `GameLocation` collision core.
+ * verify-hollow-world.mjs — the Milestone 1 topology checks, re-expressed for Milestone 8's
+ * unified overworld (`games/harvest-hollow/world/hollowWorld.js`): ONE 120 x 96 outdoor
+ * `Overworld` GameLocation plus the five enterable interiors, the highway loop warp and the Mine
+ * Entrance Arch.
  *
  * The contract this file exists to protect:
- *   - the eight hollow locations register under stable keys, and — beside the Mine — they are the
- *     nine topology locations the session knows about. (`'Farm'` stays registered for the
- *     serializer's persistence contract, but no hollow warp targets it, so this suite never builds
- *     one; the real `FarmWorld` needs the DOM stubs verify-engine supplies.)
+ *   - the six hollow locations register under stable keys — the unified overworld and the five
+ *     interiors — beside the Mine: the seven topology locations the session knows about.
+ *   - the Overworld is OVERWORLD_WIDTH x OVERWORLD_HEIGHT (120 x 96) and its outer ring is a solid
+ *     WALL boundary all the way round — no opening lets the farmer walk off the map (the collision
+ *     core allows out-of-bounds, so the ring is the only border guard).
  *   - every step-on warp resolves to a registered location and lands on a walkable tile — and never
- *     lands on another warp tile, so no warp chains (`hollowWorld.js` header: "landing tiles are
- *     never warp tiles").
- *   - every zone frames itself with a solid WALL ring. That is the only border rule the ported
- *     collision has, because out-of-bounds is *legal* (`GameLocation.cs` L2502-2513 returns false),
- *     exactly like the shipped maps; the ring is carved to walkable openings only where a warp lives
- *     — a DOOR door tile, or (on the Crossroads east edge) the highway's MIST fog — and a Back-layer
- *     `Passable` key is what makes a tile block (`GameLocation.cs` L2780-2803, `isTilePassable`
- *     L2899-2912).
+ *     lands on another warp tile, so no warp chains. The five interior door warps land on walkable
+ *     Overworld porches; the Mine Entrance Arch warps to the Mine lobby and the lobby's exit
+ *     landing (mineLanding) is a walkable non-warp tile beside the arch.
  *   - MIST is walkable like grass — `HollowMap.getTile` answers `null` for it — which is what lets
- *     the farmer step onto the highway fog and trigger the loop warp.
- *   - the boot landing (`HOLLOW_START`) and the loop-warp landing (`HOLLOW_LOOP_LANDING`) are
- *     walkable and are not themselves warp tiles.
+ *     the farmer step onto the SE roadblock's mist and trigger the fade Loop Warp back to the NW
+ *     entrance, and walk the glade rim.
+ *   - the boot landing (`OVERWORLD_START`, the SE road beside the Fallen Tree) and the Loop Warp
+ *     landing (`OVERWORLD_LOOP_LANDING`, the NW highway entrance) are walkable and not warp tiles.
  *   - building footprints stay solid: a path may lead to a building's door but never run *through*
  *     its footprint — a bisected building is the milestone-1 review's blocker.
- *   - a WALL tile blocks without carrying the `Water` key: walls are not watering-can refill sources
- *     (`canRefillWateringCanOnTile` reads the property off whatever `getTile` answers, L2299-2303).
+ *   - a WALL tile blocks without carrying the `Water` key: walls are not watering-can refill sources.
  *
  * No DOM is needed: `hollowWorld.js` is Node-safe by contract (the terrain bake is guarded on
  * `document`, the `stubMap.js` contract), and the collision probes use the same duck-typed farmer
@@ -36,8 +32,14 @@ import assert from 'node:assert/strict';
 import {
   buildHollowWorld,
   HollowLocation,
-  HOLLOW_START,
-  HOLLOW_LOOP_LANDING,
+  OVERWORLD_START,
+  OVERWORLD_LOOP_LANDING,
+  OVERWORLD_KEY,
+  OVERWORLD_LANDMARKS,
+  OVERWORLD_WIDTH,
+  OVERWORLD_HEIGHT,
+  OVERWORLD_LOOP_WARP,
+  OVERWORLD_HIGHWAY_EXIT,
 } from '../games/harvest-hollow/world/hollowWorld.js';
 import { TILE_TYPE, SIM_TILE } from '../games/harvest-hollow/constants.js';
 import { LAYER } from '../js/locations/GameLocation.js';
@@ -56,11 +58,14 @@ function check(name, fn) {
 // The world, built once. `bakeTerrain()` is deliberately not called here — it is a browser-only
 // no-op under Node, and collision reads the tile grid, not the paint.
 const { locations: hollow } = buildHollowWorld();
+const overworld = hollow.get(OVERWORLD_KEY);
 
-// The Mine beside the eight hollow zones: the nine topology locations the session registers. Built
-// the canonical way (the ruleset factory compiles `MINE_ENTRANCE`), headless-safe.
+// The Mine beside the six hollow locations: the seven topology locations the session registers.
+// Built the canonical way (the ruleset factory compiles `MINE_ENTRANCE`), headless-safe.
 const mine = stardewDemoRuleset.factories.createMine();
 const registry = new Map([...hollow, ['Mine', mine]]);
+
+const INTERIOR_KEYS = ['Apothecary', 'Diner', 'Farmhouse', 'Forge', 'Watchtower'];
 
 /**
  * A farmer-shaped probe parked far off the map. Its "tiles I am already standing on" corner set
@@ -113,13 +118,13 @@ function perimeterTiles(loc) {
 }
 
 // ---------------------------------------------------------------------------
-// Registration — the nine topology locations
+// Registration — the seven topology locations
 // ---------------------------------------------------------------------------
 
-check('buildHollowWorld registers the eight hollow locations under stable keys', () => {
+check('buildHollowWorld registers the unified Overworld + five interiors under stable keys', () => {
   assert.deepEqual(
     [...hollow.keys()].sort(),
-    ['Apothecary', 'Crossroads', 'DeepWoods', 'Diner', 'Farmhouse', 'Forge', 'Homestead', 'Watchtower'],
+    ['Apothecary', 'Diner', 'Farmhouse', 'Forge', 'Overworld', 'Watchtower'],
   );
   for (const [key, loc] of hollow) {
     assert.ok(loc instanceof HollowLocation, `${key} must be a HollowLocation`);
@@ -128,37 +133,48 @@ check('buildHollowWorld registers the eight hollow locations under stable keys',
   }
 });
 
-check('the nine topology locations register beside the mine (the farm is serializer-only)', () => {
-  assert.equal(registry.size, 9); // eight hollow zones + the Mine entrance
+check('the seven topology locations register beside the mine; one outdoors, five interiors', () => {
+  assert.equal(registry.size, 7); // Overworld + five interiors + the Mine entrance
   assert.ok(registry.has('Mine'));
   assert.ok(mine.map !== null); // the entrance compiled its template
-  // The three outdoor zones read as outdoors; the five interiors do not.
-  for (const key of ['Homestead', 'Crossroads', 'DeepWoods']) {
-    assert.equal(hollow.get(key).isOutdoors, true, `${key} is outdoors`);
-  }
-  for (const key of ['Farmhouse', 'Forge', 'Apothecary', 'Diner', 'Watchtower']) {
+  assert.equal(hollow.get(OVERWORLD_KEY).isOutdoors, true, 'the Overworld is outdoors');
+  for (const key of INTERIOR_KEYS) {
     assert.equal(hollow.get(key).isOutdoors, false, `${key} is an interior`);
   }
+});
+
+check('the unified Overworld is 120 x 96 tiles and the legacy zone origins sit inside it', () => {
+  assert.equal(overworld.width, OVERWORLD_WIDTH);
+  assert.equal(overworld.height, OVERWORLD_HEIGHT);
+  assert.equal(OVERWORLD_WIDTH, 120);
+  assert.equal(OVERWORLD_HEIGHT, 96);
+  // The three legacy regions (Homestead / Crossroads / DeepWoods) are pure translations now.
+  const L = OVERWORLD_LANDMARKS;
+  assert.equal(overworld.tileAt(L.porch.x, L.porch.y), TILE_TYPE.PATH); // legacy Homestead (24,11) -> (34,19)
+  assert.equal(overworld.tileAt(L.streetlamp.x, L.streetlamp.y + 1), TILE_TYPE.PATH); // legacy street row 16 -> 48
+  assert.equal(overworld.tileAt(L.beacon1.x, L.beacon1.y), TILE_TYPE.GRASS);
 });
 
 // ---------------------------------------------------------------------------
 // The warp graph — every edge resolves, lands walkable, never chains
 // ---------------------------------------------------------------------------
 
-check('every warp target resolves to a registered location (18 edges in the graph)', () => {
+check('every warp target resolves to a registered location (15 edges closed, 11 with the highway open)', () => {
   let warps = 0;
   for (const [key, loc] of hollow) {
     for (const warp of loc.warps.values()) {
       warps++;
-      assert.ok(
-        registry.has(warp.key),
-        `${key} warp (${warp.tx},${warp.ty}) targets unregistered key '${warp.key}'`,
-      );
+      assert.ok(registry.has(warp.key), `${key} warp (${warp.tx},${warp.ty}) targets unregistered key '${warp.key}'`);
     }
   }
-  // The exact topology: Homestead 4, Crossroads 8 (4 doors + 3 mist + 1 west), DeepWoods 1, and one
-  // door per interior. A drift here means an edge was added or dropped.
-  assert.equal(warps, 18, `expected the Milestone 1 warp graph (18), found ${warps}`);
+  // Closed: Overworld 10 (5 doors + 5 interiors' source doors counted on the overworld? no:
+  // 5 door warps + 1 Mine Entrance Arch + 4 mist loop warps) + 5 interior doors = 15.
+  assert.equal(warps, 15, `expected 15 warp edges on the closed world, found ${warps}`);
+
+  const openWorld = buildHollowWorld({ highwayOpen: true }).locations;
+  let openWarps = 0;
+  for (const loc of openWorld.values()) openWarps += loc.warps.size;
+  assert.equal(openWarps, 11, `expected 11 warp edges with the highway open, found ${openWarps}`);
 });
 
 check('every warp target tile is walkable and never itself a warp (no chain)', () => {
@@ -171,7 +187,6 @@ check('every warp target tile is walkable and never itself a warp (no chain)', (
         false,
         `${key} (${warp.tx},${warp.ty}) lands on ${warp.key} (${warp.x},${warp.y}), which is not walkable`,
       );
-      // The Mine is a plain GameLocation (no warp table); the hollow zones answer `warpAt`.
       if (typeof target.warpAt === 'function') {
         assert.equal(
           target.warpAt(warp.x, warp.y),
@@ -183,61 +198,84 @@ check('every warp target tile is walkable and never itself a warp (no chain)', (
   }
 });
 
+check('the Mine Entrance Arch warps to the Mine lobby; its landing is beside the arch, never on it', () => {
+  const arch = OVERWORLD_LANDMARKS.mineArch;
+  const landing = OVERWORLD_LANDMARKS.mineLanding;
+  const warp = overworld.warpAt(arch.x, arch.y);
+  assert.ok(warp, 'the arch tile must carry a warp');
+  assert.equal(warp.key, 'Mine');
+  assert.equal(warp.x, 14);
+  assert.equal(warp.y, 3);
+  const farmer = parkedFarmer();
+  assert.equal(overworld.isCollidingPosition(probe(landing.x, landing.y), farmer), false, 'mineLanding must be walkable');
+  assert.equal(overworld.warpAt(landing.x, landing.y), null, 'mineLanding must not be a warp tile');
+  assert.equal(arch.x, landing.x);
+  assert.equal(arch.y, landing.y + 1, 'the landing sits directly north of the arch');
+});
+
 check('the boot landing and the loop-warp landing are walkable and not warp tiles', () => {
   const farmer = parkedFarmer();
-  for (const landing of [HOLLOW_START, HOLLOW_LOOP_LANDING]) {
-    const target = registry.get(landing.key);
-    assert.ok(target, `landing key '${landing.key}' must be registered`);
+  for (const landing of [OVERWORLD_START, OVERWORLD_LOOP_LANDING]) {
+    assert.equal(landing.key, OVERWORLD_KEY);
     assert.equal(
-      target.isCollidingPosition(probe(landing.x, landing.y), farmer),
+      overworld.isCollidingPosition(probe(landing.x, landing.y), farmer),
       false,
       `landing ${landing.key} (${landing.x},${landing.y}) must be walkable`,
     );
-    assert.equal(
-      target.warpAt(landing.x, landing.y),
-      null,
-      `landing ${landing.key} (${landing.x},${landing.y}) must not be a warp (no chain on arrival)`,
-    );
+    assert.equal(overworld.warpAt(landing.x, landing.y), null, 'a landing must not be a warp (no chain on arrival)');
   }
+  // The fresh-run spawn is at the SE Crash Site beside the Fallen Tree; the Loop Warp lands on
+  // the NW highway entrance.
+  assert.equal(OVERWORLD_START.x, OVERWORLD_LANDMARKS.start.x);
+  assert.equal(OVERWORLD_LOOP_LANDING.x, OVERWORLD_LANDMARKS.loopLanding.x);
 });
 
 // ---------------------------------------------------------------------------
-// The border rule — a solid ring, carved to walkable openings only where a warp lives
+// The border rule — a solid ring, carved to walkable openings only where a mouth lives
 // ---------------------------------------------------------------------------
 
-check('the perimeter ring is solid WALL everywhere except the walkable warp openings', () => {
+check('the Overworld perimeter ring is solid WALL all the way round (no walk-off openings)', () => {
   const farmer = parkedFarmer();
-  for (const [key, loc] of hollow) {
+  for (const [tx, ty] of perimeterTiles(overworld)) {
+    const type = overworld.tileAt(tx, ty);
+    const blocked = overworld.isCollidingPosition(probe(tx, ty), farmer);
+    assert.equal(type, TILE_TYPE.WALL, `Overworld perimeter (${tx},${ty}) must be WALL, got ${type}`);
+    assert.equal(blocked, true, `Overworld perimeter wall (${tx},${ty}) must block — out-of-bounds is legal, the ring is not`);
+  }
+  // Walking off the map never collides by itself (the collision core allows out-of-bounds), so the
+  // ring is what keeps the farmer in: every ring tile blocks, including the old mouth spots.
+  for (const [tx, ty] of [[0, 5], [0, 6], [113, 95], [114, 95]]) {
+    assert.equal(overworld.isCollidingPosition(probe(tx, ty), farmer), true, `ring (${tx},${ty}) must block`);
+  }
+});
+
+check('each interior ring is solid WALL except its one south DOOR, which carries the exit warp', () => {
+  const farmer = parkedFarmer();
+  for (const key of INTERIOR_KEYS) {
+    const loc = hollow.get(key);
     for (const [tx, ty] of perimeterTiles(loc)) {
       const type = loc.tileAt(tx, ty);
       const blocked = loc.isCollidingPosition(probe(tx, ty), farmer);
-      // The ring's only gaps: a DOOR door tile, or the highway's MIST fog on the Crossroads east
-      // edge. Both are walkable and both carry the warp they exist for.
-      const isOpening = type === TILE_TYPE.DOOR || type === TILE_TYPE.MIST;
-      if (isOpening) {
-        assert.equal(blocked, false, `${key} perimeter opening (${tx},${ty}) must be walkable`);
-        assert.ok(loc.warpAt(tx, ty), `${key} perimeter opening (${tx},${ty}) must carry a warp`);
+      if (type === TILE_TYPE.DOOR) {
+        assert.equal(blocked, false, `${key} door (${tx},${ty}) must be walkable`);
+        assert.ok(loc.warpAt(tx, ty), `${key} door (${tx},${ty}) must carry a warp`);
+        assert.equal(ty, loc.height - 1, `${key}: the only ring opening is the south door`);
       } else {
-        assert.equal(
-          type,
-          TILE_TYPE.WALL,
-          `${key} perimeter (${tx},${ty}) must be WALL or a warp opening, got ${type}`,
-        );
-        assert.equal(blocked, true, `${key} perimeter wall (${tx},${ty}) must block — out-of-bounds is legal, the ring is not`);
+        assert.equal(type, TILE_TYPE.WALL, `${key} perimeter (${tx},${ty}) must be WALL, got ${type}`);
+        assert.equal(blocked, true, `${key} perimeter wall (${tx},${ty}) must block`);
       }
     }
   }
 });
 
-check('each interior has one south door warping to a walkable outdoor porch', () => {
+check('each interior has one south door warping to a walkable Overworld porch', () => {
   const farmer = parkedFarmer();
-  const outdoor = new Set(['Homestead', 'Crossroads', 'DeepWoods']);
-  for (const key of ['Farmhouse', 'Forge', 'Apothecary', 'Diner', 'Watchtower']) {
+  for (const key of INTERIOR_KEYS) {
     const loc = hollow.get(key);
     const doors = [...loc.warps.values()].filter((w) => w.ty === loc.height - 1);
     assert.equal(doors.length, 1, `${key} must have exactly one south door warp`);
     const door = doors[0];
-    assert.ok(outdoor.has(door.key), `${key} door must lead outside, got '${door.key}'`);
+    assert.equal(door.key, OVERWORLD_KEY, `${key} door must lead to the Overworld, got '${door.key}'`);
     const target = registry.get(door.key);
     assert.equal(target.isOutdoors, true, `${key} door must land outdoors`);
     assert.equal(
@@ -245,49 +283,50 @@ check('each interior has one south door warping to a walkable outdoor porch', ()
       false,
       `${key} door lands on ${door.key} (${door.x},${door.y}), which is not walkable`,
     );
+    assert.equal(target.warpAt(door.x, door.y), null, `${key} door landing must not be another warp`);
+  }
+  // The five porches are the OVERWORLD_LANDMARKS landings translated from the legacy doors.
+  const L = OVERWORLD_LANDMARKS;
+  for (const [key, landing] of [
+    ['Farmhouse', L.porch], ['Forge', L.forgeLanding], ['Apothecary', L.apothecaryLanding],
+    ['Diner', L.dinerLanding], ['Watchtower', L.watchtowerLanding],
+  ]) {
+    const door = [...hollow.get(key).warps.values()].find((w) => w.ty === hollow.get(key).height - 1);
+    assert.equal(door.x, landing.x, `${key} exit x`);
+    assert.equal(door.y, landing.y, `${key} exit y`);
   }
 });
 
 // ---------------------------------------------------------------------------
-// MIST — walkable like grass, the highway fog doubles as the loop warp's trigger
+// MIST — walkable like grass, the SE roadblock mist doubles as the loop warp's trigger
 // ---------------------------------------------------------------------------
 
-check('mist is walkable like grass — the highway fog and the glade', () => {
+check('the SE Crash Site mist triggers the fade Loop Warp back onto the NW highway entrance', () => {
   const farmer = parkedFarmer();
-  const crossroads = hollow.get('Crossroads');
-
-  // The structural pin: `HollowMap.getTile` answers `null` for MIST (it is neither WATER, WALL nor
-  // SOIL), so the Back-layer impassable check never fires on it.
-  for (const ty of [15, 16, 17]) {
-    assert.equal(crossroads.map.getTile(LAYER.BACK, 43, ty), null, `highway mist (43,${ty}) must read null`);
-    assert.equal(crossroads.tileAt(43, ty), TILE_TYPE.MIST, `highway (43,${ty}) must be MIST`);
-  }
-
-  // The behavioural pin: the fog is walkable, each tile carries the loop warp, and the warp fades
-  // (the From-style no-exit beat) back to the Homestead's west side.
-  for (const ty of [15, 16, 17]) {
+  for (const t of OVERWORLD_LOOP_WARP.triggerTiles) {
+    assert.equal(overworld.tileAt(t.x, t.y), TILE_TYPE.MIST, `mist (${t.x},${t.y}) must be MIST`);
+    assert.equal(overworld.map.getTile(LAYER.BACK, t.x, t.y), null, `mist (${t.x},${t.y}) must read null`);
     assert.equal(
-      crossroads.isCollidingPosition(probe(43, ty), farmer),
+      overworld.isCollidingPosition(probe(t.x, t.y), farmer),
       false,
-      `highway mist (43,${ty}) must be walkable — step in and the loop takes you back`,
+      `mist (${t.x},${t.y}) must be walkable — step in and the loop takes you back`,
     );
-    const warp = crossroads.warpAt(43, ty);
-    assert.ok(warp, `highway mist (43,${ty}) must carry the loop warp`);
+    const warp = overworld.warpAt(t.x, t.y);
+    assert.ok(warp, `mist (${t.x},${t.y}) must carry the loop warp`);
     assert.equal(warp.fade, true, 'the loop warp must fade');
-    assert.equal(warp.key, 'Homestead');
-    assert.equal(warp.x, HOLLOW_LOOP_LANDING.x);
-    assert.equal(warp.y, HOLLOW_LOOP_LANDING.y);
+    assert.equal(warp.key, OVERWORLD_KEY);
+    assert.equal(warp.x, OVERWORLD_LOOP_LANDING.x);
+    assert.equal(warp.y, OVERWORLD_LOOP_LANDING.y);
   }
+});
 
-  // The glade fog in the Deep Woods is walkable too — Beacon #2 sits inside it, unlit.
-  const deepWoods = hollow.get('DeepWoods');
-  assert.equal(deepWoods.tileAt(38, 30), TILE_TYPE.MIST, 'the glade rim must be MIST');
-  assert.equal(deepWoods.map.getTile(LAYER.BACK, 38, 30), null, 'glade mist must read null');
-  assert.equal(
-    deepWoods.isCollidingPosition(probe(38, 30), farmer),
-    false,
-    'the glade mist must be walkable',
-  );
+check('the glade rim is MIST and walkable; Beacon #2 stands inside it unlit', () => {
+  const farmer = parkedFarmer();
+  const g = OVERWORLD_LANDMARKS.glade;
+  assert.equal(overworld.tileAt(g.x0, g.y0), TILE_TYPE.MIST, 'the glade rim must be MIST');
+  assert.equal(overworld.map.getTile(LAYER.BACK, g.x0, g.y0), null, 'glade mist must read null');
+  assert.equal(overworld.isCollidingPosition(probe(g.x0, g.y0), farmer), false, 'the glade mist must be walkable');
+  assert.equal(overworld.getObjectAt(OVERWORLD_LANDMARKS.beacon2.x, OVERWORLD_LANDMARKS.beacon2.y)?.kind, 'beacon');
 });
 
 // ---------------------------------------------------------------------------
@@ -323,8 +362,7 @@ check('building footprints stay solid — no path runs through a footprint (the 
       );
     }
   }
-  // The five exteriors: the farmhouse, the Forge, the Apothecary, the Diner, the Watchtower. A drift
-  // here means `building()` stopped recording its footprint.
+  // The five warpable exteriors: the farmhouse, the Forge, the Apothecary, the Diner, the Watchtower.
   assert.equal(footprints, 5, `expected the five building exteriors, found ${footprints}`);
 });
 
@@ -351,7 +389,7 @@ check('every building door is walkable and carries its warp to a registered loca
 check('a hollow wall blocks without the Water key — walls are not watering-can refill sources', () => {
   const farmer = parkedFarmer();
   for (const [key, loc] of hollow) {
-    // (0, 0) is ring WALL in every zone and interior — no opening touches a corner.
+    // (0, 0) is ring WALL in every location — no opening touches a corner.
     const tile = loc.map.getTile(LAYER.BACK, 0, 0);
     assert.ok(tile, `${key}: (0,0) must answer a Back-layer tile`);
     assert.ok(
@@ -370,11 +408,10 @@ check('a hollow wall blocks without the Water key — walls are not watering-can
       `${key}: the can must not refill off a wall (the blocker: WALL tiles answered WATER_TILE)`,
     );
   }
-  // The other half: the pond is still water and still refills — the fix must not flatten WATER.
-  const homestead = hollow.get('Homestead');
-  assert.equal(homestead.tileAt(37, 26), TILE_TYPE.WATER, 'the pond centre must be WATER');
+  // The other half: the Homestead pond (legacy (37,26) -> overworld (47,34)) is still water and refills.
+  assert.equal(overworld.tileAt(47, 34), TILE_TYPE.WATER, 'the pond centre must be WATER');
   assert.equal(
-    homestead.canRefillWateringCanOnTile(37, 26),
+    overworld.canRefillWateringCanOnTile(47, 34),
     true,
     'the pond must still refill the can',
   );

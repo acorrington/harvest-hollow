@@ -108,6 +108,13 @@ import {
   isHighwayExitTile,
   DEEP_GHOST_CAP_FORAGE_SPOTS,
 } from '../games/harvest-hollow/world/hollowWorld.js';
+// Milestone 8: the unified overworld's coordinate table (landmarks, loop warp, exit tiles).
+import {
+  OVERWORLD_KEY,
+  OVERWORLD_LANDMARKS,
+  OVERWORLD_LOOP_WARP,
+  OVERWORLD_HIGHWAY_EXIT,
+} from '../js/world/overworld.js';
 
 // ---------------------------------------------------------------------------
 // The persistence seams (bare session — the state bags seed headlessly)
@@ -187,7 +194,7 @@ check('progression: the BEATS table pins the four Day-1 beats verbatim', () => {
     BEATS.map((b) => b.id),
     ['beat1', 'beat2', 'beat3', 'beat4'],
   );
-  assert.equal(BEATS[0].objective, 'The highway is down. Find Vance at the Crossroads east edge — past the fallen tree.');
+  assert.equal(BEATS[0].objective, 'The highway is down. Find Vance at the Crash Site - past the fallen tree.');
   assert.equal(BEATS[1].objective, 'The fog is walking you home. Reach the Homestead and open the porch chest.');
   assert.equal(BEATS[2].objective, 'Meet the Crossroads: Clara at the Apothecary, Gideon at the Forge, Marge at the Diner.');
   assert.equal(BEATS[3].objective, 'The 6:00 bell locks the doors. Be inside — or be ready — for your first night.');
@@ -779,11 +786,11 @@ check('finale plan: the brazier r7.5 covers two guardians; all three stand >5 ti
 // 7. Serializer v5 (the GameSession seams — validate -> deserialize -> emit)
 // ===========================================================================
 
-check('serializer: SAVE_GAME_VERSION is 5 and a fresh export carries the v5 bags', () => {
-  assert.equal(SAVE_GAME_VERSION, 5);
+check('serializer: SAVE_GAME_VERSION is 6 and a fresh export carries the v5 bags', () => {
+  assert.equal(SAVE_GAME_VERSION, 6);
   assert.equal(SAVE_GAME_TAG, 'harvest-hollow');
   const snap = makeSession().exportSnapshot();
-  assert.equal(snap.version, 5);
+  assert.equal(snap.version, 6);
   assert.equal(snap.game, SAVE_GAME_TAG);
   assert.deepEqual(snap.state.beacons, { homestead: false, woods: false, mine: false });
   assert.deepEqual(snap.state.progression, createProgressionState());
@@ -870,117 +877,153 @@ check('serializer: validate rejects BEFORE mutation — a bad version or tag thr
 // 8. World topology — the in-place flips (Q-7) and the rail geometry
 // ===========================================================================
 
-check('highway: the closed Crossroads pins the fallen tree, the MIST ring and the fade loop warps', () => {
-  const crossroads = buildHollowWorld().locations.get('Crossroads');
-  assert.equal(crossroads.getObjectAt(40, 17)?.kind, 'tree');
-  assert.equal(crossroads.interactableAt(40, 17)?.kind, 'fallenTree');
-  assert.equal(crossroads.tileAt(43, 15), TILE_TYPE.MIST);
-  assert.equal(crossroads.tileAt(43, 16), TILE_TYPE.MIST);
-  assert.equal(crossroads.tileAt(43, 17), TILE_TYPE.MIST);
-  for (const ty of [15, 16, 17]) {
-    assert.equal(crossroads.warpAt(43, ty)?.key, 'Homestead');
-    assert.equal(crossroads.warpAt(43, ty)?.fade, true);
+check('highway: the closed Overworld pins the SE Fallen Tree, the MIST roadblock and the fade loop warps', () => {
+  const overworld = buildHollowWorld().locations.get(OVERWORLD_KEY);
+  const tree = OVERWORLD_LANDMARKS.fallenTree;
+  assert.equal(overworld.getObjectAt(tree.x, tree.y)?.kind, 'tree');
+  assert.equal(overworld.interactableAt(tree.x, tree.y)?.kind, 'fallenTree');
+  assert.equal(tree.x, 112);
+  assert.equal(tree.y, 88);
+  for (const t of OVERWORLD_LOOP_WARP.triggerTiles) {
+    assert.equal(overworld.tileAt(t.x, t.y), TILE_TYPE.MIST, `mist (${t.x},${t.y}) must be MIST`);
+    const warp = overworld.warpAt(t.x, t.y);
+    assert.equal(warp?.key, OVERWORLD_KEY);
+    assert.equal(warp?.fade, true);
+    assert.equal(warp?.x, OVERWORLD_LOOP_WARP.landing.x);
+    assert.equal(warp?.y, OVERWORLD_LOOP_WARP.landing.y);
+  }
+  // The outer ring stays sealed at the exit edge (row 95) both ways; the exit tiles (rows 91-94)
+  // are behind the mist while the roadblock stands.
+  for (let tx = OVERWORLD_HIGHWAY_EXIT.x0; tx <= OVERWORLD_HIGHWAY_EXIT.x1; tx++) {
+    assert.equal(overworld.tileAt(tx, 95), TILE_TYPE.WALL);
+    assert.equal(overworld.tileAt(tx, OVERWORLD_HIGHWAY_EXIT.y1), TILE_TYPE.PATH);
   }
 });
 
 check('highway: closed -> open flips in place, idempotent, and lands the fresh open build exactly', () => {
-  const crossroads = buildHollowWorld().locations.get('Crossroads');
-  const freshOpen = buildHollowWorld({ highwayOpen: true }).locations.get('Crossroads');
-  applyHighwayState(crossroads, true);
-  applyHighwayState(crossroads, true); // idempotent — a second call changes nothing
-  assert.ok(crossroads.getObjectAt(40, 17) == null, 'the tree prop leaves');
-  assert.equal(crossroads.interactableAt(40, 17)?.kind, 'highwayOpen');
-  assert.equal(crossroads.tileAt(43, 16), TILE_TYPE.PATH); // the road reaches the map edge
-  assert.equal(crossroads.tileAt(43, 15), TILE_TYPE.WALL);
-  assert.equal(crossroads.tileAt(43, 17), TILE_TYPE.WALL);
-  assert.ok(crossroads.warpAt(43, 15) == null);
-  assert.ok(crossroads.warpAt(43, 16) == null);
-  assert.ok(crossroads.warpAt(43, 17) == null);
-  assert.deepEqual(snapshot(crossroads), snapshot(freshOpen));
+  const overworld = buildHollowWorld().locations.get(OVERWORLD_KEY);
+  const freshOpen = buildHollowWorld({ highwayOpen: true }).locations.get(OVERWORLD_KEY);
+  applyHighwayState(overworld, true);
+  applyHighwayState(overworld, true); // idempotent — a second call changes nothing
+  const tree = OVERWORLD_LANDMARKS.fallenTree;
+  assert.ok(overworld.getObjectAt(tree.x, tree.y) == null, 'the tree prop leaves');
+  assert.equal(overworld.interactableAt(tree.x, tree.y)?.kind, 'highwayOpen');
+  for (const t of OVERWORLD_LOOP_WARP.triggerTiles) {
+    assert.equal(overworld.tileAt(t.x, t.y), TILE_TYPE.PATH, `mist (${t.x},${t.y}) lifts to PATH`);
+    assert.ok(overworld.warpAt(t.x, t.y) == null, 'the loop warp is unwired');
+  }
+  // The exit road tiles are open (the bottom ring tile at y = 95 stays WALL: never a walk-off).
+  for (let tx = OVERWORLD_HIGHWAY_EXIT.x0; tx <= OVERWORLD_HIGHWAY_EXIT.x1; tx++) {
+    assert.equal(overworld.tileAt(tx, OVERWORLD_HIGHWAY_EXIT.y1), TILE_TYPE.PATH);
+    assert.equal(overworld.tileAt(tx, 95), TILE_TYPE.WALL, 'the boundary ring stays sealed when the highway opens');
+  }
+  assert.deepEqual(snapshot(overworld), snapshot(freshOpen));
 });
 
 check('highway: open -> closed flips back exactly to the pristine build, idempotent both ways', () => {
-  const crossroads = buildHollowWorld().locations.get('Crossroads');
-  const pristine = buildHollowWorld().locations.get('Crossroads');
-  applyHighwayState(crossroads, true);
-  applyHighwayState(crossroads, false);
-  applyHighwayState(crossroads, false); // idempotent
-  assert.equal(crossroads.getObjectAt(40, 17)?.kind, 'tree');
-  assert.equal(crossroads.interactableAt(40, 17)?.kind, 'fallenTree');
-  assert.equal(crossroads.tileAt(43, 15), TILE_TYPE.MIST);
-  assert.equal(crossroads.tileAt(43, 16), TILE_TYPE.MIST);
-  assert.equal(crossroads.tileAt(43, 17), TILE_TYPE.MIST);
-  assert.equal(crossroads.warpAt(43, 15)?.fade, true);
-  assert.deepEqual(snapshot(crossroads), snapshot(pristine));
+  const overworld = buildHollowWorld().locations.get(OVERWORLD_KEY);
+  const pristine = buildHollowWorld().locations.get(OVERWORLD_KEY);
+  applyHighwayState(overworld, true);
+  applyHighwayState(overworld, false);
+  applyHighwayState(overworld, false); // idempotent
+  const tree = OVERWORLD_LANDMARKS.fallenTree;
+  assert.equal(overworld.getObjectAt(tree.x, tree.y)?.kind, 'tree');
+  assert.equal(overworld.interactableAt(tree.x, tree.y)?.kind, 'fallenTree');
+  for (const t of OVERWORLD_LOOP_WARP.triggerTiles) {
+    assert.equal(overworld.tileAt(t.x, t.y), TILE_TYPE.MIST);
+    assert.equal(overworld.warpAt(t.x, t.y)?.fade, true);
+  }
+  assert.deepEqual(snapshot(overworld), snapshot(pristine));
 });
 
-check('highway: the epilogue trigger tiles pin (row 16, x >= 41 — and only there)', () => {
-  assert.equal(isHighwayExitTile(41, 16), true);
-  assert.equal(isHighwayExitTile(43, 16), true);
-  assert.equal(isHighwayExitTile(40, 16), false);
-  assert.equal(isHighwayExitTile(41, 15), false);
-  assert.equal(isHighwayExitTile(41, 17), false);
+check('highway: the epilogue trigger tiles pin (the SE exit road, and only there)', () => {
+  const { x0, x1, y0, y1 } = OVERWORLD_HIGHWAY_EXIT;
+  assert.equal(x0, 113);
+  assert.equal(x1, 114);
+  assert.equal(y0, 91);
+  assert.equal(y1, 94);
+  assert.equal(isHighwayExitTile(x0, y0), true);
+  assert.equal(isHighwayExitTile(x1, y1), true);
+  assert.equal(isHighwayExitTile(x0, y1), true);
+  assert.equal(isHighwayExitTile(x0 - 1, y0), false);
+  assert.equal(isHighwayExitTile(x1 + 1, y0), false);
+  assert.equal(isHighwayExitTile(x0, y0 - 1), false);
+  assert.equal(isHighwayExitTile(x0, y1 + 1), false);
+  assert.equal(isHighwayExitTile(41, 16), false, 'the old Crossroads row-16 exit is not the exit any more');
 });
 
-check('beacon topology: the Homestead beacon flips its prop and message in place, unlight == pristine', () => {
-  const homestead = buildHollowWorld().locations.get('Homestead');
-  const pristine = buildHollowWorld().locations.get('Homestead');
-  const prop = homestead.getObjectAt(12, 31);
+check('beacon topology: Beacon #1 flips its prop and message in place, unlight == pristine', () => {
+  const overworld = buildHollowWorld().locations.get(OVERWORLD_KEY);
+  const pristine = buildHollowWorld().locations.get(OVERWORLD_KEY);
+  const b = OVERWORLD_LANDMARKS.beacon1;
+  const prop = overworld.getObjectAt(b.x, b.y);
   assert.ok(prop != null);
   assert.equal(prop.kind, 'beacon');
   assert.notEqual(prop.lit, true); // dark at boot
-  applyBeaconRelight(homestead, 'homestead');
-  applyBeaconRelight(homestead, 'homestead'); // idempotent
-  assert.equal(homestead.getObjectAt(12, 31).lit, true);
-  assert.match(homestead.interactableAt(12, 31).message, /refills your lantern/);
-  applyBeaconUnlight(homestead, 'homestead');
-  applyBeaconUnlight(homestead, 'homestead'); // idempotent
-  assert.equal(homestead.getObjectAt(12, 31).lit, false);
-  assert.deepEqual(snapshot(homestead), snapshot(pristine)); // Q-7: byte-identical rollback
+  applyBeaconRelight(overworld, 'homestead');
+  applyBeaconRelight(overworld, 'homestead'); // idempotent
+  assert.equal(overworld.getObjectAt(b.x, b.y).lit, true);
+  assert.match(overworld.interactableAt(b.x, b.y).message, /refills your lantern/);
+  applyBeaconUnlight(overworld, 'homestead');
+  applyBeaconUnlight(overworld, 'homestead'); // idempotent
+  assert.equal(overworld.getObjectAt(b.x, b.y).lit, false);
+  assert.deepEqual(snapshot(overworld), snapshot(pristine)); // Q-7: byte-identical rollback
 });
 
-check('beacon topology: relit DeepWoods == the fresh woodsLit build; unlight == pristine (Q-7)', () => {
-  const woods = buildHollowWorld().locations.get('DeepWoods');
-  const pristine = buildHollowWorld().locations.get('DeepWoods');
-  const freshLit = buildHollowWorld({ woodsLit: true }).locations.get('DeepWoods');
+check('beacon topology: relit Beacon #2 == the fresh woodsLit build; unlight == pristine (Q-7)', () => {
+  const overworld = buildHollowWorld().locations.get(OVERWORLD_KEY);
+  const pristine = buildHollowWorld().locations.get(OVERWORLD_KEY);
+  const freshLit = buildHollowWorld({ woodsLit: true }).locations.get(OVERWORLD_KEY);
+  const b2 = OVERWORLD_LANDMARKS.beacon2;
   // Dark pins: the beacon is cold and the deeper patches do not exist yet.
-  assert.notEqual(woods.getObjectAt(41, 33)?.lit, true);
+  assert.notEqual(overworld.getObjectAt(b2.x, b2.y)?.lit, true);
   for (const spot of DEEP_GHOST_CAP_FORAGE_SPOTS) {
-    assert.ok(woods.interactableAt(spot.tx, spot.ty) == null, `deep spot ${spot.tx},${spot.ty} must be dark`);
-    assert.ok(woods.getObjectAt(spot.tx, spot.ty) == null);
+    assert.ok(overworld.interactableAt(spot.tx, spot.ty) == null, `deep spot ${spot.tx},${spot.ty} must be dark`);
+    assert.ok(overworld.getObjectAt(spot.tx, spot.ty) == null);
   }
-  applyBeaconRelight(woods, 'woods');
-  applyBeaconRelight(woods, 'woods'); // idempotent
-  assert.equal(woods.getObjectAt(41, 33).lit, true);
+  applyBeaconRelight(overworld, 'woods');
+  applyBeaconRelight(overworld, 'woods'); // idempotent
+  assert.equal(overworld.getObjectAt(b2.x, b2.y).lit, true);
   for (const spot of DEEP_GHOST_CAP_FORAGE_SPOTS) {
-    assert.equal(woods.interactableAt(spot.tx, spot.ty)?.kind, 'ghostCap');
-    assert.equal(woods.getObjectAt(spot.tx, spot.ty)?.kind, 'ghostCap');
+    assert.equal(overworld.interactableAt(spot.tx, spot.ty)?.kind, 'ghostCap');
+    assert.equal(overworld.getObjectAt(spot.tx, spot.ty)?.kind, 'ghostCap');
   }
-  assert.deepEqual(snapshot(woods), snapshot(freshLit)); // the glade fog and the deep spots included
-  applyBeaconUnlight(woods, 'woods');
-  applyBeaconUnlight(woods, 'woods'); // idempotent
-  assert.equal(woods.getObjectAt(41, 33).lit, false);
+  assert.deepEqual(snapshot(overworld), snapshot(freshLit)); // the glade fog and the deep spots included
+  applyBeaconUnlight(overworld, 'woods');
+  applyBeaconUnlight(overworld, 'woods'); // idempotent
+  assert.equal(overworld.getObjectAt(b2.x, b2.y).lit, false);
   for (const spot of DEEP_GHOST_CAP_FORAGE_SPOTS) {
-    assert.ok(woods.interactableAt(spot.tx, spot.ty) == null, 'the deep patches leave on unlight');
-    assert.ok(woods.getObjectAt(spot.tx, spot.ty) == null);
+    assert.ok(overworld.interactableAt(spot.tx, spot.ty) == null, 'the deep patches leave on unlight');
+    assert.ok(overworld.getObjectAt(spot.tx, spot.ty) == null);
   }
-  assert.deepEqual(snapshot(woods), snapshot(pristine));
+  assert.deepEqual(snapshot(overworld), snapshot(pristine));
 });
 
 check('rail geometry: the watcher stands walkable exactly 8 tiles south of the porch light', () => {
-  const homestead = buildHollowWorld().locations.get('Homestead');
-  assert.equal(homestead.tileAt(24, 11), TILE_TYPE.PATH); // the porch light tile
-  assert.equal(homestead.tileAt(24, 19), TILE_TYPE.GRASS); // the watcher's pinned tile
-  assert.notEqual(homestead.isCollidingPosition(probe(24, 19), parkedFarmer()), true, 'the watcher tile must be walkable');
-  // The pinned standoff: (24,19) is exactly 8.00 tiles from the porch light (24,11).
-  assert.equal(Math.hypot(24 - 24, 19 - 11), 8);
+  const overworld = buildHollowWorld().locations.get(OVERWORLD_KEY);
+  const porch = OVERWORLD_LANDMARKS.porch;
+  assert.equal(porch.x, 34, 'the porch light tile is legacy Homestead (24,11) + origin (10,8)');
+  assert.equal(porch.y, 19);
+  assert.equal(overworld.tileAt(porch.x, porch.y), TILE_TYPE.PATH); // the porch light tile
+  const watch = { x: porch.x, y: porch.y + 8 }; // (34, 27) — legacy Homestead (24, 19)
+  assert.equal(watch.x, 34);
+  assert.equal(watch.y, 27);
+  assert.equal(overworld.tileAt(watch.x, watch.y), TILE_TYPE.GRASS); // the watcher's pinned tile
+  assert.notEqual(overworld.isCollidingPosition(probe(watch.x, watch.y), parkedFarmer()), true, 'the watcher tile must be walkable');
+  assert.equal(Math.hypot(watch.x - porch.x, watch.y - porch.y), 8);
 });
 
 check('rail geometry: the crawler band sits on the far-field soil tiles', () => {
-  const homestead = buildHollowWorld().locations.get('Homestead');
-  // The field is soil from (8,20) to (17,27); the crawlers roll onto its far edge only.
-  for (const [tx, ty] of [[8, 26], [17, 27], [12, 26], [8, 20], [17, 20]]) {
-    assert.equal(homestead.tileAt(tx, ty), TILE_TYPE.SOIL, `band tile ${tx},${ty} must be soil`);
+  const overworld = buildHollowWorld().locations.get(OVERWORLD_KEY);
+  // The field is soil from (18,28) to (27,35) on the Overworld (legacy (8,20)-(17,27) + origin);
+  // the crawlers roll onto its southern two rows (34-35) and its corners.
+  const f = OVERWORLD_LANDMARKS.field;
+  assert.equal(f.x0, 18);
+  assert.equal(f.x1, 27);
+  assert.equal(f.y1 - 1, 34);
+  assert.equal(f.y1, 35);
+  for (const [tx, ty] of [[f.x0, f.y1 - 1], [f.x1, f.y1], [20, f.y1 - 1], [f.x0, f.y0], [f.x1, f.y0]]) {
+    assert.equal(overworld.tileAt(tx, ty), TILE_TYPE.SOIL, `band tile ${tx},${ty} must be soil`);
   }
 });
 
@@ -1032,10 +1075,10 @@ check('serializer: a partial progression payload degrades per-field — a missin
   assert.equal(s.state.progression.day1IntroDone, partial.day1IntroDone, 'present fields ride through');
 });
 
-check('gate-2 (B1): the Highway Exit trigger is Crossroads-only', () => {
-  // Row 16 at x >= 41 exists on the larger Homestead (48x36) and DeepWoods (52x40) maps too —
-  // the trigger must gate on the active location, not the tile alone.
-  assert.match(gameSrc, /session\.activeLocationKey === 'Crossroads'[\s\S]{0,400}isHighwayExitTile\(/);
+check('gate-2 (B1): the Highway Exit trigger is Overworld-only', () => {
+  // The exit tile test must gate on the active location, not the tile alone (the unified map
+  // still has other locations registered beside it).
+  assert.match(gameSrc, /session\.activeLocationKey === OVERWORLD_KEY[\s\S]{0,400}isHighwayExitTile\(/);
 });
 
 check('gate-2 (B2): the watcher melt is gated on the watcher\'s own currentLocation', () => {

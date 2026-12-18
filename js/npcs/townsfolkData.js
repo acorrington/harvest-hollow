@@ -45,6 +45,13 @@
  * @module js/npcs/townsfolkData
  */
 
+// Milestone 8: the midday errand anchors live on the unified Overworld — their tiles are the
+// legacy Crossroads anchors translated by the Crossroads origin (pure offset, one source of truth).
+import { OVERWORLD_KEY, OVERWORLD_ORIGINS } from '../world/overworld.js';
+
+/** The Crossroads origin, kept short for the errand-anchor table below. */
+const CROSSROADS_ORIGIN = OVERWORLD_ORIGINS.crossroads;
+
 // ---------------------------------------------------------------------------
 // Item ids (qualified). The Milestone-3 content ids live in the unused (O)950+ band.
 // ---------------------------------------------------------------------------
@@ -152,7 +159,7 @@ const GIDEON = Object.freeze({
   portrait: 'gideon',
   routine: Object.freeze({
     work: Object.freeze({ location: 'Forge', tile: Object.freeze({ x: 6, y: 3 }) }),
-    errand: Object.freeze({ location: 'Crossroads', tile: Object.freeze({ x: 15, y: 15 }) }),
+    errand: Object.freeze({ location: OVERWORLD_KEY, tile: Object.freeze({ x: CROSSROADS_ORIGIN.x + 15, y: CROSSROADS_ORIGIN.y + 15 }) }), // legacy Crossroads (15,15)
     indoor: Object.freeze({ location: 'Forge', tile: Object.freeze({ x: 7, y: 5 }) }),
   }),
   dialogue: Object.freeze({
@@ -237,7 +244,7 @@ const CLARA = Object.freeze({
   portrait: 'clara',
   routine: Object.freeze({
     work: Object.freeze({ location: 'Apothecary', tile: Object.freeze({ x: 5, y: 4 }) }),
-    errand: Object.freeze({ location: 'Crossroads', tile: Object.freeze({ x: 25, y: 12 }) }),
+    errand: Object.freeze({ location: OVERWORLD_KEY, tile: Object.freeze({ x: CROSSROADS_ORIGIN.x + 25, y: CROSSROADS_ORIGIN.y + 12 }) }), // legacy Crossroads (25,12)
     indoor: Object.freeze({ location: 'Apothecary', tile: Object.freeze({ x: 7, y: 5 }) }),
   }),
   dialogue: Object.freeze({
@@ -344,7 +351,7 @@ const VANCE = Object.freeze({
   portrait: 'vance',
   routine: Object.freeze({
     work: Object.freeze({ location: 'Watchtower', tile: Object.freeze({ x: 7, y: 5 }) }),
-    errand: Object.freeze({ location: 'Crossroads', tile: Object.freeze({ x: 20, y: 10 }) }),
+    errand: Object.freeze({ location: OVERWORLD_KEY, tile: Object.freeze({ x: CROSSROADS_ORIGIN.x + 20, y: CROSSROADS_ORIGIN.y + 10 }) }), // legacy Crossroads (20,10)
     indoor: Object.freeze({ location: 'Watchtower', tile: Object.freeze({ x: 6, y: 5 }) }),
   }),
   dialogue: Object.freeze({
@@ -397,7 +404,7 @@ const MARGE = Object.freeze({
   portrait: 'marge',
   routine: Object.freeze({
     work: Object.freeze({ location: 'Diner', tile: Object.freeze({ x: 6, y: 4 }) }),
-    errand: Object.freeze({ location: 'Crossroads', tile: Object.freeze({ x: 12, y: 18 }) }),
+    errand: Object.freeze({ location: OVERWORLD_KEY, tile: Object.freeze({ x: CROSSROADS_ORIGIN.x + 12, y: CROSSROADS_ORIGIN.y + 18 }) }), // legacy Crossroads (12,18)
     indoor: Object.freeze({ location: 'Diner', tile: Object.freeze({ x: 8, y: 5 }) }),
   }),
   dialogue: Object.freeze({

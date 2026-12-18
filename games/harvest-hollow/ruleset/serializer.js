@@ -94,6 +94,9 @@ import { TOWNSFOLK_IDS } from '../../../js/npcs/townsfolkData.js';
 // Both are import-free headless leaves (the same paths `commands.js` imports them from).
 import { createBeaconState } from '../../../js/lighting/beacons.js';
 import { legacyProgressionState, BEATS_DONE } from '../../../js/progression/hollowProgression.js';
+// Milestone 8 (v6): the unified overworld — the migration helper and the location key.
+import { OVERWORLD_KEY } from '../../../js/world/overworld.js';
+import { migrateV5ToV6 } from '../../../js/world/overworldMigration.js';
 
 /** Payload format tag — `validate` rejects anything else. */
 export const SAVE_GAME_TAG = 'harvest-hollow';
@@ -121,12 +124,20 @@ export const SAVE_GAME_TAG = 'harvest-hollow';
  * farmer load block rescales a v3 payload still holding the source's 270 default (Farmer.cs
  * L599) down onto 100 so the M4 combat math and the HUD read one bar. Monsters, AI timers and
  * i-frames are runtime-only and never ride the payload.
- * v5: Milestone 5's onboarding-and-beacons bump — see the shape note above: the `beacons` and
- * `progression` state keys are new; v1-v4 payloads lack both and migrate to fresh beacons and the
- * CLOSED progression shape (Q-5 — never hijack an old save into the tutorial). The load invariant
- * `endlessMode ⇒ gameWon` is enforced in {@link deserialize} (a corrupt payload can never land a
- * save in endless mode without the win). */
-export const SAVE_GAME_VERSION = 5;
+ * v6: Milestone 8's unified-overworld bump — the three legacy outdoor location keys ('Homestead',
+ * 'Crossroads', 'DeepWoods') collapse into `'Overworld'` (120x96). {@link migrateV5ToV6} (js/world/
+ * overworldMigration.js) rewrites the coordinates: `state.location` and `farmer.position` shift by
+ * the legacy zone's origin (tiles / tiles*64) and `state.night.placedLights` rows keyed to a
+ * legacy zone move onto 'Overworld' with the same origin offsets. Everything else (world, mine,
+ * beacons, perks, npcs, crops) is untouched. v6 also ADDS `locations.Overworld.terrainFeatures` so
+ * crops planted in the overworld's soil field ride the save; v5 payloads lack the block and a
+ * migrated v5 payload deliberately does not synthesize it.
+ * v5: Milestone 5's onboarding-and-beacons bump
+ * — see the shape note above: the `beacons` and `progression` state keys are new; v1-v4 payloads
+ * lack both and migrate to fresh beacons and the CLOSED progression shape (Q-5 — never hijack an
+ * old save into the tutorial). The load invariant `endlessMode ⇒ gameWon` is enforced in
+ * {@link deserialize} (a corrupt payload can never land a save in endless mode without the win). */
+export const SAVE_GAME_VERSION = 6;
 /** The four forge-upgradeable hotbar slots — mirrors ShopOverlay.js L48 `UPGRADE_SLOTS`. The
  * serializer is a headless leaf module, so the list is duplicated rather than imported from
  * render/; the forge queue can only ever hold one of these (a corrupt slot queues nothing). */
@@ -763,6 +774,16 @@ function serialize(session) {
       Mine: session.locations.has('Mine')
         ? { objects: [...session.locations.get('Mine').objects.values()].map(serializePlacedObject).filter((spec) => spec != null) }
         : null,
+      // Milestone 8 (v6): the unified overworld's worked soil and crops (planted in the Homestead
+      // field inside 'Overworld'). The overworld's props/terrain tiles are rebuilt deterministically
+      // at boot, so only the DYNAMIC terrain features (HoeDirt/crops, cut features) ride the save.
+      Overworld: session.locations.has(OVERWORLD_KEY)
+        ? {
+            terrainFeatures: [...(session.locations.get(OVERWORLD_KEY).terrainFeatures?.values() ?? [])]
+              .map(serializeTerrainFeature)
+              .filter((spec) => spec != null),
+          }
+        : null,
     },
     mine: {
       permanentMineChanges: [...MineShaft.permanentMineChanges.entries()].map(([level, info]) => ({
@@ -809,6 +830,12 @@ function validate(session, payload) {
  */
 function deserialize(session, payload) {
   if (payload == null || typeof payload !== 'object') return;
+  // Milestone 8 (v6): a pre-v6 payload is migrated to the unified overworld FIRST — a pure,
+  // non-mutating clone whose legacy zone keys/coordinates are translated onto 'Overworld'. Every
+  // walk below then reads the migrated payload, so v1-v5 saves load exactly like natives. Keep
+  // the original version around (`originalVersion`) in case a later migration step needs it.
+  const originalVersion = payload.version;
+  payload = Number.isInteger(originalVersion) && originalVersion < SAVE_GAME_VERSION ? migrateV5ToV6(payload) : payload;
   const state = session.state;
   const savedState = payload.state ?? {};
   const savedFarmer = payload.farmer ?? null;
@@ -1053,6 +1080,26 @@ function deserialize(session, payload) {
     mine.objects.clear();
     for (const spec of Array.isArray(savedLocations.Mine.objects) ? savedLocations.Mine.objects : []) {
       deserializePlacedObject(spec, mine);
+    }
+  }
+
+  // --- the unified overworld (Milestone 8, v6) ------------------------------
+  // The overworld's worked soil + crops (planted in the Homestead field). Present ONLY in v6+
+  // payloads: a migrated v5 save has no `locations.Overworld` block, so the boot-seeded overworld
+  // terrain is left alone rather than wiped (an old save never had those crops anyway). The
+  // overworld's props and ground are rebuilt deterministically at boot; only the dynamic terrain
+  // features are restored, replayed spec by spec like the farm's.
+  const overworld = session.locations.get(OVERWORLD_KEY) ?? null;
+  const savedOverworld = savedLocations.Overworld;
+  if (
+    overworld != null &&
+    savedOverworld != null &&
+    typeof savedOverworld === 'object' &&
+    Array.isArray(savedOverworld.terrainFeatures)
+  ) {
+    overworld.terrainFeatures.clear();
+    for (const spec of savedOverworld.terrainFeatures) {
+      deserializeTerrainFeature(spec, overworld);
     }
   }
 

@@ -412,6 +412,60 @@ function paintProp(ctx, prop, atlases = null) {
       ctx.fillRect(x + 3, y + 2, 5, 1);
       ctx.fillRect(x + 9, y + 4, 4, 1);
     }
+  } else if (prop.kind === 'standingStone') {
+    // Milestone 8: the Stone Circle's mossy standing stones (variant picks the granite tone).
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.fillRect(x + 1, y + 12, 14, 3);
+    ctx.fillStyle = ['#8a8d8c', '#7d8280', '#93958f'][(prop.variant ?? 0) % 3];
+    ctx.fillRect(x + 4, y - 4, 8, 18);
+    ctx.fillStyle = '#6c716f';
+    ctx.fillRect(x + 4, y + 6, 8, 8);
+    ctx.fillStyle = 'rgba(255,255,255,0.10)';
+    ctx.fillRect(x + 4, y - 4, 2, 18);
+    ctx.fillStyle = '#4f7a3c';
+    ctx.fillRect(x + 4, y + 12, 8, 2);
+  } else if (prop.kind === 'mineArch') {
+    // Milestone 8: the Mine Entrance Arch — two timber posts and a lintel over a dark mouth.
+    ctx.fillStyle = '#1b1410';
+    ctx.fillRect(x + 3, y + 4, 10, 12);
+    ctx.fillStyle = '#6a4a2a';
+    ctx.fillRect(x + 1, y + 2, 3, 14);
+    ctx.fillRect(x + 12, y + 2, 3, 14);
+    ctx.fillStyle = '#7d5a33';
+    ctx.fillRect(x, y, 16, 4);
+    ctx.fillStyle = '#9a7645';
+    ctx.fillRect(x, y, 16, 1);
+  } else if (prop.kind === 'bottleTree') {
+    // Milestone 8: the Bottle Tree — a dead trunk hung with coloured bottles.
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.fillRect(x - 2, y + 12, 20, 4);
+    ctx.fillStyle = '#5a4632';
+    ctx.fillRect(x + 7, y - 6, 3, 20);
+    ctx.fillRect(x + 3, y - 2, 10, 2);
+    ctx.fillRect(x + 4, y - 8, 8, 2);
+    const bottleColors = ['#7fc4d8', '#e8c56a', '#b06a4a', '#9ad07a', '#d8d0e0'];
+    for (let i = 0; i < 5; i++) {
+      ctx.fillStyle = bottleColors[(i + (prop.variant ?? 0)) % bottleColors.length];
+      ctx.fillRect(x + 2 + i * 3, y - 1 - (i % 2) * 3, 2, 4);
+    }
+    ctx.fillStyle = '#6d8a4a';
+    ctx.fillRect(x + 4, y - 14, 8, 4);
+  } else if (prop.kind === 'carWreck') {
+    // Milestone 8: the Car Graveyard — a rusted car body half sunk in the grass.
+    const bodyColors = ['#8a5a3c', '#6d6a58', '#7d4a3a'];
+    ctx.fillStyle = 'rgba(0,0,0,0.25)';
+    ctx.fillRect(x - 1, y + 11, 20, 4);
+    ctx.fillStyle = bodyColors[(prop.variant ?? 0) % 3];
+    ctx.fillRect(x - 2, y + 2, 20, 9);
+    ctx.fillRect(x + 2, y - 2, 11, 6);
+    ctx.fillStyle = '#3a3d3a';
+    ctx.fillRect(x + 3, y - 1, 4, 4);
+    ctx.fillRect(x + 8, y - 1, 4, 4);
+    ctx.fillStyle = '#2a2622';
+    ctx.fillRect(x + 1, y + 10, 4, 4);
+    ctx.fillRect(x + 13, y + 10, 4, 4);
+    ctx.fillStyle = 'rgba(255,255,255,0.10)';
+    ctx.fillRect(x - 2, y + 2, 20, 1);
   } else {
     ctx.fillStyle = 'rgba(0,0,0,0.18)';
     ctx.fillRect(x + 2, y + 12, 12, 3);

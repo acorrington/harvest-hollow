@@ -22,9 +22,12 @@ import { FarmWorld } from './world/FarmWorld.js';
 import { Player } from './world/Player.js';
 import { Tool } from '../../js/tools/Tool.js';
 import {
-  buildHollowWorld, HOLLOW_START, PORCH_LANDING, HOLLOW_STATIC_LIGHTS, HOLLOW_BEACON_LIGHTS,
-  CROSSROADS_START, isHighwayExitTile, applyBeaconRelight, applyBeaconUnlight, applyHighwayState,
+  buildHollowWorld, PORCH_LANDING, HOLLOW_STATIC_LIGHTS, HOLLOW_BEACON_LIGHTS,
+  OVERWORLD_START, isHighwayExitTile, applyBeaconRelight, applyBeaconUnlight, applyHighwayState,
 } from './world/hollowWorld.js';
+import {
+  OVERWORLD_KEY, OVERWORLD_LANDMARKS, overworldRegionAt,
+} from '../../js/world/overworld.js';
 import {
   SIM_TILE, ART_TILE, PIXEL_ZOOM, VIEW_SCALE, MAP_TILES_X, MAP_TILES_Y,
   DAY_START_MINUTE, DAY_END_MINUTE,
@@ -36,7 +39,8 @@ import {
   paintChest, paintShippingBin, paintTree, paintGrass,
 } from './render/painters.js';
 import { createHudLayer } from './render/HudLayer.js';
-import { computeZoomPlan, stepZoom, zoomLabel, K_MIN, K_MAX } from './render/viewPolicy.js';
+import { computeZoomPlan, stepZoom, zoomLabel, autoScaleFor, zoomFloorFor, clampShakeOffset, K_MIN, K_MAX } from './render/viewPolicy.js';
+import { lightsInViewport, tileRectInViewport } from './render/culling.js';
 import { createSettings } from './settings.js';
 import { createOverlayLayer, createTitleLayer } from './render/OverlayLayers.js';
 import { SceneRenderer } from './render/SceneRenderer.js';
@@ -286,7 +290,7 @@ export function registerGame(engine, options = {}) {
       ['Mine', mine],
       ...hollow.locations,
     ]),
-    activeLocationKey: 'Homestead',
+    activeLocationKey: OVERWORLD_KEY,
     farmer: player,
     rng: null,
     // Milestone 3: Autumn, Year 1 — the Hollow's boot date. `createStardewState` honors a `date`
@@ -404,15 +408,15 @@ export function registerGame(engine, options = {}) {
     const pty = player.tilePoint.y;
     for (const id of TOWNSFOLK_IDS) {
       const actor = npcActors[id];
-      // Milestone 5: the win's pending window — Beacon #3 lit and the run not yet endless —
-      // parks Vance at the Highway Exit (40,16, the walkable PATH tile beside the open road)
-      // around the clock: the win's meeting point, reachable any hour. `endlessMode` is the
-      // serializer's own normalization target (a gameWon save loads as endless), so the one flag
-      // covers both the live Stay choice and every reload of a won run.
+      // Milestone 5/8: the win's pending window — Beacon #3 lit and the run not yet endless —
+      // parks Vance at the Highway Exit beside the open SE road around the clock
+      // (`OVERWORLD_LANDMARKS.vanceExit`): the win's meeting point, reachable any hour.
+      // `endlessMode` is the serializer's own normalization target (a gameWon save loads as
+      // endless), so the one flag covers both the live Stay choice and every reload of a won run.
       let spot;
       if (id === 'vance' && session.state.beacons?.mine === true
         && session.state.progression?.endlessMode !== true) {
-        spot = { location: 'Crossroads', tile: { x: 40, y: 16 } };
+        spot = { location: OVERWORLD_KEY, tile: { x: OVERWORLD_LANDMARKS.vanceExit.x, y: OVERWORLD_LANDMARKS.vanceExit.y } };
       } else {
         spot = routineAt(TOWNSFOLK[id], minute);
       }
@@ -628,19 +632,17 @@ export function registerGame(engine, options = {}) {
       // and the light rebuild above already re-seeded off the same restored bag — including
       // Beacon #3's F15 brazier when the shaft was restored with it — so the world and the light
       // layer agree on the restored bag.
-      const homesteadLoc = session.locations.get('Homestead');
-      const woodsLoc = session.locations.get('DeepWoods');
-      const crossroadsLoc = session.locations.get('Crossroads');
+      // Milestone 8: the unified overworld is ONE location now — the beacons and the highway
+      // roadblock rebuild in place on it, from the restored bag.
+      const overworldLoc = session.locations.get(OVERWORLD_KEY);
       const restoredBeacons = session.state.beacons;
-      if (homesteadLoc != null) {
-        if (restoredBeacons?.homestead === true) applyBeaconRelight(homesteadLoc, 'homestead');
-        else applyBeaconUnlight(homesteadLoc, 'homestead');
+      if (overworldLoc != null) {
+        if (restoredBeacons?.homestead === true) applyBeaconRelight(overworldLoc, 'homestead');
+        else applyBeaconUnlight(overworldLoc, 'homestead');
+        if (restoredBeacons?.woods === true) applyBeaconRelight(overworldLoc, 'woods');
+        else applyBeaconUnlight(overworldLoc, 'woods');
+        applyHighwayState(overworldLoc, restoredBeacons?.mine === true);
       }
-      if (woodsLoc != null) {
-        if (restoredBeacons?.woods === true) applyBeaconRelight(woodsLoc, 'woods');
-        else applyBeaconUnlight(woodsLoc, 'woods');
-      }
-      if (crossroadsLoc != null) applyHighwayState(crossroadsLoc, restoredBeacons?.mine === true);
       // Milestone 4: monsters are never serialized, but the live locations keep whatever the
       // pre-load session held — a load into a night that still had a raid party would keep the
       // stale monsters. The raid tag clears them; the mine's band monsters carry no tag.
@@ -858,7 +860,7 @@ export function registerGame(engine, options = {}) {
   // Tree, where Vance finds the farmer (beat 1) — not the Homestead porch. Only this boot warp and
   // the KeyR reset land here; a loaded save always lands where its own state says, because the
   // SNAPSHOT_IMPORTED listener restores the saved placement and never re-runs this line.
-  session.dispatch({ type: 'WARP_LOCATION', ...CROSSROADS_START });
+  session.dispatch({ type: 'WARP_LOCATION', ...OVERWORLD_START });
   const bootFarmAt = world.characters.indexOf(player);
   if (bootFarmAt >= 0) world.characters.splice(bootFarmAt, 1);
 
@@ -1364,7 +1366,10 @@ export function registerGame(engine, options = {}) {
       },
       pinchTo: (ratio) => {
         if (!Number.isFinite(ratio) || ratio <= 0) return;
-        pinchOverrideK = clamp(pinchScale * ratio, K_MIN, K_MAX);
+        // Milestone 8: the pinch is anchored to the gesture's start scale and bounded by the same
+        // viewport-relative zoom-out floor the keys obey (cannot widen past 1/0.65 of the default).
+        const floorK = zoomFloorFor(viewPolicyInput());
+        pinchOverrideK = clamp(pinchScale * ratio, floorK, K_MAX);
         applyViewPolicy();
       },
       pinchEnd: () => {
@@ -1477,13 +1482,15 @@ export function registerGame(engine, options = {}) {
     return plan;
   }
 
+  /** The device class + viewport shape the zoom policy resolves against right now. */
+  const viewPolicyInput = () => ({
+    cssWidth: engine.view.cssWidth || 1,
+    cssHeight: engine.view.cssHeight || 1,
+    deviceClass: touchMode.isTouch ? 'touch' : 'fine',
+  });
+
   // The auto scale for this device right now — the caption's "default view" reference.
-  const autoScale = () =>
-    computeZoomPlan({
-      cssWidth: engine.view.cssWidth || 1,
-      cssHeight: engine.view.cssHeight || 1,
-      deviceClass: touchMode.isTouch ? 'touch' : 'fine',
-    }).k;
+  const autoScale = () => autoScaleFor(viewPolicyInput());
 
   // A window resize changes the available CSS pixels, so the field of view re-resolves; the
   // re-entrancy guard keeps `setZoom`'s own resize from looping.
@@ -1743,11 +1750,14 @@ export function registerGame(engine, options = {}) {
     const night = session.state.night;
     if (!night?.lightRegistry) return;
     const key = session.activeLocationKey;
-    // Milestone 5: the plan is the whole decision. `isMidnightSurge` rides the clock (the plan's
+    // Milestone 5/8: the plan is the whole decision. `isMidnightSurge` rides the clock (the plan's
     // surge fields are API-only — the shell has no surge spawner, so nothing else consumes them).
+    // On the unified overworld the Homestead-only rules key on the region the farmer stands in.
+    const region = key === OVERWORLD_KEY ? overworldRegionAt(player.tilePoint.x, player.tilePoint.y) : null;
     const plan = getNightSpawnPlan({
       daysPlayed: session.state.daysPlayed,
       locationKey: key,
+      region,
       beacons: session.state.beacons,
       day1IntroDone: session.state.progression?.day1IntroDone === true,
       isMidnightSurge: world.clock >= MIDNIGHT_MINUTE,
@@ -1757,7 +1767,7 @@ export function registerGame(engine, options = {}) {
       spawnNight1Rail(loc, plan.rail, night, key);
       return;
     }
-    if (!plan.allowRaid) return; // quiet: every other night-1 location, or Beacon #3's lifted fog
+    if (!plan.allowRaid) return; // quiet: night-1 outside the Homestead region, or Beacon #3's lifted fog
     const alive = loc.characters.filter((c) => c.isMonster === true && c.outdoorRaid === true).length;
     if (alive >= 3) return; // the raid's cap: one party per night, no accumulation
     const rng = world.game1Random; // the location's seeded bag — the raid is deterministic per save
@@ -1765,8 +1775,14 @@ export function registerGame(engine, options = {}) {
     const roster = plan.roster.map((id) => (id === 'wispLure' ? new WispLure() : new BlightCrawler()));
     for (const monster of roster) {
       for (let attempt = 0; attempt < 40; attempt++) {
-        const tx = rng.Next(loc.width);
-        const ty = rng.Next(loc.height);
+        // Milestone 8: the overworld is 120x96 (6.7x the legacy zones), so a uniform pick across
+        // the map would spawn raids far off-screen. Sample a ring around the farmer instead:
+        // 10-24 tiles out; a pick that lands out of bounds is rejected (never clamped onto the
+        // border wall), then the same gates as before.
+        const angle = rng.NextDouble() * Math.PI * 2;
+        const dist = RAID_SPAWN_MIN_TILES + rng.NextDouble() * (RAID_SPAWN_MAX_TILES - RAID_SPAWN_MIN_TILES);
+        const tx = Math.round(player.tilePoint.x + Math.cos(angle) * dist);
+        const ty = Math.round(player.tilePoint.y + Math.sin(angle) * dist);
         const mark = `${tx},${ty}`;
         if (picked.has(mark)) continue;
         if (!loc.isTileOnMap(tx, ty)) continue;
@@ -1792,21 +1808,32 @@ export function registerGame(engine, options = {}) {
     }
   }
 
+  /** The raid spawn ring around the farmer, in tiles (Milestone 8: the overworld is 120x96). */
+  const RAID_SPAWN_MIN_TILES = 10;
+  const RAID_SPAWN_MAX_TILES = 24;
+
   /**
    * The Night-1 rail's pinned geometry (M5, Q-163 band). Neither rail distance is re-declared
    * here: the watcher tile derives from the porch light's own registry entry plus the plan's
    * `standoffTiles` (8 tiles due south), and the melt radius reads `meltDistance` (2.5) —
-   * `NIGHT1_RAIL` stays the rail's only source. The crawler band remains a literal by design:
-   * it is the field's south rows (the field is SOIL (8,20)-(17,27); its southern edge is the far
-   * edge the spec puts the crawlers on), world geometry rather than a rail distance.
+   * `NIGHT1_RAIL` stays the rail's only source. The crawler band is the Homestead field's south
+   * rows in overworld coordinates (the field rect's own numbers), world geometry rather than a
+   * rail distance.
    */
-  const RAIL_PORCH_LIGHT = HOLLOW_STATIC_LIGHTS.find((light) => light.key === 'Homestead' && light.kind === 'porch');
+  const RAIL_PORCH_LIGHT = HOLLOW_STATIC_LIGHTS.find((light) => light.kind === 'porch');
   const RAIL_WATCHER_TILE = Object.freeze({
     tx: RAIL_PORCH_LIGHT.x,
     ty: RAIL_PORCH_LIGHT.y + NIGHT1_RAIL.dormantStare.standoffTiles,
   });
   const RAIL_MELT_DISTANCE_SQ = NIGHT1_RAIL.dormantStare.meltDistance ** 2;
-  const RAIL_CRAWLER_BAND = Object.freeze({ x0: 8, x1: 17, y0: 26, y1: 27 });
+  // Milestone 8: the crawler band is the southern two rows of the Homestead field, in overworld
+  // coordinates (the field rect's own numbers — legacy (8..17, 26..27) + the Homestead origin).
+  const RAIL_CRAWLER_BAND = Object.freeze({
+    x0: OVERWORLD_LANDMARKS.field.x0,
+    x1: OVERWORLD_LANDMARKS.field.x1,
+    y0: OVERWORLD_LANDMARKS.field.y1 - 1,
+    y1: OVERWORLD_LANDMARKS.field.y1,
+  });
 
   /**
    * Milestone 5: the Night-1 scripted scare — the watcher plus the plan's crawler roll. The
@@ -1994,12 +2021,13 @@ export function registerGame(engine, options = {}) {
       }
       case 'Minus':
       case 'Equal': {
-        // Milestone 7: the keys step the SAME absolute art-pixel scale the policy owns, then store it
-        // as the player's zoom. `+` shows fewer, larger tiles; `-` widens the view down to the
-        // legibility floor (24 px/tile) — the pre-M7 behaviour let `-` reach the raw window fit,
-        // which is where the phone view became unusable. The re-apply owns the resize + viewport sync.
+        // Milestone 7/8: the keys step the SAME absolute art-pixel scale the policy owns, then store
+        // it as the player's zoom. `+` shows fewer, larger tiles; `-` widens the view down to the
+        // viewport-relative zoom-out floor (1/0.65 of the default field of view, never below 32
+        // px/tile) — the floor is passed into `stepZoom` so a press at the floor never accumulates
+        // dead-zone steps. The re-apply owns the resize + viewport sync.
         const dir = code === 'Equal' ? 1 : -1;
-        const { userK } = stepZoom(engine.view.scale, dir);
+        const { userK } = stepZoom(engine.view.scale, dir, zoomFloorFor(viewPolicyInput()));
         settings.set({ zoom: userK });
         const plan = applyViewPolicy();
         toast(zoomLabel(plan.k, autoScale()));
@@ -2137,16 +2165,19 @@ export function registerGame(engine, options = {}) {
           beacons.mine = false;
         }
         if (w.progression != null) Object.assign(w.progression, createProgressionState());
-        // Milestone 5: the zone topology rolls back IN PLACE with the bag — the beacon crowns go
-        // cold, the glade fog returns and the highway closes behind the tree again (Q-7: a reset
-        // run's zones end up identical to a fresh boot's, town characters and all). The mine
-        // beacon needs no world flip: its brazier seed light is gated off the bag in commands.js.
-        const homesteadLoc = session.locations.get('Homestead');
-        const woodsLoc = session.locations.get('DeepWoods');
-        const crossroadsLoc = session.locations.get('Crossroads');
-        if (homesteadLoc != null) applyBeaconUnlight(homesteadLoc, 'homestead');
-        if (woodsLoc != null) applyBeaconUnlight(woodsLoc, 'woods');
-        if (crossroadsLoc != null) applyHighwayState(crossroadsLoc, false);
+        // Milestone 5/8: the overworld topology rolls back IN PLACE with the bag — the beacon
+        // crowns go cold, the glade fog returns and the SE Crash Site closes behind the Fallen
+        // Tree again (Q-7: a reset run ends up identical to a fresh boot's). The mine beacon
+        // needs no world flip: its brazier seed light is gated off the bag in commands.js.
+        const overworldLoc = session.locations.get(OVERWORLD_KEY);
+        if (overworldLoc != null) {
+          applyBeaconUnlight(overworldLoc, 'homestead');
+          applyBeaconUnlight(overworldLoc, 'woods');
+          applyHighwayState(overworldLoc, false);
+          // A fresh run's field is bare again: the worked soil/crops planted on the overworld in
+          // the old run belong to that run, the way `world.generate()` rebuilds the FarmWorld.
+          overworldLoc.terrainFeatures?.clear?.();
+        }
         // The light rebuild runs AFTER the errand reset above, not at the placed-light filter higher
         // up: the fresh bag earns no perk lamps, so the helper strips the old run's streetlamps and
         // re-seeds the four statics the filter above kept. Running it before the reset would re-seed
@@ -2181,11 +2212,11 @@ export function registerGame(engine, options = {}) {
         world.lastItemShipped = null;
         world.generate();
         // Warp to the fresh-run spawn unconditionally: Milestone 5 (Q-1) moved a new run's landing
-        // to the Crossroads east edge — `CROSSROADS_START`, beside the Fallen Tree where Vance finds
-        // the farmer at 6:00 AM (beat 1). From a mine, shaft or zone this detaches him from the
-        // location the rollover just deleted. `player.reset` above re-centres the tile but touches
-        // no camera, so the `WARPED` listener snaps it.
-        session.dispatch({ type: 'WARP_LOCATION', ...CROSSROADS_START });
+        // beside the Fallen Tree where Vance finds the farmer at 6:00 AM (beat 1); Milestone 8 puts
+        // that tree at the overworld's SE Crash Site (`OVERWORLD_START`). From a mine, shaft or
+        // interior this detaches him from the location the rollover just deleted. `player.reset`
+        // above re-centres the tile but touches no camera, so the `WARPED` listener snaps it.
+        session.dispatch({ type: 'WARP_LOCATION', ...OVERWORLD_START });
         parkTownsfolk(); // the fresh dawn re-parks every townsfolk at their morning anchor
         particles.clear();
         state.readyToHarvest = 0;
@@ -2215,20 +2246,27 @@ export function registerGame(engine, options = {}) {
         return true;
       }
       case 'KeyM': {
-        // Step 5: the Mine <-> Hollow toggle. From the entrance hall, M climbs out to the Homestead's
-        // north trail and lands one tile inside the ring opening the X branch warps through. Everywhere
-        // else (a zone, an interior, the farm, or a shaft floor) it walks in: the Mine entrance's open
-        // tile (14, 3) facing DOWN. Both legs are one atomic `WARP_LOCATION` (Game1.cs L9694-9721
-        // `warpCharacter`): character-map move, key switch, tile, facing — the camera listener
-        // snaps on the `WARPED` it emits.
+        // Step 5: the Mine <-> Hollow toggle. From the entrance hall, M climbs out to the overworld's
+        // Mine Entrance Arch landing (34, 91) — the walkable tile north of the arch, never the arch's
+        // own step-on warp tile. Everywhere else (the overworld, an interior, the farm, or a shaft
+        // floor) it walks in: the Mine entrance's open tile (14, 3) facing DOWN. Both legs are one
+        // atomic `WARP_LOCATION` (Game1.cs L9694-9721 `warpCharacter`): character-map move, key
+        // switch, tile, facing — the camera listener snaps on the `WARPED` it emits.
         // Mid-sleep the toggle is refused: `beginSleep`'s scheduled callback always lands the farmer on
         // the farmhouse porch when the day rolls, and a warp here would fight that landing mid-fade.
         if (state.sleeping || state.fadeTarget !== 0) return true;
         if (session.activeLocationKey === 'Mine') {
-          // Milestone 1: the mine's exit lands on the Homestead trail, the walkable grass just inside
-          // the north ring opening (23, 0), facing back down the trail toward the farm.
-          session.dispatch({ type: 'WARP_LOCATION', key: 'Homestead', x: 23, y: 1, facing: FACING.DOWN });
-          toast('Back at the Homestead.');
+          // Milestone 8: the mine's exit lands on the walkable tile just north of the Mine Entrance
+          // Arch (OVERWORLD_LANDMARKS.mineLanding = overworld (34, 91)), facing UP the woods trail —
+          // away from the arch (the arch's step-on warp lies one tile SOUTH of the landing).
+          session.dispatch({
+            type: 'WARP_LOCATION',
+            key: OVERWORLD_KEY,
+            x: OVERWORLD_LANDMARKS.mineLanding.x,
+            y: OVERWORLD_LANDMARKS.mineLanding.y,
+            facing: FACING.UP,
+          });
+          toast('Back at the mine entrance.');
         } else {
           session.dispatch({ type: 'WARP_LOCATION', ...MINE_LOBBY_LANDING });
           toast('Into the mine.');
@@ -2456,17 +2494,16 @@ export function registerGame(engine, options = {}) {
         // in while nothing is active, so a probe can never read null.
         const loc = session.activeLocation ?? world;
 
-        // Milestone 5: the Highway Exit's epilogue trigger — the win's step-on card. Beacon #3 lit
-        // (the highway open) and the run not yet won, standing on the Crossroads main street's east
-        // tiles ({@link isHighwayExitTile}: row 16, x >= 41) opens the epilogue card ONCE: the
-        // `gameWon` flag is the latch (Drive Out and Stay both set it, so neither choice — nor any
-        // later reload of the won run — re-triggers), and `epilogueOpen` covers the card being up.
-        // The open highway unwires the loop warps here, so the warp block below never competes.
-        // Gate-2: the tile test alone is not a location — row 16 at x >= 41 exists on the larger
-        // Homestead (48x36) and DeepWoods (52x40) maps too, so the trigger is Crossroads-only.
+        // Milestone 5/8: the Highway Exit's epilogue trigger — the win's step-on card. Beacon #3
+        // lit (the highway open) and the run not yet won, standing on the overworld's SE exit tiles
+        // ({@link isHighwayExitTile}: the SE Crash Site road beyond the cleared Fallen Tree) opens
+        // the epilogue card ONCE: the `gameWon` flag is the latch (Drive Out and Stay both set it,
+        // so neither choice — nor any later reload of the won run — re-triggers), and
+        // `epilogueOpen` covers the card being up. The open highway unwires the loop warps, so the
+        // warp block below never competes.
         if (
           !state.sleeping && state.fadeTarget === 0 && !state.epilogueOpen
-          && session.activeLocationKey === 'Crossroads'
+          && session.activeLocationKey === OVERWORLD_KEY
           && session.state.beacons?.mine === true
           && session.state.progression?.gameWon !== true
           && epilogueOverlay != null
@@ -2859,6 +2896,12 @@ export function registerGame(engine, options = {}) {
         // the farm's — the view follows the farmer into the mine.
         camera.clamp(eng.view);
         camera.applyOffset();
+        // Milestone 8: the engine clamp runs BEFORE the shake offset, so at a map border the
+        // offset could reveal void past the edge. Clamp the shake offset itself against the same
+        // bounds (pure shell helper; engine/Camera.js untouched; small centred maps keep their
+        // wobble) before the viewport is published — worldToLogical, the terrain blit, the
+        // sprites and the lights all read the same offset.
+        if (camera.bounds) clampShakeOffset(camera, camera.bounds(), eng.view);
 
         syncViewport(eng);
       },
@@ -3134,12 +3177,13 @@ export function registerGame(engine, options = {}) {
       toast('The flame refuses — the beacon stays cold.');
       return;
     }
-    // The world flips, in place and idempotent (Q-7): the zone crowns light through the builder's
-    // own applier; Beacon #3's flip is the Highway Exit (the tree comes down, the road opens east).
+    // The world flips, in place and idempotent (Q-7): the overworld crowns light through the
+    // builder's own applier; Beacon #3's flip is the SE Crash Site's Highway Exit (the Fallen Tree
+    // comes down, the mist lifts, the exit road opens).
     if (beaconId === 'homestead' || beaconId === 'woods') applyBeaconRelight(loc, beaconId);
     if (beaconId === 'mine') {
-      const crossroads = session.locations.get('Crossroads');
-      if (crossroads != null) applyHighwayState(crossroads, true);
+      const overworld = session.locations.get(OVERWORLD_KEY);
+      if (overworld != null) applyHighwayState(overworld, true);
     }
     rebuildWorldLights(); // the beacon statics re-seed off the lit bag
     toast(
@@ -3326,12 +3370,13 @@ export function registerGame(engine, options = {}) {
         return true;
       }
       if (info.kind === 'beacon') {
-        // Milestone 5: the beacon pair — a LIT beacon stays Milestone 2's free top-up; a DARK one
+        // Milestone 5/8: the beacon pair — a LIT beacon stays Milestone 2's free top-up; a DARK one
         // answers the in-person relight (recipe check, atomic consumption, world flip, light
-        // rebuild — {@link tryRelightBeacon}). The tile pins the id: Homestead 12,31 is #1,
-        // DeepWoods 41,33 is #2. (Beacon #3's brazier lives on the shaft and carries no
-        // interactable — see the mine-brazier arm below.)
-        tryRelightBeacon(loc.key === 'Homestead' ? 'homestead' : 'woods', loc);
+        // rebuild — {@link tryRelightBeacon}). The interactable carries its own `beaconId`
+        // ('homestead' | 'woods') now that both Beacons live on the unified overworld. (Beacon #3's
+        // brazier lives on the shaft and carries no interactable — see the mine-brazier arm below.)
+        const beaconId = info.beaconId === 'woods' ? 'woods' : 'homestead';
+        tryRelightBeacon(beaconId, loc);
         return true;
       }
       if (info.kind === 'fallenTree') {
@@ -3344,10 +3389,12 @@ export function registerGame(engine, options = {}) {
         return true;
       }
       if (info.kind === 'chest') {
-        // Milestone 5 beat 2 — the porch chest (Homestead 22,12) is the ONLY chest that claims:
-        // the Farmhouse interior's storage chest is a different location and stays an inspect
-        // stub. The claim is idempotent in the bag; a second open is the empty line.
-        if (loc.key === 'Homestead' && tx === 22 && ty === 12 && session.state.progression != null
+        // Milestone 5 beat 2 — the porch chest on the overworld (`OVERWORLD_LANDMARKS.porchChest`,
+        // legacy Homestead 22,12 -> overworld 32,20) is the ONLY chest that claims: the Farmhouse
+        // interior's storage chest is a different location and stays an inspect stub. The claim is
+        // idempotent in the bag; a second open is the empty line.
+        const porchChest = OVERWORLD_LANDMARKS.porchChest;
+        if (loc.key === OVERWORLD_KEY && tx === porchChest.x && ty === porchChest.y && session.state.progression != null
           && claimStarterChest(session.state.progression)) {
           player.grantStarterChestGear(); // the five stone-tier tools + the seed stacks
           toast('The porch chest opens — five trusted tools, turnip and sun-flax seeds, and a key to the Hollow.');
@@ -4132,10 +4179,16 @@ export function registerGame(engine, options = {}) {
               }
             : null;
         const lights = night ? lightsFor(night.lightRegistry, key, lanternLight ? [lanternLight] : []) : [];
+        // Milestone 8: cull the light pass to the active viewport (+2 tiles) — the destination-out
+        // punch and the warm glow only paint for lights whose tile-AABB (radius included) touches
+        // the visible window. On the 120x96 overworld the registry can hold many lights; this is
+        // the lightmap-culling half of the draw-loop budget.
+        const viewport = loc.viewport;
+        const visibleLights = lightsInViewport(lights, viewport, SIM_TILE, 2);
 
         // 3. Punch each light out of the tint and lay its warm glow over the revealed ground.
         const flickerTier = lantern ? lanternTier(lantern) : 'steady';
-        for (const light of lights) {
+        for (const light of visibleLights) {
           // The lantern rides with the farmer: its glow follows the exact standing pixel (the camera
           // anchor) so it glides smoothly instead of snapping tile-by-tile. The tile coords stay on
           // the light object for coverage math; only the draw position is the pixel.
@@ -4171,9 +4224,11 @@ export function registerGame(engine, options = {}) {
         }
 
         // 4. The lit windows — the zone facades' amber panes. Punch the pane bright, then tint it, so a
-        //    window reads as a light in the dark rather than a dark rectangle.
+        //    window reads as a light in the dark rather than a dark rectangle. Culled by the same
+        //    viewport test (Milestone 8: the overworld's town and cabins carry many windows).
         if (Array.isArray(loc.litWindows)) {
           for (const w of loc.litWindows) {
+            if (!tileRectInViewport(w, viewport, SIM_TILE, 2)) continue;
             const tl = camera.worldToLogical(w.x * SIM_TILE, w.y * SIM_TILE);
             const ww = w.w * ART_TILE;
             const wh = w.h * ART_TILE;

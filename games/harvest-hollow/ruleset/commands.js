@@ -74,6 +74,9 @@ import { createProgressionState } from '../../../js/progression/hollowProgressio
 // Milestone 4 (mine floors 1-15): the finale floor constant — the host-side fall clamp and the
 // F15 beacon seeding pin the same number the band module and the template selector use.
 import { FINALE_MINE_LEVEL } from './mineLayouts.js';
+// Milestone 8: the unified overworld's key + the Mine Entrance Arch landing (the lobby's exit
+// ladder lands on the walkable tile north of the arch, never on the arch's step-on warp tile).
+import { OVERWORLD_KEY, OVERWORLD_LANDMARKS } from '../../../js/world/overworld.js';
 
 /**
  * Phase 14, demo-only content: the per-season precipitation chance the weather roll answers with.
@@ -624,16 +627,22 @@ export const stardewCommands = {
     if (session.activeLocationKey === 'Mine') {
       const tile = mineTileAt(loc, command.tileX, command.tileY);
       if (tile === MINE_TILES.LADDER_UP_EXIT) {
-        // U (115) at the entrance: climb out to the Homestead's north trail — the milestone-1 hollow
-        // world replaced the old farm as the mine's home, so the exit lands where KeyM's mine-toggle
-        // lands (game.js): the walkable grass one tile inside the north ring opening (23, 0), facing
-        // back down the trail. One atomic warp ({@link warpFarmer}): character-map move, key switch,
-        // tile, facing, flag clear, WARPED — the camera listener snaps on it.
-        if (!session.locations.has('Homestead')) {
-          session.emit({ type: 'ACTION_CHECK_SKIPPED', tileX: command.tileX, tileY: command.tileY, reason: 'homestead-unregistered' });
+        // U (115) at the entrance: climb out to the overworld's Mine Entrance Arch landing — the
+        // walkable tile north of the arch (OVERWORLD_LANDMARKS.mineLanding = overworld (34, 91)),
+        // facing UP the woods trail, away from the arch (the arch's step-on warp is one tile
+        // SOUTH of the landing) — the same landing and facing KeyM uses. One atomic warp ({@link
+        // warpFarmer}): character-map move, key switch, tile, facing, flag clear, WARPED — the
+        // camera listener snaps on it.
+        if (!session.locations.has(OVERWORLD_KEY)) {
+          session.emit({ type: 'ACTION_CHECK_SKIPPED', tileX: command.tileX, tileY: command.tileY, reason: 'overworld-unregistered' });
           return null;
         }
-        return warpFarmer(session, { key: 'Homestead', x: 23, y: 1, facing: 2 }); // 2 = FACING.DOWN
+        return warpFarmer(session, {
+          key: OVERWORLD_KEY,
+          x: OVERWORLD_LANDMARKS.mineLanding.x,
+          y: OVERWORLD_LANDMARKS.mineLanding.y,
+          facing: 0, // FACING.UP — up the woods trail, away from the arch
+        });
       }
       if (tile === MINE_TILES.LADDER_DOWN) {
         // D (173) at the entrance: descend into the mine — level 1, the entry the ladder-down arm

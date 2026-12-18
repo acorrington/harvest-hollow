@@ -28,6 +28,9 @@ import {
   ITEM_COPPER_BAR,
   ITEM_SHADOW_DUST,
 } from '../npcs/townsfolkData.js';
+// Milestone 8: the Roadside Lamps perk's three streetlamps live on the unified overworld — their
+// coordinates come from the overworld's own coordinate table (js/world/overworld.js).
+import { OVERWORLD_PERK_LIGHTS } from '../world/overworld.js';
 
 /**
  * The four errands, keyed by id and listed in board order. Each is frozen:
@@ -51,12 +54,9 @@ export const ERRANDS = Object.freeze({
     rewards: Object.freeze({ gold: 0, items: Object.freeze({}) }),
     perk: 'roadsideLamps',
     // The three permanent streetlamps the perk seeds into the light registry (absolute-tier safety,
-    // the Crossroads lamp's 7.0 radius). Positions are the shell's to adjust; the table owns the fact.
-    perkLights: Object.freeze([
-      Object.freeze({ key: 'Homestead', kind: 'streetlamp', x: 42, y: 18, radius: 7.0 }),
-      Object.freeze({ key: 'Homestead', kind: 'streetlamp', x: 46, y: 16, radius: 7.0 }),
-      Object.freeze({ key: 'Crossroads', kind: 'streetlamp', x: 3, y: 17, radius: 7.0 }),
-    ]),
+    // the town lamp's 7.0 radius). Positions are the overworld table's own (Milestone 8: the old
+    // Homestead/Crossroads pair on the highway, translated onto the unified Overworld).
+    perkLights: OVERWORLD_PERK_LIGHTS,
   }),
   lateNightKitchen: Object.freeze({
     id: 'lateNightKitchen',
