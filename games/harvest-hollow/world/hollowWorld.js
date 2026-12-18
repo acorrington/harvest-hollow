@@ -601,6 +601,14 @@ function buildCrossroadsLayout() {
   // The main street: two tiles wide, west gate to east gate (the highway runs through town).
   loc.fillRect(TILE_TYPE.PATH, 1, 16, 42, 17);
 
+  // The town loop (the From map's oval): a second lane two rows north of the main street, joined
+  // to it by two-tile connectors at the west and east ends, so the highway splits around the
+  // town's central block. The streetlamp (legacy 22,15) stands on the median between the lane and
+  // the street, and the Forge / Apothecary door stubs (legacy rows 11-15) cross the lane.
+  loc.fillRect(TILE_TYPE.PATH, 1, 12, 42, 13);
+  loc.fillRect(TILE_TYPE.PATH, 1, 14, 2, 15);
+  loc.fillRect(TILE_TYPE.PATH, 41, 14, 42, 15);
+
   // The central streetlamp: the town's one light, barely holding.
   loc.addProp({ kind: 'lamp', tx: 22, ty: 15, solid: true });
   loc.addInteractable(22, 15, { kind: 'lamp', message: 'The streetlamp sputters. Its light barely holds the dark.' });
@@ -884,6 +892,28 @@ function addLandmarks(loc) {
     message: 'A rusted car, its doors open to the fog. Nobody remembers driving it here.',
   });
 
+  // Talisman Tome (north-centre, the From map's Talisman Tome): a small ring of standing stones
+  // around a flat slab in a clearing.
+  const tt = L.talismanTome;
+  for (const [dx, dy] of [[0, -2], [2, -1], [2, 1], [0, 2], [-2, 1], [-2, -1]]) {
+    if (loc.tileAt(tt.x + dx, tt.y + dy) === TILE_TYPE.GRASS) {
+      loc.addProp({ kind: 'standingStone', tx: tt.x + dx, ty: tt.y + dy, variant: (dx + dy + 6) % 3, solid: true });
+    }
+  }
+  loc.addInteractable(tt.x, tt.y, {
+    kind: 'talismanTome',
+    message: 'A ring of small standing stones around a flat slab. The marks on it were not carved by anyone in the valley.',
+  });
+
+  // Farway Tree (south-centre, the From map's Farway/Bottle Tree): the second bottle tree at the
+  // valley's south edge.
+  const ft = L.farwayTree;
+  loc.addProp({ kind: 'bottleTree', tx: ft.x, ty: ft.y, variant: 1, solid: true });
+  loc.addInteractable(ft.x, ft.y, {
+    kind: 'farwayTree',
+    message: 'A second bottle tree at the valley\'s south edge. Its bottles face the other way.',
+  });
+
   // Bottle Tree: a dead tree hung with bottles that hum when the fog leans in.
   const bt = L.bottleTree;
   loc.addProp({ kind: 'bottleTree', tx: bt.x, ty: bt.y, solid: true });
@@ -916,6 +946,10 @@ function paintWater(loc) {
   const pond = OVERWORLD_LANDMARKS.middlePond;
   loc.fillRect(TILE_TYPE.WATER, pond.x0, pond.y0, pond.x1, pond.y1);
   roundPond(loc, pond);
+  // The small tarn just north of town (the From map's "Bundles" pond), near the highway's bend.
+  const townPond = OVERWORLD_LANDMARKS.townPond;
+  loc.fillRect(TILE_TYPE.WATER, townPond.x0, townPond.y0, townPond.x1, townPond.y1);
+  roundPond(loc, townPond);
 }
 
 /**

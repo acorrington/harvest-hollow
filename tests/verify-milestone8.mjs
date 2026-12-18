@@ -172,6 +172,11 @@ check('Section 1: landmarks, landings, lights and forage spots are the translate
   assert.equal(L.mineLanding.y + 1, L.mineArch.y, 'the landing is directly north of the arch');
   assert.deepEqual(L.fallenTree, { x: 112, y: 88 });
   assert.deepEqual(L.vanceExit, { x: 114, y: 90 });
+  // Layout pass (closer to the From reference map): the north-of-town tarn, the Talisman Tome
+  // clearing and the south-edge Farway Tree.
+  assert.deepEqual(L.townPond, { x0: 69, y0: 23, x1: 75, y1: 28 });
+  assert.deepEqual(L.talismanTome, { x: 62, y: 21 });
+  assert.deepEqual(L.farwayTree, { x: 60, y: 91 });
 
   assert.equal(OVERWORLD_START.key, OVERWORLD_KEY);
   assert.deepEqual({ x: OVERWORLD_START.x, y: OVERWORLD_START.y }, L.start);
@@ -223,6 +228,14 @@ check('Section 2: the highway is a connected NW -> SE road through the hill, the
   road(66, 48); // Crossroads west gate
   road(88, 48); // town main street
   road(109, 48); // Crossroads east gate
+  // The town loop (the From map's oval): a parallel north lane joined by west/east connectors.
+  road(68, 44);
+  road(88, 44);
+  road(108, 45);
+  road(67, 46);
+  road(68, 47);
+  road(108, 46);
+  road(107, 47);
   road(111, 57); // SE bend
   road(113, 70); // SE road column
   road(113, 87); // the fresh-run spawn
@@ -281,6 +294,14 @@ check('Section 2: the Fromville-inspired landmarks exist as props/stubs and the 
   // Bottle Tree: north.
   assert.equal(overworld.getObjectAt(L.bottleTree.x, L.bottleTree.y)?.kind, 'bottleTree');
   assert.equal(overworld.interactableAt(L.bottleTree.x, L.bottleTree.y)?.kind, 'bottleTree');
+  // Talisman Tome (north-centre standing-stone ring) and the Farway Tree (south edge).
+  assert.equal(overworld.interactableAt(L.talismanTome.x, L.talismanTome.y)?.kind, 'talismanTome');
+  assert.ok([...overworld.objects.values()].filter((o) => o.kind === 'standingStone').length >= 14, 'the Stone Circle + Talisman Tome ring stones');
+  assert.equal(overworld.interactableAt(L.farwayTree.x, L.farwayTree.y)?.kind, 'farwayTree');
+  assert.equal(overworld.getObjectAt(L.farwayTree.x, L.farwayTree.y)?.kind, 'bottleTree');
+  // The north-of-town tarn (water, refillable).
+  assert.equal(overworld.tileAt(72, 25), TILE_TYPE.WATER);
+  assert.equal(overworld.canRefillWateringCanOnTile(72, 25), true, 'the town tarn refills the watering can');
   // Log cabins: two WALL+DOOR stubs in the NE clearing; their doors are interactables, not warps.
   assert.equal(overworld.tileAt(71, 10), TILE_TYPE.DOOR);
   assert.equal(overworld.warpAt(71, 10), null);
@@ -324,6 +345,7 @@ check('Section 2: the Fromville-inspired landmarks exist as props/stubs and the 
   standable(L.dinerLanding, 'diner landing');
   standable(L.watchtowerLanding, 'watchtower landing');
   standable(L.stoneCircle, 'stone circle heart');
+  standable(L.talismanTome, 'talisman tome heart');
   standable({ x: L.field.x0 + 1, y: L.field.y0 + 1 }, 'homestead field');
   standable({ x: 34, y: 91 }, 'mine landing via the woods trail');
   // Interactable-only landmarks (solid props) are reachable from at least one adjacent tile.
@@ -337,6 +359,7 @@ check('Section 2: the Fromville-inspired landmarks exist as props/stubs and the 
   adjacentReachable(L.beacon2, 'Beacon #2');
   adjacentReachable(L.streetlamp, 'streetlamp');
   adjacentReachable(L.bottleTree, 'Bottle Tree');
+  adjacentReachable(L.farwayTree, 'Farway Tree');
 });
 
 check('Section 2: the Crash Site firebreak funnels the road into the mist — no grass bypass before Beacon #3', () => {

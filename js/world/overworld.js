@@ -200,6 +200,10 @@ export const OVERWORLD_LANDMARKS = Object.freeze({
   bottleTree: Object.freeze({ x: 64, y: 7 }),
   lake: Object.freeze({ x0: 84, y0: 12, x1: 94, y1: 20 }),
   middlePond: Object.freeze({ x0: 44, y0: 45, x1: 49, y1: 49 }),
+  // --- Fromville-map echoes (layout pass: closer to the reference map) -----------------------
+  townPond: Object.freeze({ x0: 69, y0: 23, x1: 75, y1: 28 }), // the small pond just north of town (the map's "Bundles" tarn)
+  talismanTome: Object.freeze({ x: 62, y: 21 }), // a small standing-stone ring around a slab, north-centre
+  farwayTree: Object.freeze({ x: 60, y: 91 }), // the south-edge bottle tree (the map's "Farway / Bottle Tree")
   // --- Highway endpoints ---------------------------------------------------------------------
   loopLanding: Object.freeze({ x: 3, y: 12 }), // NW highway entrance: where the Loop Warp lands
   start: Object.freeze({ x: 113, y: 87 }), // fresh-run spawn: the SE road beside the Fallen Tree
