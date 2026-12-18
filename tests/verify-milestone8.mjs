@@ -181,6 +181,15 @@ check('Section 1: landmarks, landings, lights and forage spots are the translate
   assert.deepEqual(L.farwayTree, { x: 60, y: 91 });
   assert.deepEqual(L.colonyHouse, { x: 70, y: 25 });
   assert.deepEqual(L.greenhouse, { x: 79, y: 24 });
+  // The east-woods destination: the Old Mill, its waterwheel and yard lamp, the millpond, and the
+  // trail mouth / lake-shore end of the spill trail.
+  assert.deepEqual(L.oldMill, { x: 108, y: 47 });
+  assert.deepEqual(L.millLamp, { x: 112, y: 47 });
+  assert.deepEqual(L.millWheel, { x: 112, y: 44 });
+  assert.deepEqual(L.millpond, { x0: 108, y0: 50, x1: 114, y1: 56 });
+  assert.deepEqual(L.eastTrail, { x: 96, y: 54 });
+  assert.deepEqual(L.lakeEastShore, { x: 96, y: 16 });
+  assert.ok(L.oldMill.x > 95 && L.millLamp.x > 95 && L.lakeEastShore.x > 95, 'the mill landmarks sit in the east third');
   assert.deepEqual(L.townLoopLane, { x0: 53, y0: 50, x1: 94, y1: 51 });
   assert.deepEqual(L.townStreet, { x0: 52, y0: 54, x1: 95, y1: 55 });
   assert.deepEqual(L.townAvenue, { x0: 71, y0: 38, x1: 72, y1: 69 });
@@ -201,11 +210,13 @@ check('Section 1: landmarks, landings, lights and forage spots are the translate
   assert.equal(OVERWORLD_PORCH_LANDING.x, L.porch.x);
   assert.equal(OVERWORLD_PORCH_LANDING.y, L.porch.y);
 
-  // Static + beacon light coordinates: both on the Overworld, at the landmark tiles.
-  assert.equal(OVERWORLD_STATIC_LIGHTS.length, 2);
+  // Static + beacon light coordinates: all on the Overworld, at the landmark tiles. The third
+  // static is the Old Mill yard lamp (streetlamp kind, radius 7.0) in the east woods.
+  assert.equal(OVERWORLD_STATIC_LIGHTS.length, 3);
   for (const light of OVERWORLD_STATIC_LIGHTS) assert.equal(light.key, OVERWORLD_KEY);
   assert.ok(OVERWORLD_STATIC_LIGHTS.some((l) => l.kind === 'porch' && l.x === L.porch.x && l.y === L.porch.y && l.radius === 7.0));
   assert.ok(OVERWORLD_STATIC_LIGHTS.some((l) => l.kind === 'streetlamp' && l.x === L.streetlamp.x && l.y === L.streetlamp.y && l.radius === 7.0));
+  assert.ok(OVERWORLD_STATIC_LIGHTS.some((l) => l.kind === 'streetlamp' && l.x === L.millLamp.x && l.y === L.millLamp.y && l.radius === 7.0));
   assert.deepEqual(OVERWORLD_BEACON_LIGHTS.map((l) => [l.beaconId, l.key, l.x, l.y, l.radius]), [
     ['homestead', OVERWORLD_KEY, L.beacon1.x, L.beacon1.y, 7.5],
     ['woods', OVERWORLD_KEY, L.beacon2.x, L.beacon2.y, 7.5],
@@ -345,6 +356,37 @@ check('Section 2: the Fromville-inspired landmarks exist as props/stubs and the 
   assert.equal(overworld.tileAt(L.churchDoor.x, L.churchDoor.y - 3), TILE_TYPE.WALL, 'the Church footprint is solid');
   assert.equal(overworld.tileAt(L.colonyHouse.x - 2, L.colonyHouse.y - 4), TILE_TYPE.WALL, 'the Colony House footprint is solid');
   assert.equal(overworld.tileAt(L.greenhouse.x, L.greenhouse.y - 2), TILE_TYPE.WALL, 'the Greenhouse footprint is solid');
+
+  // The east-woods destination — the Old Mill: a scenery WALL+DOOR house (footprint 105..111 x
+  // 41..47, door (108,47)), a timber waterwheel on its east wall, the yard lamp beside the door,
+  // the millpond south-east of the yard, and the trail that leaves the town's east gate.
+  assert.equal(overworld.tileAt(L.oldMill.x, L.oldMill.y), TILE_TYPE.DOOR, 'the Old Mill door must be a DOOR tile');
+  assert.equal(overworld.warpAt(L.oldMill.x, L.oldMill.y), null, 'the Old Mill is scenery — no interior warp');
+  assert.equal(overworld.interactableAt(L.oldMill.x, L.oldMill.y)?.kind, 'oldMill');
+  assert.equal(overworld.tileAt(L.oldMill.x, L.oldMill.y - 1), TILE_TYPE.WALL, 'the Old Mill wall above the door is solid');
+  for (const [tx, ty] of [[105, 41], [111, 41], [105, 47], [111, 47], [108, 44], [109, 46]]) {
+    assert.equal(overworld.tileAt(tx, ty), TILE_TYPE.WALL, `the Old Mill footprint (${tx},${ty}) is solid`);
+  }
+  assert.equal(overworld.getObjectAt(L.millWheel.x, L.millWheel.y)?.kind, 'waterwheel');
+  assert.equal(overworld.interactableAt(L.millWheel.x, L.millWheel.y)?.kind, 'waterwheel');
+  assert.equal(overworld.getObjectAt(L.millLamp.x, L.millLamp.y)?.kind, 'lamp');
+  assert.equal(overworld.interactableAt(L.millLamp.x, L.millLamp.y)?.kind, 'lamp');
+  assert.equal(overworld.tileAt(111, 53), TILE_TYPE.WATER, 'the millpond centre is WATER');
+  assert.equal(overworld.canRefillWateringCanOnTile(111, 53), true, 'the millpond refills the watering can');
+  assert.equal(overworld.tileAt(108, 50), TILE_TYPE.GRASS, 'the millpond corners are rounded back to grass');
+  assert.equal(overworld.tileAt(114, 56), TILE_TYPE.GRASS, 'the millpond south-east corner is rounded back to grass');
+  // The east trail: east gate -> north-east bend -> mill frontage (door landing + lamp) -> north
+  // up column 115 -> west along row 16 to the lake's east shore.
+  for (const [tx, ty] of [
+    [96, 54], [98, 54], [100, 54], [102, 52], [104, 50], [105, 49], [105, 48], [108, 48], [112, 48],
+    [114, 48], [115, 47], [115, 40], [115, 30], [115, 16], [105, 16], [96, 16],
+  ]) {
+    assert.equal(overworld.tileAt(tx, ty), TILE_TYPE.PATH, `east trail tile (${tx},${ty}) must be PATH`);
+  }
+  assert.equal(overworld.tileAt(95, 54), TILE_TYPE.PATH, 'the trail starts at the town east gate');
+  assert.equal(overworld.interactableAt(L.lakeEastShore.x, L.lakeEastShore.y)?.kind, 'lakeShore');
+  assert.ok([...overworld.objects.values()].some((o) => o.kind === 'waterwheel' && o.tx > 95), 'the waterwheel stands in the east woods');
+
   // Lake + ponds are water.
   assert.equal(overworld.tileAt(89, 16), TILE_TYPE.WATER);
   assert.equal(overworld.tileAt(10, 44), TILE_TYPE.WATER);
@@ -387,6 +429,10 @@ check('Section 2: the Fromville-inspired landmarks exist as props/stubs and the 
   standable(L.churchDoor, 'Church door');
   standable(L.colonyHouse, 'Colony House door');
   standable(L.greenhouse, 'Greenhouse door');
+  standable(L.oldMill, 'Old Mill door');
+  standable({ x: L.oldMill.x, y: L.oldMill.y + 1 }, 'Old Mill door landing');
+  standable(L.lakeEastShore, 'lake east shore');
+  standable({ x: 115, y: 30 }, 'the Old Mill spill trail');
   standable({ x: L.field.x0 + 1, y: L.field.y0 + 1 }, 'homestead field');
   standable({ x: 28, y: 93 }, 'mine landing via the woods trail');
   // Interactable-only landmarks (solid props) are reachable from at least one adjacent tile.
@@ -401,6 +447,8 @@ check('Section 2: the Fromville-inspired landmarks exist as props/stubs and the 
   adjacentReachable(L.streetlamp, 'streetlamp');
   adjacentReachable(L.bottleTree, 'Bottle Tree');
   adjacentReachable(L.farwayTree, 'Farway Tree');
+  adjacentReachable(L.millLamp, 'Old Mill yard lamp');
+  adjacentReachable(L.millWheel, 'Old Mill waterwheel');
 });
 
 check('Section 2: the Crash Site firebreak funnels the road into the mist — no grass bypass before Beacon #3', () => {
@@ -562,6 +610,12 @@ check('Section 4: static and beacon lights key on the Overworld and answer safet
   // The town streetlamp (74,53) covers the street; a tile in the Homestead region is not covered.
   assert.equal(getSafetyState(registry, OVERWORLD_KEY, L.streetlamp.x, L.streetlamp.y + 1, { minute: night }).tier, 'absolute');
   assert.equal(getSafetyState(registry, OVERWORLD_KEY, 30, 26, { minute: night }).tier, 'none');
+  // The Old Mill yard lamp (112,47) is the east woods' absolute-safe pocket: it covers the mill
+  // door, the frontage and the pond's north shore, while the trail mouth stays uncovered.
+  assert.equal(getSafetyState(registry, OVERWORLD_KEY, L.millLamp.x, L.millLamp.y + 1, { minute: night }).tier, 'absolute');
+  assert.equal(getSafetyState(registry, OVERWORLD_KEY, L.oldMill.x, L.oldMill.y, { minute: night }).tier, 'absolute');
+  assert.equal(getSafetyState(registry, OVERWORLD_KEY, 111, 53, { minute: night }).tier, 'absolute');
+  assert.equal(getSafetyState(registry, OVERWORLD_KEY, 99, 47, { minute: night }).tier, 'none', 'the trail mouth is outside the mill lamp');
   // A sealed light keyed to a legacy zone key no longer matches the unified location.
   seedStaticLight(registry, 'Homestead', L.beacon1.x, L.beacon1.y, 'beacon', 7.5);
   assert.equal(getSafetyState(registry, OVERWORLD_KEY, L.beacon1.x, L.beacon1.y, { minute: night }).tier, 'none');

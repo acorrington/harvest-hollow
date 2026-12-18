@@ -975,10 +975,37 @@ function addLandmarks(loc) {
     kind: 'greenhouse',
     message: 'The Greenhouse. The glass is fogged from the inside, and something tall is growing in there.',
   });
+
+  // The Old Mill (the east woods' destination, reached by the dirt trail from the town's east
+  // gate): a scenery WALL+DOOR mill house on the yard's north side, a timber waterwheel against
+  // its east wall, the yard lamp (the third static light, seeded from OVERWORLD_STATIC_LIGHTS)
+  // and the lake-shore inspect at the spill trail's west end. No interior warp, no footprint.
+  loc.fillRect(TILE_TYPE.WALL, 105, 41, 111, 47);
+  loc.setTile(TILE_TYPE.DOOR, L.oldMill.x, L.oldMill.y);
+  loc.litWindows.push({ x: 106, y: 43, w: 2, h: 2 }, { x: 109, y: 43, w: 2, h: 2 });
+  loc.addInteractable(L.oldMill.x, L.oldMill.y, {
+    kind: 'oldMill',
+    message: 'The Old Mill. The wheel has not turned in years, and the millstone is still warm.',
+  });
+  loc.addProp({ kind: 'waterwheel', tx: L.millWheel.x, ty: L.millWheel.y, solid: true });
+  loc.addInteractable(L.millWheel.x, L.millWheel.y, {
+    kind: 'waterwheel',
+    message: 'The mill wheel. A skin of green water sits in its buckets; it turns a finger\'s width when you lean on it.',
+  });
+  loc.addProp({ kind: 'lamp', tx: L.millLamp.x, ty: L.millLamp.y, solid: true });
+  loc.addInteractable(L.millLamp.x, L.millLamp.y, {
+    kind: 'lamp',
+    message: 'The mill yard lamp. Its light holds the dark back to the pond\'s edge.',
+  });
+  loc.addInteractable(L.lakeEastShore.x, L.lakeEastShore.y, {
+    kind: 'lakeShore',
+    message: 'The lake\'s east shore. The water is very still, and the far bank is only pines.',
+  });
 }
 
 /**
- * The overworld's water: the lake in the north-east and the small pond in the middle corridor.
+ * The overworld's water: the lake in the north-east, the small pond in the middle corridor, the
+ * town tarn north-west of town and the Old Mill's millpond in the east woods.
  * @param {HollowLocation} loc
  */
 function paintWater(loc) {
@@ -992,6 +1019,10 @@ function paintWater(loc) {
   const townPond = OVERWORLD_LANDMARKS.townPond;
   loc.fillRect(TILE_TYPE.WATER, townPond.x0, townPond.y0, townPond.x1, townPond.y1);
   roundPond(loc, townPond);
+  // The Old Mill's millpond, filling the hollow south-east of the mill yard.
+  const millpond = OVERWORLD_LANDMARKS.millpond;
+  loc.fillRect(TILE_TYPE.WATER, millpond.x0, millpond.y0, millpond.x1, millpond.y1);
+  roundPond(loc, millpond);
 }
 
 /**
@@ -1113,9 +1144,10 @@ function sealCrashSiteFlanks(loc) {
 
 /**
  * Builds the unified overworld (120x96): the three legacy zone layouts composed by origin, the
- * winding NW -> SE highway, the connecting trails, the lake and pond, the Fromville-inspired
- * landmarks, the forest scatter, the Mine Entrance Arch (south / south-west) and the SE Crash
- * Site roadblock. `{ highwayOpen }` derives the Beacon #3 state (tree cleared, mist lifted, exit
+ * winding NW -> SE highway, the connecting trails (Homestead -> woods, east gate -> Old Mill ->
+ * lake east shore), the lake and ponds, the Fromville-inspired landmarks, the forest scatter, the
+ * Mine Entrance Arch (south / south-west) and the SE Crash Site roadblock. `{ highwayOpen }`
+ * derives the Beacon #3 state (tree cleared, mist lifted, exit
  * open); `{ woodsLit }` derives Beacon #2's state (glade fog lifted, deeper forage seeded).
  * @param {{ highwayOpen?: boolean, woodsLit?: boolean }} [options]
  * @returns {HollowLocation}
@@ -1159,6 +1191,18 @@ export function buildOverworld({ highwayOpen = false, woodsLit = false } = {}) {
     if (typeof loc.getObjectAt === 'function' && loc.getObjectAt(p.x, p.y) != null) loc.removeObjectAt(p.x, p.y);
     loc.setTile(TILE_TYPE.PATH, p.x, p.y);
   }
+
+  // 3b. The east trail to the Old Mill: it leaves the town's east gate (96,54), runs east to
+  //     (100,54), climbs north-east to the mill yard, follows the frontage at row 48 (the door
+  //     landing (108,48) below `oldMill`, the lamp at (112,47) and the pond south of it), then
+  //     turns north up column 115 and west along row 16 to the lake's east shore.
+  carveTrail(loc, { x: G.eastTrail.x, y: G.eastTrail.y }, { x: 100, y: 54 });
+  carveTrail(loc, { x: 100, y: 54 }, { x: 105, y: 49 });
+  carveTrail(loc, { x: 105, y: 49 }, { x: 105, y: 48 });
+  carveTrail(loc, { x: 105, y: 48 }, { x: 114, y: 48 });
+  carveTrail(loc, { x: 114, y: 48 }, { x: 115, y: 47 });
+  carveTrail(loc, { x: 115, y: 47 }, { x: 115, y: 16 });
+  carveTrail(loc, { x: 115, y: 16 }, { x: G.lakeEastShore.x, y: G.lakeEastShore.y });
 
   // 4. The legacy Homestead north mine opening is sealed: its old ring tile (legacy 23,0 ->
   //    overworld (27,2)) holds a boulder, while (27,3) — legacy (23,1), where a migrated v5 save

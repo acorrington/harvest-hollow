@@ -1016,11 +1016,13 @@ check('the night rides the save: the lantern bag and placed lights round-trip, s
     const overworldTorch = lights.find((l) => l.locationKey === 'Overworld' && l.kind === 'torch');
     assert.equal(overworldTorch?.nightsLeft, 2, 'the torch keeps its two nights');
 
-    // The two static lights re-seeded by the shell are untouched — never duplicated by the import
-    // (the M5 Beacons boot dark, so they add no static row to this fresh-run save).
+    // The three static lights re-seeded by the shell (porch, town streetlamp, Old Mill yard lamp)
+    // are untouched — never duplicated by the import (the M5 Beacons boot dark, so they add no
+    // static row to this fresh-run save).
     const statics = lights.filter((l) => l.placed === false);
-    assert.equal(statics.length, 2, 'the static lights ride no save and stay seeded');
-    assert.equal(new Set(statics.map((l) => l.id)).size, 2, 'no static duplicated');
+    assert.equal(statics.length, 3, 'the static lights ride no save and stay seeded');
+    assert.equal(new Set(statics.map((l) => l.id)).size, 3, 'no static duplicated');
+    assert.ok(statics.some((l) => l.id === 'Overworld|streetlamp|112|47'), 'the Old Mill yard lamp is one of the statics');
 
     // ---- v1: no `night` key, version 1 — imports clean, leaves the bag alone ----
     // A deep copy: the shallow spread would share the nested `state` object with `payload`.
@@ -1083,20 +1085,20 @@ check('perk lamps rebuild off the restored errand bag: a load re-seeds exactly w
     const { session, saves } = game;
     const registry = session.state.night.lightRegistry;
     const furniture = () => registry.lights.filter((l) => l.placed !== true);
-    assert.equal(furniture().length, 2, 'boot seeds the two statics and nothing else');
+    assert.equal(furniture().length, 3, 'boot seeds the three statics and nothing else');
 
     // Earn the Roadside Lamps perk in the bag, save, strip the live bag, load it back: the
-    // SNAPSHOT_IMPORTED listener re-seeds off the RESTORED bag — 2 statics + the 3 lamps.
+    // SNAPSHOT_IMPORTED listener re-seeds off the RESTORED bag — 3 statics + the 3 lamps.
     session.state.errands.completed = ['roadsideLamps'];
     session.dispatch({ type: 'SAVE_GAME', slot: 'perk' });
     session.state.errands.completed = [];
     session.state.errands.pinnedId = null;
     session.dispatch({ type: 'LOAD_GAME', slot: 'perk' });
     assert.deepEqual(session.state.errands.completed, ['roadsideLamps'], 'the bag rides the save');
-    assert.equal(furniture().length, 5, 'the load re-seeds 2 statics + the 3 roadside lamps');
-    assert.equal(new Set(furniture().map((l) => l.id)).size, 5, 'no lamp duplicated');
-    // The perk lamps land at their pinned spots — a kind count would not do: one of the two
-    // statics is itself the Overworld town streetlamp, so streetlamps total four (1 static + 3 perk).
+    assert.equal(furniture().length, 6, 'the load re-seeds 3 statics + the 3 roadside lamps');
+    assert.equal(new Set(furniture().map((l) => l.id)).size, 6, 'no lamp duplicated');
+    // The perk lamps land at their pinned spots — a kind count would not do: two of the three
+    // statics are streetlamps (town + Old Mill), so streetlamps total five (2 static + 3 perk).
     // Milestone 8: the three lamps live on the unified Overworld at (46,20), (50,18), (55,55).
     const ids = new Set(furniture().map((l) => l.id));
     assert.ok(
@@ -1112,7 +1114,7 @@ check('perk lamps rebuild off the restored errand bag: a load re-seeds exactly w
     delete v1.state.npcs;
     session.importSnapshot(v1);
     assert.deepEqual(session.state.errands, { completed: [], pinnedId: null }, 'a v1 load re-seeds the bag');
-    assert.equal(furniture().length, 2, 'a v1 load strips the stale run\'s streetlamps');
+    assert.equal(furniture().length, 3, 'a v1 load strips the stale run\'s streetlamps');
 
     engine.destroy();
   } finally {
@@ -1131,7 +1133,7 @@ check('KeyR strips the perk lamps and resets the townsfolk: the fresh run re-see
     session.state.errands.completed = ['roadsideLamps'];
     session.dispatch({ type: 'SAVE_GAME', slot: 'perk' });
     session.dispatch({ type: 'LOAD_GAME', slot: 'perk' });
-    assert.equal(furniture().length, 5, 'the load re-seeds 2 statics + the 3 lamps');
+    assert.equal(furniture().length, 6, 'the load re-seeds 3 statics + the 3 lamps');
     session.state.npcs.vance = { met: true, rotation: 1, taught: ['torch'] };
 
     keys.down('KeyR');
@@ -1140,7 +1142,7 @@ check('KeyR strips the perk lamps and resets the townsfolk: the fresh run re-see
 
     assert.deepEqual(session.state.errands, { completed: [], pinnedId: null }, 'KeyR must reset the errand bag');
     assert.deepEqual(session.state.npcs.vance, { met: false, rotation: 0 }, 'KeyR must reset the townsfolk');
-    assert.equal(furniture().length, 2, 'KeyR must strip the lamps and keep the two statics');
+    assert.equal(furniture().length, 3, 'KeyR must strip the lamps and keep the three statics');
 
     engine.destroy();
   } finally {

@@ -39,6 +39,12 @@
  *   woods holds the Stone Circle and a pond; south of town sit the Car Graveyard, the Farway Tree
  *   and the Crash Site; the Mine Entrance Arch ends the Deep Woods trail in the south-west.
  *
+ *   The east third has its own destination: a dirt trail leaves the town's east gate (95,54) for
+ *   the Old Mill — a scenery mill house at 105..111 x 41..47 (door 108,47), a timber waterwheel
+ *   against its east wall (112,44), the yard lamp (112,47, the third static light), and the
+ *   millpond at 108..114 x 50..56 — and a spur north up column 115 ends at the lake's east shore
+ *   (96,16).
+ *
  *   The outer boundary ring is solid everywhere (the highway meets the ring at the NW edge, and
  *   the SE exit road ends inside the ring at y = 94 — no mouth opens the map edge to walk-offs).
  *
@@ -239,6 +245,13 @@ export const OVERWORLD_LANDMARKS = Object.freeze({
   talismanTome: Object.freeze({ x: 62, y: 21 }),
   // The south-edge bottle tree (the From map's "Farway / Bottle Tree").
   farwayTree: Object.freeze({ x: 60, y: 91 }),
+  // --- The east woods: the Old Mill, its millpond and the lake's east shore -------------------
+  oldMill: Object.freeze({ x: 108, y: 47 }), // the Old Mill door (scenery footprint 105..111 x 41..47)
+  millLamp: Object.freeze({ x: 112, y: 47 }), // the yard lamp beside the mill door (a static light)
+  millWheel: Object.freeze({ x: 112, y: 44 }), // the timber waterwheel against the mill's east wall
+  millpond: Object.freeze({ x0: 108, y0: 50, x1: 114, y1: 56 }),
+  eastTrail: Object.freeze({ x: 96, y: 54 }), // the mill trail's mouth, just outside the town's east gate (95,54)
+  lakeEastShore: Object.freeze({ x: 96, y: 16 }), // the spill trail's west end at the lake's east shore
   // --- Highway endpoints ---------------------------------------------------------------------
   highwayEntry: Object.freeze({ x: 1, y: 6 }), // the NW highway mouth at the west boundary ring
   loopLanding: Object.freeze({ x: 2, y: 11 }), // NW highway entrance: where the Loop Warp lands
@@ -308,12 +321,14 @@ export function isHighwayExitTile(tx, ty) {
 
 /**
  * The static lights the world builder owns (world furniture, re-seeded every boot — never save
- * data): the town streetlamp and the farmhouse porch, now on the unified overworld.
+ * data): the town streetlamp, the farmhouse porch and the Old Mill yard lamp, all on the unified
+ * overworld. The mill lamp makes the east woods' mill yard an absolute-safe pocket at night.
  * @type {ReadonlyArray<{ key: string, kind: string, x: number, y: number, radius: number }>}
  */
 export const OVERWORLD_STATIC_LIGHTS = Object.freeze([
   Object.freeze({ key: OVERWORLD_KEY, kind: 'streetlamp', x: OVERWORLD_LANDMARKS.streetlamp.x, y: OVERWORLD_LANDMARKS.streetlamp.y, radius: 7.0 }),
   Object.freeze({ key: OVERWORLD_KEY, kind: 'porch', x: OVERWORLD_LANDMARKS.porch.x, y: OVERWORLD_LANDMARKS.porch.y, radius: 7.0 }),
+  Object.freeze({ key: OVERWORLD_KEY, kind: 'streetlamp', x: OVERWORLD_LANDMARKS.millLamp.x, y: OVERWORLD_LANDMARKS.millLamp.y, radius: 7.0 }),
 ]);
 
 /**

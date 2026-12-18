@@ -466,6 +466,42 @@ function paintProp(ctx, prop, atlases = null) {
     ctx.fillRect(x + 13, y + 10, 4, 4);
     ctx.fillStyle = 'rgba(255,255,255,0.10)';
     ctx.fillRect(x - 2, y + 2, 20, 1);
+  } else if (prop.kind === 'lamp') {
+    // A wrought-iron lamp post with a warm glass lantern (the town streetlamp and the Old Mill
+    // yard lamp): foot, post, capped housing and lit panes.
+    ctx.fillStyle = 'rgba(0,0,0,0.25)';
+    ctx.fillRect(x + 4, y + 14, 8, 2);
+    ctx.fillStyle = '#2c2a26';
+    ctx.fillRect(x + 3, y + 13, 10, 2);
+    ctx.fillRect(x + 7, y + 6, 2, 8);
+    ctx.fillRect(x + 5, y - 1, 6, 1);
+    ctx.fillStyle = '#3a3732';
+    ctx.fillRect(x + 4, y + 1, 8, 6);
+    ctx.fillRect(x + 5, y, 6, 1);
+    ctx.fillStyle = '#f7d24f';
+    ctx.fillRect(x + 5, y + 2, 6, 4);
+    ctx.fillStyle = '#fff3c4';
+    ctx.fillRect(x + 6, y + 2, 2, 2);
+  } else if (prop.kind === 'waterwheel') {
+    // The Old Mill's timber waterwheel — a dark rim with pale paddle edges, a water-filled well,
+    // cross-spokes and a brass hub.
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.fillRect(x, y + 14, 16, 2);
+    ctx.fillStyle = '#4a3620';
+    ctx.fillRect(x + 4, y, 8, 14);
+    ctx.fillRect(x + 2, y + 3, 12, 9);
+    ctx.fillStyle = '#8a6a3c';
+    ctx.fillRect(x + 4, y + 1, 8, 1);
+    ctx.fillRect(x + 3, y + 3, 1, 9);
+    ctx.fillStyle = '#2f3f44';
+    ctx.fillRect(x + 6, y + 4, 4, 7);
+    ctx.fillStyle = '#6f5634';
+    ctx.fillRect(x + 7, y + 2, 2, 11);
+    ctx.fillRect(x + 4, y + 6, 8, 2);
+    ctx.fillStyle = '#c9a36a';
+    ctx.fillRect(x + 6, y + 5, 4, 4);
+    ctx.fillStyle = '#3a2c1a';
+    ctx.fillRect(x + 7, y + 6, 2, 2);
   } else {
     ctx.fillStyle = 'rgba(0,0,0,0.18)';
     ctx.fillRect(x + 2, y + 12, 12, 3);
