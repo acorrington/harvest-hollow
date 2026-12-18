@@ -1,6 +1,8 @@
 /**
  * TouchControls.js — the shell's Milestone 6 mobile touch layer (Gate-1 consult, thread
- * a5402760, Q1/Q4/Q7): a floating left-thumb 8-way joystick, a right 3-button cluster
+ * a5402760, Q1/Q4/Q7): a left-thumb 8-way joystick that rests visibly in the lower-left corner
+ * and floats under the thumb anywhere on the left 45% of the screen when touched, a right
+ * 3-button cluster
  * (Tool/Sword with tap + hold-charge, Interact, Lantern with tap-toggle / long-press oil
  * quick-use and a live fuel ring), a top-right Pause/Save/Craft/Mute row, and a bottom-centre
  * tappable hotbar strip that replaces the canvas hotbar row in touch mode.
@@ -88,11 +90,23 @@ export function createTouchControls({ touchInput, actions = {}, readHotbar, read
 .hh-tc-root .hh-tc-ctl { pointer-events: auto; }
 .hh-tc-root.hh-tc-disabled .hh-tc-ctl { pointer-events: none; opacity: 0.35; }
 .hh-tc-zone { position: absolute; left: 0; top: 0; width: 45%; height: 100%; }
-.hh-tc-stick { position: absolute; width: 112px; height: 112px; margin: -56px 0 0 -56px;
-  border-radius: 50%; border: 2px solid rgba(240,230,214,0.35);
-  background: rgba(8,10,8,0.30); display: none; }
+/* The stick rests docked in the lower-left (above the hotbar strip) so the player can SEE that a
+   joystick exists; a touch on the left 45% zone lifts it under the thumb (hh-tc-floating), and
+   lifting the thumb docks it again. */
+.hh-tc-stick { position: absolute; width: 112px; height: 112px; border-radius: 50%;
+  border: 2px solid rgba(240,230,214,0.45); background: rgba(14,18,13,0.42);
+  box-shadow: 0 2px 10px rgba(0,0,0,0.35);
+  left: calc(24px + env(safe-area-inset-left)); bottom: calc(96px + env(safe-area-inset-bottom));
+  margin: 0; }
+.hh-tc-stick.hh-tc-active { border-color: rgba(240,230,214,0.82); background: rgba(14,18,13,0.56); }
+.hh-tc-stick.hh-tc-floating { left: 0; top: 0; bottom: auto; margin: -56px 0 0 -56px; }
 .hh-tc-knob { position: absolute; left: 50%; top: 50%; width: 48px; height: 48px; margin: -24px 0 0 -24px;
-  border-radius: 50%; background: rgba(240,230,214,0.55); }
+  border-radius: 50%; background: rgba(240,230,214,0.55); box-shadow: 0 1px 4px rgba(0,0,0,0.45); }
+.hh-tc-stick.hh-tc-active .hh-tc-knob { background: rgba(240,230,214,0.82); }
+.hh-tc-stick-label { position: absolute; left: 0; right: 0; bottom: -20px; text-align: center;
+  font: bold 10px ui-monospace, monospace; letter-spacing: 1.2px;
+  color: rgba(240,230,214,0.85); text-shadow: 0 1px 2px rgba(0,0,0,0.9); }
+.hh-tc-root.hh-tc-disabled .hh-tc-stick { opacity: 0.35; }
 .hh-tc-toprow { position: absolute; top: calc(8px + env(safe-area-inset-top));
   right: calc(8px + env(safe-area-inset-right)); display: flex; gap: 6px; }
 .hh-tc-topbtn { width: 44px; height: 44px; border-radius: 8px; border: 1px solid rgba(240,230,214,0.30);
@@ -138,7 +152,12 @@ export function createTouchControls({ touchInput, actions = {}, readHotbar, read
   root.style.display = 'none';
   document.body.appendChild(root);
 
-  /** Floating joystick: a capture zone over the left 45% and a base/knob pair at the thumb. */
+  /**
+   * Joystick: a capture zone over the left 45%, and a base/knob pair that rests docked at the
+   * lower-left and floats under the thumb while a pointer owns it. The base has `pointer-events:
+   * none` (root default), so touching the docked stick lands on the zone underneath and simply
+   * pins the floating copy at the same spot.
+   */
   const zone = document.createElement('div');
   zone.className = 'hh-tc-zone hh-tc-ctl';
   root.appendChild(zone);
@@ -147,6 +166,10 @@ export function createTouchControls({ touchInput, actions = {}, readHotbar, read
   const stickKnob = document.createElement('div');
   stickKnob.className = 'hh-tc-knob';
   stickBase.appendChild(stickKnob);
+  const stickLabel = document.createElement('span');
+  stickLabel.className = 'hh-tc-stick-label';
+  stickLabel.textContent = 'MOVE';
+  stickBase.appendChild(stickLabel);
   root.appendChild(stickBase);
 
   /** The pointer that owns the joystick, if any — one thumb, ever (consult Q1). */
@@ -294,13 +317,21 @@ export function createTouchControls({ touchInput, actions = {}, readHotbar, read
   // A capture loss (browser gesture takeover) must never leave the code held.
   toolButton.addEventListener('lostpointercapture', toolRelease);
 
-  // --- Joystick: floating base at the thumb, per-pointer capture ----------------------------------
+  // --- Joystick: docked at rest, floating at the thumb while held, per-pointer capture -----------
+  /** Returns the base to its docked corner and recentres the knob (no pointer owns it). */
+  function dockStick() {
+    stickBase.classList.remove('hh-tc-floating', 'hh-tc-active');
+    stickBase.style.left = '';
+    stickBase.style.top = '';
+    stickKnob.style.transform = 'translate(0px, 0px)';
+  }
+
   zone.addEventListener('pointerdown', (event) => {
     event.preventDefault();
     if (stickPointerId !== null) return; // the stick owns one thumb; extras fall to the buttons
     stickPointerId = event.pointerId;
     zone.setPointerCapture?.(event.pointerId);
-    stickBase.style.display = 'block';
+    stickBase.classList.add('hh-tc-floating', 'hh-tc-active');
     stickBase.style.left = `${event.clientX}px`;
     stickBase.style.top = `${event.clientY}px`;
     stickKnob.style.transform = 'translate(0px, 0px)';
@@ -328,7 +359,7 @@ export function createTouchControls({ touchInput, actions = {}, readHotbar, read
     if (event.pointerId !== stickPointerId) return;
     touchInput.endStick(event.pointerId);
     stickPointerId = null;
-    stickBase.style.display = 'none';
+    dockStick();
   }
   zone.addEventListener('pointerup', stickEnd);
   zone.addEventListener('pointercancel', stickEnd);
@@ -525,7 +556,7 @@ export function createTouchControls({ touchInput, actions = {}, readHotbar, read
   function suspend() {
     touchInput.clearAll();
     stickPointerId = null;
-    stickBase.style.display = 'none';
+    dockStick();
     toolPointerId = null;
     toolButton.classList.remove('hh-tc-pressed');
     lanternButton.classList.remove('hh-tc-pressed');

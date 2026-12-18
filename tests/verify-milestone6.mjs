@@ -930,6 +930,146 @@ check('Section 4: the DOM overlay modules answer null under the headless documen
   assert.equal(TOUCH_LANTERN_HOLD_MS, 450);
 });
 
+/**
+ * A tiny fake DOM for driving TouchControls under Node: just enough shape for createElement,
+ * appendChild/remove, classList (backed by className, like the browser), inline style, event
+ * listeners, pointer capture and getBoundingClientRect. Installed as `globalThis.document` only
+ * for the duration of one check and removed again, so the rest of the suite stays headless.
+ */
+function makeFakeElement(tag) {
+  const listeners = new Map();
+  const el = {
+    tagName: String(tag).toUpperCase(),
+    children: [],
+    parentNode: null,
+    style: {},
+    textContent: '',
+    className: '',
+    id: '',
+    classList: {
+      _list() { return el.className.split(/\s+/).filter(Boolean); },
+      add(...names) {
+        const set = new Set(this._list());
+        for (const n of names) set.add(n);
+        el.className = [...set].join(' ');
+      },
+      remove(...names) {
+        const set = new Set(this._list());
+        for (const n of names) set.delete(n);
+        el.className = [...set].join(' ');
+      },
+      toggle(name, force) {
+        const on = force === undefined ? !this._list().includes(name) : force === true;
+        if (on) this.add(name); else this.remove(name);
+        return on;
+      },
+      contains(name) { return this._list().includes(name); },
+    },
+    appendChild(child) {
+      el.children.push(child);
+      child.parentNode = el;
+      return child;
+    },
+    remove() {
+      if (el.parentNode == null) return;
+      const i = el.parentNode.children.indexOf(el);
+      if (i >= 0) el.parentNode.children.splice(i, 1);
+      el.parentNode = null;
+    },
+    get firstElementChild() { return el.children[0] ?? null; },
+    addEventListener(type, fn) {
+      const arr = listeners.get(type) ?? [];
+      arr.push(fn);
+      listeners.set(type, arr);
+    },
+    removeEventListener(type, fn) {
+      const arr = listeners.get(type) ?? [];
+      const i = arr.indexOf(fn);
+      if (i >= 0) arr.splice(i, 1);
+    },
+    dispatch(type, event = {}) {
+      for (const fn of [...(listeners.get(type) ?? [])]) fn(event);
+    },
+    setPointerCapture() {},
+    // A floating stick is centred on its inline left/top (the CSS margin is -56px 0 0 -56px);
+    // the docked stick sits at the element's own box. This mirrors the browser geometry the
+    // joystick's dx/dy normalisation reads.
+    getBoundingClientRect() {
+      const cx = (parseFloat(el.style.left) || 0) - 56;
+      const cy = (parseFloat(el.style.top) || 0) - 56;
+      if (el.classList.contains('hh-tc-floating')) {
+        return { left: cx, top: cy, right: cx + 112, bottom: cy + 112, width: 112, height: 112 };
+      }
+      return { left: 24, top: 0, right: 136, bottom: 112, width: 112, height: 112 };
+    },
+  };
+  return el;
+}
+
+check('Section 4: the joystick rests visibly docked, floats under the thumb, and docks again on release', () => {
+  const fakeDocument = {
+    body: makeFakeElement('body'),
+    head: makeFakeElement('head'),
+    hidden: false,
+    createElement: (tag) => makeFakeElement(tag),
+    getElementById: () => null,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const previousDocument = globalThis.document;
+  globalThis.document = fakeDocument;
+  try {
+    const touchInput = createTouchInputState({ codesFor: touchCodesFor });
+    const controls = createTouchControls({ touchInput });
+    const root = fakeDocument.body.children[0];
+    const zone = root.children[0];
+    const stick = root.children[1];
+    const knob = stick.children[0];
+    // At rest the stick is plainly visible (no inline display:none) and carries its MOVE label —
+    // the regression that left the left half of a phone screen looking empty.
+    assert.equal(stick.className, 'hh-tc-stick');
+    assert.equal(stick.style.display, undefined, 'the docked stick must not be hidden at rest');
+    assert.equal(stick.classList.contains('hh-tc-floating'), false);
+    assert.equal(stick.classList.contains('hh-tc-active'), false);
+    assert.equal(stick.children[1].textContent, 'MOVE');
+    controls.show();
+    assert.equal(root.style.display, 'block');
+    // A thumb down anywhere in the left zone: the base floats to the thumb and brightens.
+    zone.dispatch('pointerdown', { pointerId: 7, clientX: 120, clientY: 300, preventDefault() {} });
+    assert.equal(stick.classList.contains('hh-tc-floating'), true, 'touching the zone floats the stick');
+    assert.equal(stick.classList.contains('hh-tc-active'), true);
+    assert.equal(stick.style.left, '120px');
+    assert.equal(stick.style.top, '300px');
+    // Dragging up moves the knob and holds the Up direction.
+    zone.dispatch('pointermove', { pointerId: 7, clientX: 120, clientY: 244, preventDefault() {} });
+    assert.ok(knob.style.transform.startsWith('translate('));
+    assert.notEqual(knob.style.transform, 'translate(0px, 0px)');
+    touchInput.step();
+    assert.ok(touchInput.isKeyDown('Up'));
+    // Lifting the thumb: docked again, knob recentred, the held direction released.
+    zone.dispatch('pointerup', { pointerId: 7 });
+    assert.equal(stick.classList.contains('hh-tc-floating'), false, 'release docks the stick');
+    assert.equal(stick.classList.contains('hh-tc-active'), false);
+    assert.equal(stick.style.left, '');
+    assert.equal(stick.style.top, '');
+    assert.equal(knob.style.transform, 'translate(0px, 0px)');
+    touchInput.step();
+    assert.equal(touchInput.isKeyDown('Up'), false);
+    // A held thumb dropped by suspend() (blur, pause) also snaps the stick back to its dock.
+    zone.dispatch('pointerdown', { pointerId: 9, clientX: 90, clientY: 320, preventDefault() {} });
+    assert.equal(stick.classList.contains('hh-tc-floating'), true);
+    controls.suspend();
+    assert.equal(stick.classList.contains('hh-tc-floating'), false);
+    assert.equal(stick.classList.contains('hh-tc-active'), false);
+    assert.equal(stick.style.left, '');
+    controls.destroy();
+    assert.equal(fakeDocument.body.children.length, 0, 'destroy() removes the strip');
+  } finally {
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+  }
+});
+
 // ---------------------------------------------------------------------------
 
 await Promise.all(pending);

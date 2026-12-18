@@ -40,8 +40,9 @@ the game straight from the repository.
 | `F3` | Performance overlay |
 | `-` `=` `0` | Zoom out / in / reset |
 
-On phones and tablets a touch control strip appears automatically: a floating joystick,
-tool/lantern buttons, a slot strip, and a DOM pause menu.
+On phones and tablets a touch control strip appears automatically: a joystick docked in the
+lower-left that floats under your thumb anywhere on the left half of the screen, tool/lantern
+buttons on the right, a slot strip, and a DOM pause menu.
 
 ## Run it locally
 
