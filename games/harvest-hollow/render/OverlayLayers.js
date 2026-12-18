@@ -97,7 +97,7 @@ function createOverlayLayer({ state, isOverlayOpen }) {
  * @param {object} deps.state the runtime state (`screen`)
  * @returns {{ id: string, target: string, order: number, draw: (ctx: CanvasRenderingContext2D, eng: object) => void }}
  */
-function createTitleLayer({ world, session, state }) {
+function createTitleLayer({ world, session, state, uiScale = () => 1, isTouch = () => false }) {
   return {
     id: 'title',
     target: 'ui',
@@ -105,69 +105,129 @@ function createTitleLayer({ world, session, state }) {
     draw(ctx, eng) {
       if (state.screen !== 'title') return;
       const hud = beginHud(ctx, eng);
+      // Milestone 7: the card lays out in the same text-scale unit space the HUD uses, then wraps
+      // its legend and shrinks its wordmark to whatever width that space gives it. Before this the
+      // card was authored at 470 px and a 390 px phone clipped both of its sides.
+      const s = Math.max(1, typeof uiScale === 'function' ? Number(uiScale()) || 1 : 1);
+      if (s !== 1) ctx.scale(s, s);
+      const W = hud.w / s;
+      const H = hud.h / s;
+      const touch = typeof isTouch === 'function' && isTouch() === true;
 
       ctx.fillStyle = 'rgba(14,18,13,0.74)';
-      ctx.fillRect(0, 0, hud.w, hud.h);
+      ctx.fillRect(0, 0, W, H);
 
-      const w = Math.min(470, hud.w - 24);
-      const h = Math.min(238, hud.h - 24);
-      const x = (hud.w - w) / 2;
-      const y = (hud.h - h) / 2;
-      const cx = hud.w / 2;
-      panel(ctx, x, y, w, h, 0.9);
+      const cardW = Math.max(220, Math.min(470, W - 24));
+      const inner = cardW - 48;
+
+      // Legend, per input mode. Keyboard lines are the four pairs the card has always carried;
+      // touch lines name the strip's own controls instead of keys a thumb does not have.
+      const legend = touch
+        ? [
+            'left stick  move  (push far to run)',
+            'TOOL  use   ·   LANTERN  hold to light',
+            'USE  interact   ·   PAUSE  menu   ·   strip  pick a slot',
+          ]
+        : [
+            'WASD / arrows  move      Shift  run',
+            'Space, E  tool   C  craft   1-6  hotbar   B  forge',
+            'Esc  pause   T  sleep   F5/F6  save & load   F4  boxes',
+            'X  enter the mine        M  farm/mine toggle',
+          ];
+
+      const mono = '"Cascadia Mono", Consolas, monospace';
+      ctx.font = `12px ui-monospace, ${mono}`;
+      const lines = [];
+      for (const entry of legend) {
+        let rest = entry;
+        while (rest.length > 0) {
+          if (ctx.measureText(rest).width <= inner) {
+            lines.push(rest);
+            break;
+          }
+          let cut = rest.length;
+          while (cut > 1 && ctx.measureText(rest.slice(0, cut)).width > inner) cut -= 1;
+          // Prefer a double-space break near the cut so wrapped lines keep the key/action pairing.
+          const at = rest.lastIndexOf('  ', cut);
+          const take = at > 6 ? at : cut;
+          lines.push(rest.slice(0, take).replace(/\s+$/, ''));
+          rest = rest.slice(take).replace(/^\s+/, '');
+        }
+      }
+      // Baselines below are fixed (wordmark 60, divider 100, date 126, CTA 152, legend 178 + i*17), so
+      // the card grows with the wrapped legend and never taller than the viewport allows. Trailing
+      // lines that would fall outside a clamped card are dropped (Gate-2 nit: a short landscape phone
+      // must not paint legend rows past the card's bottom edge).
+      const desiredH = 192 + Math.max(0, lines.length - 1) * 17;
+      const cardH = Math.max(150, Math.min(H - 24, desiredH));
+      const maxLines = Math.max(0, Math.floor((cardH - 178) / 17) + 1);
+      const shown = lines.slice(0, maxLines);
+      const x = Math.round((W - cardW) / 2);
+      const y = Math.round((H - cardH) / 2);
+      const cx = W / 2;
+      panel(ctx, x, y, cardW, cardH, 0.9);
 
       ctx.textAlign = 'center';
       ctx.textBaseline = 'alphabetic';
-      ctx.font = 'bold 42px ui-monospace, "Cascadia Mono", Consolas, monospace';
+
+      // The wordmark shrinks by whole steps until it fits the card it now lives in.
+      let titleSize = 42;
+      ctx.font = `bold ${titleSize}px ui-monospace, ${mono}`;
+      while (titleSize > 18 && ctx.measureText('HARVEST HOLLOW').width > inner) {
+        titleSize -= 2;
+        ctx.font = `bold ${titleSize}px ui-monospace, ${mono}`;
+      }
       // The same trick the menu's own text uses: a dark copy one pixel down and right, so the letters read
       // against the panel without needing a stroke.
       ctx.fillStyle = 'rgba(0,0,0,0.55)';
-      ctx.fillText('HARVEST HOLLOW', cx + 2, y + 64);
+      ctx.fillText('HARVEST HOLLOW', cx + 2, y + 62);
       ctx.fillStyle = '#f4ead8';
-      ctx.fillText('HARVEST HOLLOW', cx, y + 62);
+      ctx.fillText('HARVEST HOLLOW', cx, y + 60);
 
-      ctx.font = '13px ui-monospace, "Cascadia Mono", Consolas, monospace';
+      ctx.font = `13px ui-monospace, ${mono}`;
       ctx.fillStyle = '#9c8f7d';
-      ctx.fillText('a Stardew Valley port · Canvas 2D, no dependencies', cx, y + 86);
+      const subtitle = 'a Stardew Valley port · Canvas 2D, no dependencies';
+      // Ellipsize rather than clip: a phone width cannot carry the whole subtitle at 13 px.
+      let sub = subtitle;
+      if (ctx.measureText(sub).width > inner) {
+        while (sub.length > 4 && ctx.measureText(`${sub}…`).width > inner) sub = sub.slice(0, -1);
+        sub = `${sub}…`;
+      }
+      ctx.fillText(sub, cx, y + 82);
 
       ctx.strokeStyle = 'rgba(240,230,214,0.22)';
       ctx.beginPath();
-      ctx.moveTo(x + 28, Math.round(y + 104) + 0.5);
-      ctx.lineTo(x + w - 28, Math.round(y + 104) + 0.5);
+      ctx.moveTo(x + 28, Math.round(y + 100) + 0.5);
+      ctx.lineTo(x + cardW - 28, Math.round(y + 100) + 0.5);
       ctx.stroke();
 
       // The date and the seed: the farm is already generated behind the card, deterministically from this
-      // seed, so naming it here is the honest version of "new game". Phase 14 gave the port a `year` —
-      // the ported `WorldDate` (WorldDate.cs L20), which the `ADVANCE_DAY` rollover carries across the
-      // 28-day seasons — so the card now names the full date the way the source's HUD does
-      // ("Spring 1, Year 1"), read off `session.state.date`.
-      ctx.font = 'bold 15px ui-monospace, "Cascadia Mono", Consolas, monospace';
+      // seed, so naming it here is the honest version of "new game". The ported `WorldDate`
+      // (WorldDate.cs L20) carries the year across the 28-day seasons, so the card names the full date
+      // the source's HUD does ("Spring 1, Year 1"), read off `session.state.date`.
+      ctx.font = `bold 15px ui-monospace, ${mono}`;
       ctx.fillStyle = '#f0e6d6';
-      ctx.fillText(
-        `${SEASON_DISPLAY[world.season] ?? cap(world.season)} ${world.day}, Year ${session.state.date?.year ?? 1} · ${formatClock(world.clock)} · seed ${world.seed}`,
-        cx,
-        y + 128,
-      );
+      const dateLine = `${SEASON_DISPLAY[world.season] ?? cap(world.season)} ${world.day}, Year ${session.state.date?.year ?? 1} · ${formatClock(world.clock)} · seed ${world.seed}`;
+      let dateText = dateLine;
+      if (ctx.measureText(dateText).width > inner) {
+        while (dateText.length > 8 && ctx.measureText(`${dateText}…`).width > inner) dateText = dateText.slice(0, -1);
+        dateText = `${dateText}…`;
+      }
+      ctx.fillText(dateText, cx, y + 126);
 
-      ctx.font = '15px ui-monospace, "Cascadia Mono", Consolas, monospace';
+      ctx.font = `15px ui-monospace, ${mono}`;
       ctx.fillStyle = '#e8dcc4';
-      ctx.fillText('SPACE, ENTER or E — or click — to begin · C to continue', cx, y + 160);
+      const cta = touch ? 'TAP TO BEGIN' : 'SPACE, ENTER or E — or click — to begin · C to continue';
+      let ctaText = cta;
+      if (ctx.measureText(ctaText).width > inner) {
+        while (ctaText.length > 6 && ctx.measureText(`${ctaText}…`).width > inner) ctaText = ctaText.slice(0, -1);
+        ctaText = `${ctaText}…`;
+      }
+      ctx.fillText(ctaText, cx, y + 152);
 
-      ctx.font = '12px ui-monospace, "Cascadia Mono", Consolas, monospace';
+      ctx.font = `12px ui-monospace, ${mono}`;
       ctx.fillStyle = '#a2988a';
-      // Four short pairs rather than long lines: the panel is 470 CSS px and 12 px monospace is
-      // ~7.2 px a character, so anything past ~60 characters walks through the frame. Step 5 fixes the
-      // sleep hotkey (it was listed under Enter; the binding is `KeyT`) and names the mine keys.
-      // Phase 14 folds the two new keys in — the blacksmith's counter (`B`) and the debug boxes
-      // (`F4`) — into the second and third lines, keeping the four-line shape inside the 238 px card.
-      const lines = [
-        'WASD / arrows  move      Shift  run',
-        'Space, E  tool   C  craft   1-6  hotbar   B  forge',
-        'Esc  pause   T  sleep   F5/F6  save & load   F4  boxes',
-        'X  enter the mine        M  farm/mine toggle',
-      ];
-      // Four lines inside the 238 px card: the last baseline at y + 233 keeps the text off the bottom edge.
-      lines.forEach((line, i) => ctx.fillText(line, cx, y + 182 + i * 17));
+      shown.forEach((line, i) => ctx.fillText(line, cx, y + 178 + i * 17));
 
       ctx.textAlign = 'left';
       hud.restore();

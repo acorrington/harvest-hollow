@@ -79,7 +79,7 @@ import { ERRANDS } from '../../../js/errands/errandDefs.js';
  */
 const TOUCH_STRIP_TOAST_LIFT = 48;
 
-function createHudLayer({ world, player, session, state, isDarkLocation, beaconTracker, objectiveTracker, hideCanvasHotbar }) {
+function createHudLayer({ world, player, session, state, isDarkLocation, beaconTracker, objectiveTracker, hideCanvasHotbar, uiScale }) {
   return {
     id: 'hud',
     target: 'ui',
@@ -94,6 +94,15 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
      */
     draw(ctx, eng) {
       const hud = beginHud(ctx, eng);
+      // Milestone 7: the text-size setting lays the HUD out in a smaller unit space and lets the
+      // native surface rasterise it at the display's real resolution — the contract `pushUIMode`
+      // describes (and the reason this layer keeps `beginHud`'s CSS-pixel pin: the units are CSS
+      // px, the setting just changes how many of them make a look). `W`/`H` are the layout units
+      // every coordinate below uses; with the default scale they are `hud.w`/`hud.h` exactly.
+      const s = Math.max(1, typeof uiScale === 'function' ? Number(uiScale()) || 1 : 1);
+      if (s !== 1) ctx.scale(s, s);
+      const W = hud.w / s;
+      const H = hud.h / s;
       // The day/time/energy panel belongs to the day, and the day has not started yet: the title card holds
       // the engine paused at Spring 1, 6:00 am, and a HUD over the card is a HUD over a title screen.
       if (state.screen === 'title') {
@@ -116,25 +125,115 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
             ? 0.16
             : 0;
       if (vignetteAlpha > 0) {
-        const cx = hud.w / 2;
-        const cy = hud.h / 2;
-        const gradient = ctx.createRadialGradient(cx, cy, Math.min(hud.w, hud.h) * 0.35, cx, cy, Math.max(hud.w, hud.h) * 0.72);
+        const cx = W / 2;
+        const cy = H / 2;
+        const gradient = ctx.createRadialGradient(cx, cy, Math.min(W, H) * 0.35, cx, cy, Math.max(W, H) * 0.72);
         gradient.addColorStop(0, 'rgba(6,8,6,0)');
         gradient.addColorStop(1, `rgba(6,8,6,${vignetteAlpha})`);
         ctx.fillStyle = gradient;
-        ctx.fillRect(0, 0, hud.w, hud.h);
+        ctx.fillRect(0, 0, W, H);
       }
 
       // Phase 14: the panel grew one row — the calendar/weather line at y=126 (118 -> 142 tall).
       // Milestone 2: one more row at y=142 for the lantern fuel meter and the Safe/Exposed badge
       // (142 -> 160 tall), so the night readouts live under the day's panel instead of floating.
-      panel(ctx, 12, 12 + offset, 232, 160);
+      //
+      // Milestone 7: the panel is the first thing a narrow window gives width to. On wide screens
+      // every coordinate below is the value it always was (panelW 232 => right edge 244, gold 186);
+      // below 560 HUD units it narrows with the window, and below 400 it drops the optional rows
+      // (carrying / mine-or-bin, the calendar row) and keeps clock, coins, the three bars, the tool
+      // chip, the lantern meter and the safety badge. The charge notches are a secondary readout
+      // and hide as soon as the panel narrows; the rounded bar counts move with the bar.
+      const narrow = W < 560;
+      const compact = W < 400;
+      const panelX = 12;
+      // Narrow screens reserve the touch strip's top-right button block (94 CSS px, two rows), which
+      // sits over this same corner: at textScale 1.25 on a 320px phone the old 232-unit panel ran
+      // under it. Wide screens keep the full 232.
+      const panelW = Math.max(150, Math.min(232, W - 24 - (narrow ? 84 : 0)));
+      const panelR = panelX + panelW;
+      const rowRight = panelR - 12;
+      const goldX = panelR - 58;
+      const barW = Math.min(128, panelW - 104);
+      const countX = panelX + 10 + barW + 6;
+
+      if (compact) {
+        // --- compact panel: stacked, numbers dropped, never wider than the corner it owns ---------
+        const minuteC = world.clock;
+        let clockColorC = '#cbbfae';
+        if (minuteC >= CURFEW_MINUTE) {
+          const pulseC = 0.5 + 0.5 * Math.sin(state.drift * 6);
+          clockColorC = `rgb(${Math.round(200 + 55 * pulseC)}, 74, 62)`;
+        } else if (minuteC >= AMBER_MINUTE) {
+          clockColorC = '#e8a54a';
+        }
+        const toolC = TOOLS[player.tool];
+        const canC = player.wateringCan;
+        const shownC = Math.max(0, player.stamina);
+        const waterLeftC = canC?.waterLeft ?? 0;
+        const waterMaxC = canC?.waterCanMax ?? 0;
+        const nightC = session.state.night;
+        const lanternC = nightC?.lantern ?? null;
+        const fuelC = (lanternC?.fuel ?? 0) <= 0 ? 0 : Math.max(1, Math.round(lanternC?.fuel ?? 0));
+        const lanternLightC = lanternC?.isOn
+          ? {
+              x: player.tilePoint.x,
+              y: player.tilePoint.y,
+              radius: lanternRadius(lanternC),
+              repels: lanternRepels(lanternC),
+              tier: 'soft',
+            }
+          : null;
+        const safetyC = nightC
+          ? getSafetyState(nightC.lightRegistry, session.activeLocationKey, player.tilePoint.x, player.tilePoint.y, {
+              minute: world.clock,
+              lantern: lanternLightC,
+              dark: isDarkLocation(session.activeLocationKey),
+              indoor: session.activeLocation?.isOutdoors === false,
+            })
+          : { safe: true, tier: 'none' };
+
+        panel(ctx, panelX, 12 + offset, panelW, 122);
+        ctx.textBaseline = 'top';
+        ctx.fillStyle = '#f0e6d6';
+        ctx.font = 'bold 13px ui-monospace, "Cascadia Mono", Consolas, monospace';
+        ctx.fillText(`${SEASON_DISPLAY[world.season] ?? cap(world.season)} ${world.day}`, panelX + 10, 18 + offset);
+        ctx.fillStyle = '#e8c56a';
+        ctx.textAlign = 'right';
+        ctx.fillText(`${world.coins}g`, rowRight, 18 + offset);
+        ctx.textAlign = 'left';
+        ctx.fillStyle = clockColorC;
+        ctx.font = '12px ui-monospace, "Cascadia Mono", Consolas, monospace';
+        ctx.fillText(formatClock(world.clock), panelX + 10, 33 + offset);
+
+        const barXC = panelX + 10;
+        const barWC = panelW - 20;
+        drawBar(ctx, barXC, 49 + offset, barWC, 7, shownC / player.maxStamina, '#7fc44f');
+        drawBar(ctx, barXC, 62 + offset, barWC, 7, waterMaxC > 0 ? waterLeftC / waterMaxC : 0, '#6fb7d8');
+        drawBar(ctx, barXC, 75 + offset, barWC, 7, clamp01(player.health / player.maxHealth), COLORS.healthBar);
+
+        ctx.fillStyle = 'rgba(255,255,255,0.08)';
+        ctx.fillRect(barXC, 86 + offset, barWC, 18);
+        ctx.fillStyle = toolC.color;
+        ctx.fillRect(barXC + 2, 88 + offset, 14, 14);
+        ctx.fillStyle = '#efe6d8';
+        ctx.font = '12px ui-monospace, "Cascadia Mono", Consolas, monospace';
+        ctx.fillText(toolC.name, barXC + 20, 89 + offset);
+
+        drawBar(ctx, barXC, 110 + offset, 60, 6, clamp01(fuelC / 100), COLORS.lamp);
+        // The bar IS the fuel readout at this width; a "lantern N%" label would run into SAFE.
+        ctx.textAlign = 'right';
+        ctx.fillStyle = safetyC.safe ? '#7fc44f' : '#ff7a6b';
+        ctx.fillText(safetyC.safe ? 'SAFE' : 'EXPOSED', rowRight, 106 + offset);
+        ctx.textAlign = 'left';
+      } else {
+      panel(ctx, panelX, 12 + offset, panelW, 160);
       ctx.fillStyle = '#f0e6d6';
       ctx.font = 'bold 13px ui-monospace, "Cascadia Mono", Consolas, monospace';
       ctx.textBaseline = 'top';
       // Phase 14: the source's own date format — `Game1.Date` reads "Spring 1, Year 1" on its HUD;
       // the demo panel carries the season and day here, the year on the calendar row below.
-      ctx.fillText(`${SEASON_DISPLAY[world.season] ?? cap(world.season)} ${world.day}`, 22, 20 + offset);
+      ctx.fillText(`${SEASON_DISPLAY[world.season] ?? cap(world.season)} ${world.day}`, panelX + 10, 20 + offset);
       ctx.font = '13px ui-monospace, "Cascadia Mono", Consolas, monospace';
       // Milestone 2: the clock wears the day's phase. Plain `#cbbfae` through the morning, amber from
       // the golden hour (16:00), and a pulsing red from the curfew bell (18:00) — the same minute the
@@ -154,7 +253,7 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
       // ~164 ("12:00 AM"), clear of the coins column at 186.
       ctx.fillText(formatClock(world.clock), 102, 20 + offset);
       ctx.fillStyle = '#e8c56a';
-      ctx.fillText(`${world.coins}g`, 186, 20 + offset);
+      ctx.fillText(`${world.coins}g`, goldX, 20 + offset);
 
       // Energy + water, both read straight off the ported fields. `stamina` is `Farmer.stamina` (L532) over
       // `Farmer.maxStamina` (L599, 270 in the source; the demo's Player passes 100 — Q-147), so the number
@@ -172,31 +271,31 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
       // null hold. (`player.wateringCan` is the hotbar slot getter; it is null until the chest lands.)
       const waterLeft = can?.waterLeft ?? 0;
       const waterMax = can?.waterCanMax ?? 0;
-      drawBar(ctx, 22, 40 + offset, 128, 7, shown / player.maxStamina, '#7fc44f');
-      drawBar(ctx, 22, 54 + offset, 128, 7, waterMax > 0 ? waterLeft / waterMax : 0, '#6fb7d8');
+      drawBar(ctx, panelX + 10, 40 + offset, barW, 7, shown / player.maxStamina, '#7fc44f');
+      drawBar(ctx, panelX + 10, 54 + offset, barW, 7, waterMax > 0 ? waterLeft / waterMax : 0, '#6fb7d8');
       ctx.fillStyle = '#8d8375';
       ctx.font = '11px ui-monospace, "Cascadia Mono", Consolas, monospace';
-      ctx.fillText(`${Math.round(shown)}/${player.maxStamina}`, 156, 39 + offset);
-      ctx.fillText(`${waterLeft}/${waterMax}`, 156, 53 + offset);
+      ctx.fillText(`${Math.round(shown)}/${player.maxStamina}`, countX, 39 + offset);
+      ctx.fillText(`${waterLeft}/${waterMax}`, countX, 53 + offset);
 
       // Phase 13: health, straight off `Farmer.health` / `Farmer.maxHealth` (Farmer.js L542-545). A
       // monster's hit lands through `Farmer.takeDamage` (Farmer.js L2300: `Math.max(0, health - damage)`)
       // and the number never walks back on its own — recovery is food and sleep, neither ported — so
       // the bar is honest damage bookkeeping, not a regen meter.
-      drawBar(ctx, 22, 68 + offset, 128, 7, clamp01(player.health / player.maxHealth), COLORS.healthBar);
+      drawBar(ctx, panelX + 10, 68 + offset, barW, 7, clamp01(player.health / player.maxHealth), COLORS.healthBar);
       ctx.fillStyle = '#8d8375';
       ctx.font = '11px ui-monospace, "Cascadia Mono", Consolas, monospace';
-      ctx.fillText(`${Math.round(player.health)}/${player.maxHealth}`, 156, 67 + offset);
+      ctx.fillText(`${Math.round(player.health)}/${player.maxHealth}`, countX, 67 + offset);
 
       // Tool chip, and the charge the hand is holding.
       const tool = TOOLS[player.tool];
       ctx.fillStyle = 'rgba(255,255,255,0.08)';
-      ctx.fillRect(22, 84 + offset, 152, 20);
+      ctx.fillRect(panelX + 10, 84 + offset, Math.min(152, panelW - 80), 20);
       ctx.fillStyle = tool.color;
-      ctx.fillRect(24, 86 + offset, 16, 16);
+      ctx.fillRect(panelX + 12, 86 + offset, 16, 16);
       ctx.fillStyle = '#efe6d8';
       ctx.font = '12px ui-monospace, "Cascadia Mono", Consolas, monospace';
-      ctx.fillText(tool.name, 46, 89 + offset);
+      ctx.fillText(tool.name, panelX + 34, 89 + offset);
 
       // Five notches: `toolPower` can never pass five (`Farmer.toolPowerIncrease` stops there), and only the
       // first `upgradeLevel` of them are ever reachable, because the charge accumulator advances while
@@ -205,44 +304,45 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
       // the first upgrade at Clint's is the one that changes how the farm plays.
       const power = player.toolPower;
       const reachCap = player.currentTool?.upgradeLevel ?? 0; // not the `cap` season-name helper — different name, same scope
-      ctx.fillStyle = '#7d7367';
-      ctx.font = '11px ui-monospace, "Cascadia Mono", Consolas, monospace';
-      ctx.fillText('charge', 186, 77 + offset);
-      for (let notch = 0; notch < 5; notch++) {
-        const x = 186 + notch * 10;
-        if (notch < power) ctx.fillStyle = '#ffd98a';
-        else if (notch < reachCap) ctx.fillStyle = 'rgba(255,255,255,0.22)';
-        else ctx.fillStyle = 'rgba(255,255,255,0.07)';
-        ctx.fillRect(x, 92 + offset, 7, 7);
+      if (!narrow) {
+        ctx.fillStyle = '#7d7367';
+        ctx.font = '11px ui-monospace, "Cascadia Mono", Consolas, monospace';
+        ctx.fillText('charge', goldX, 77 + offset);
+        for (let notch = 0; notch < 5; notch++) {
+          const x = goldX + notch * 10;
+          if (notch < power) ctx.fillStyle = '#ffd98a';
+          else if (notch < reachCap) ctx.fillStyle = 'rgba(255,255,255,0.22)';
+          else ctx.fillStyle = 'rgba(255,255,255,0.07)';
+          ctx.fillRect(x, 92 + offset, 7, 7);
+        }
       }
 
       // Carried items, read straight off the ported inventory: the farmer's slot list (`Farmer.Items`,
       // Farmer.cs L1646-1647). The carried count is the number of non-empty slots; the parenthetical names
       // whatever is in hand (`activeItem`, Farmer.cs L1652-1670) — the same item a click on the bin would
-      // ship (ShippingBin.cs L184).
+      // ship (ShippingBin.cs L184). The compact branch above already returned this row's data, so this
+      // body runs only on the full panel.
       const carried = player.items.countItemStacks();
       const active = player.activeItem;
       ctx.fillStyle = '#8d8375';
       ctx.font = '11px ui-monospace, "Cascadia Mono", Consolas, monospace';
       ctx.fillText(
         `carrying ${carried}${active ? ` · ${active.stack}x ${active.name}` : ''}`,
-        22,
+        panelX + 10,
         108 + offset,
       );
       // Step 5: mine-aware panel. The shipping bin is a farm-only thing — it lives on the farm and the
       // overnight sale runs there — so away from the farm the right-hand cell names the mine instead:
       // how deep the session has reached (`deepestMineLevel`, MineShaft.cs L3431), the one number the
       // mine's own commands and the elevator prompt read.
+      ctx.textAlign = 'right';
       if (session.activeLocationKey !== 'Farm') {
-        ctx.textAlign = 'right';
-        ctx.fillText(`mine · deepest ${session.state.deepestMineLevel ?? 0}`, 232, 108 + offset);
-        ctx.textAlign = 'left';
+        ctx.fillText(`mine · deepest ${session.state.deepestMineLevel ?? 0}`, rowRight, 108 + offset);
       } else {
         const binCount = world.sharedShippingBin.countItemStacks();
-        ctx.textAlign = 'right';
-        ctx.fillText(`bin ${binCount}`, 232, 108 + offset);
-        ctx.textAlign = 'left';
+        ctx.fillText(`bin ${binCount}`, rowRight, 108 + offset);
       }
+      ctx.textAlign = 'left';
 
       // Phase 14: the calendar/weather row. The year is `WorldDate.year` (WorldDate.cs L20, the
       // field the `ADVANCE_DAY` rollover's `totalDays++` carries across seasons); the weather word
@@ -260,9 +360,9 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
             : 'clear';
       ctx.fillStyle = '#8d8375';
       ctx.font = '11px ui-monospace, "Cascadia Mono", Consolas, monospace';
-      ctx.fillText(`Year ${date?.year ?? 1}`, 22, 126 + offset);
+      ctx.fillText(`Year ${date?.year ?? 1}`, panelX + 10, 126 + offset);
       ctx.textAlign = 'right';
-      ctx.fillText(weatherWord, 232, 126 + offset);
+      ctx.fillText(weatherWord, rowRight, 126 + offset);
       ctx.textAlign = 'left';
 
       // Milestone 2: the night row — the lantern's fuel meter and the Safe/Exposed badge. The bar reads
@@ -276,10 +376,10 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
       // 1 so the readout and `lanternTier` agree (dim = exactly 0 fuel).
       const rawFuel = lantern?.fuel ?? 0;
       const fuel = rawFuel <= 0 ? 0 : Math.max(1, Math.round(rawFuel));
-      drawBar(ctx, 22, 143 + offset, 70, 7, clamp01(fuel / 100), COLORS.lamp);
+      drawBar(ctx, panelX + 10, 143 + offset, 70, 7, clamp01(fuel / 100), COLORS.lamp);
       ctx.fillStyle = '#8d8375';
       ctx.font = '11px ui-monospace, "Cascadia Mono", Consolas, monospace';
-      ctx.fillText(`lantern ${fuel}%`, 98, 142 + offset);
+      ctx.fillText(`lantern ${fuel}%`, panelX + 86, 142 + offset);
       const lanternLight =
         lantern?.isOn
           ? {
@@ -300,8 +400,9 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
         : { safe: true, tier: 'none' };
       ctx.textAlign = 'right';
       ctx.fillStyle = safety.safe ? '#7fc44f' : '#ff7a6b';
-      ctx.fillText(safety.safe ? 'SAFE' : 'EXPOSED', 232, 142 + offset);
+      ctx.fillText(safety.safe ? 'SAFE' : 'EXPOSED', rowRight, 142 + offset);
       ctx.textAlign = 'left';
+      }
 
       // Milestone 3: the pinned objective, under the panel's top-left corner. The errand bag is the
       // single source of truth (`pinnedObjective`); nothing pinned prints nothing — the line is a
@@ -338,8 +439,9 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
       };
       if (objectiveText != null) {
         ctx.fillStyle = '#e8c56a';
-        const room = hud.w - 24 - (beaconLabel != null ? ctx.measureText(beaconLabel).width + 20 : 0);
-        ctx.fillText(fitText(objectiveText, room), 12, 178 + offset);
+        const objectiveY = compact ? 12 + offset + 122 + 6 : 178 + offset;
+        const room = W - 24 - (beaconLabel != null ? ctx.measureText(beaconLabel).width + 20 : 0);
+        ctx.fillText(fitText(objectiveText, room), 12, objectiveY);
       }
 
       // Milestone 3: the beacon tracker, right-aligned on the same row. The shell counts the seeded
@@ -348,7 +450,7 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
       if (beaconLabel != null) {
         ctx.textAlign = 'right';
         ctx.fillStyle = beacon.near === true ? '#7fc44f' : '#8d8375';
-        ctx.fillText(beaconLabel, hud.w - 14, 178 + offset);
+        ctx.fillText(beaconLabel, W - 14, compact ? 12 + offset + 122 + 6 : 178 + offset);
         ctx.textAlign = 'left';
       }
 
@@ -370,10 +472,10 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
       const slotSize = 30;
       const slotGap = 4;
       const rowWidth = 8 * slotSize + 7 * slotGap;
-      const rowX = Math.round(hud.w / 2 - rowWidth / 2);
+      const rowX = Math.round(W / 2 - rowWidth / 2);
       // `rowY` stays defined even when the row hides: the `[E]` prompt below anchors to it, and a
       // hidden row must not move the prompt around.
-      const rowY = hud.h - 100;
+      const rowY = H - 100;
       const selected = player.currentToolIndex;
       if (!canvasHotbarHidden) {
         for (let i = 0; i < 8; i++) {
@@ -412,7 +514,7 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
           ctx.font = '11px ui-monospace, "Cascadia Mono", Consolas, monospace';
           ctx.fillStyle = '#cbbfae';
           ctx.textAlign = 'center';
-          ctx.fillText(held.name ?? '', hud.w / 2, rowY - 14);
+          ctx.fillText(held.name ?? '', W / 2, rowY - 14);
           ctx.textAlign = 'left';
         }
       }
@@ -424,7 +526,7 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
         ctx.font = '12px ui-monospace, "Cascadia Mono", Consolas, monospace';
         ctx.fillStyle = '#f4ecdd';
         ctx.textAlign = 'center';
-        ctx.fillText(state.promptText, hud.w / 2, rowY - 32);
+        ctx.fillText(state.promptText, W / 2, rowY - 32);
         ctx.textAlign = 'left';
       }
 
@@ -435,12 +537,16 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
         const alpha = clamp01(state.toastLife / 0.6);
         ctx.globalAlpha = alpha;
         ctx.font = '13px ui-monospace, "Cascadia Mono", Consolas, monospace';
-        const w = Math.max(160, ctx.measureText(state.toast).width + 28);
-        const toastY = hud.h - 64 - stripLift;
-        panel(ctx, (hud.w - w) / 2, toastY, w, 28, 0.6);
+        // Milestone 7: on touch the right-hand control column (LAMP/USE/TOOL) reaches up to the
+        // toast row, so the toast is capped and centred in the space that is actually free.
+        const rightReserve = canvasHotbarHidden ? 104 : 12;
+        const w = Math.max(140, Math.min(W - 24 - rightReserve, ctx.measureText(state.toast).width + 28));
+        const toastY = H - 64 - stripLift;
+        const toastX = canvasHotbarHidden ? Math.max(12, (W - rightReserve - w) / 2) : (W - w) / 2;
+        panel(ctx, toastX, toastY, w, 28, 0.6);
         ctx.fillStyle = '#f4ecdd';
         ctx.textAlign = 'center';
-        ctx.fillText(state.toast, hud.w / 2, hud.h - 57 - stripLift);
+        ctx.fillText(fitText(state.toast, w - 20), toastX + w / 2, H - 57 - stripLift);
         ctx.textAlign = 'left';
         ctx.globalAlpha = 1;
       }
@@ -451,15 +557,17 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
       // baseline (portrait verification).
       ctx.font = '11px ui-monospace, "Cascadia Mono", Consolas, monospace';
       ctx.fillStyle = player.flash > 0 ? '#ff7a6b' : '#8d8375';
-      ctx.fillText(canvasHotbarHidden ? fitText(player.message, hud.w - 28) : player.message, 14, hud.h - 22 - stripLift);
+      ctx.fillText(fitText(player.message, W - 28), 14, H - 22 - stripLift);
 
-      if (!canvasHotbarHidden) {
+      // The right-hand readout is a mouse-cursor debug line (and the hover text). Touch mode already
+      // hides it; Milestone 7 also hides it on a narrow HUD, where it collided with the message.
+      if (!canvasHotbarHidden && !narrow) {
         const hover = state.hover.valid
           ? `tile ${state.hover.tx},${state.hover.ty}  ${tileName(world, state.hover.tx, state.hover.ty)}`
           : `${player.running ? 'run' : 'walk'} x${player.speed}  facing ${FACING_NAME[player.facingDirection]}  tile ${player.tilePoint.x},${player.tilePoint.y}`;
         ctx.textAlign = 'right';
         ctx.fillStyle = '#8d8375';
-        ctx.fillText(hover, hud.w - 14, hud.h - 22 - stripLift);
+        ctx.fillText(hover, W - 14, H - 22 - stripLift);
         ctx.textAlign = 'left';
       }
       hud.restore();

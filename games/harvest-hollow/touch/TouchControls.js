@@ -32,6 +32,8 @@
  * @module touch/TouchControls
  */
 
+import { fingerDistance, isPinchMotion, pinchRatio } from './pinch.js';
+
 /** The joystick's normalization radius in CSS px — dx/dy are divided by this before moveStick. */
 export const TOUCH_STICK_RADIUS = 56;
 
@@ -332,6 +334,77 @@ export function createTouchControls({ touchInput, actions = {}, readHotbar, read
   zone.addEventListener('pointercancel', stickEnd);
   zone.addEventListener('lostpointercapture', stickEnd);
 
+  // --- Pinch to zoom (Milestone 7) -------------------------------------------------------------
+  // Only pointers that start on the WORLD (the canvas) join a pinch: every strip control is an
+  // `.hh-tc-ctl` element with its own capture, and the joystick zone eats the first thumb, so a
+  // two-finger pinch is two touches on the open canvas. The gesture sends a RATIO against the
+  // distance it began at; the shell anchors the scale (Gate-1 Q2), so the zoom never drifts by
+  // accumulating per-move factors. Gate-2 blocker 2: the pair must TRAVEL the slop before it counts
+  // as a pinch, so capacitive jitter never persists a zoom the player did not ask for.
+  const canvasForPinch = typeof document !== 'undefined' ? document.getElementById('game') : null;
+  /** @type {Map<number, {x: number, y: number}>} */
+  const pinchPointers = new Map();
+  let pinchStartDistance = 0;
+  let pinchActive = false;
+  /** Removes the four canvas listeners — `destroy()` calls it. */
+  let detachPinch = null;
+
+  function pinchReset() {
+    pinchPointers.clear();
+    pinchStartDistance = 0;
+    if (pinchActive) actions.pinchEnd?.();
+    pinchActive = false;
+  }
+
+  if (canvasForPinch && typeof canvasForPinch.addEventListener === 'function') {
+    const onPinchDown = (event) => {
+      if (event.pointerType !== 'touch') return;
+      pinchPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (pinchPointers.size === 2) {
+        const [a, b] = [...pinchPointers.values()];
+        pinchStartDistance = fingerDistance(a, b);
+        pinchActive = false; // the slop decides, not the first two contacts
+      }
+    };
+
+    const onPinchMove = (event) => {
+      if (!pinchPointers.has(event.pointerId)) return;
+      pinchPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (pinchPointers.size < 2) return;
+      const [a, b] = [...pinchPointers.values()];
+      const distance = fingerDistance(a, b);
+      if (!pinchActive) {
+        if (!isPinchMotion(pinchStartDistance, distance)) return;
+        pinchActive = true;
+        actions.pinchStart?.();
+      }
+      actions.pinchTo?.(pinchRatio(pinchStartDistance, distance));
+    };
+
+    const onPinchEnd = (event) => {
+      if (!pinchPointers.has(event.pointerId)) return;
+      pinchPointers.delete(event.pointerId);
+      if (!pinchActive) return;
+      // Any pinch finger lifting ends the gesture; the surviving finger is drained so it cannot
+      // slide into a surprise one-finger zoom (Gate-1 Q2). The shell persists on this call only.
+      pinchActive = false;
+      pinchPointers.clear();
+      pinchStartDistance = 0;
+      actions.pinchEnd?.();
+    };
+
+    canvasForPinch.addEventListener('pointerdown', onPinchDown, { passive: true });
+    canvasForPinch.addEventListener('pointermove', onPinchMove, { passive: true });
+    canvasForPinch.addEventListener('pointerup', onPinchEnd);
+    canvasForPinch.addEventListener('pointercancel', onPinchEnd);
+    detachPinch = () => {
+      canvasForPinch.removeEventListener('pointerdown', onPinchDown);
+      canvasForPinch.removeEventListener('pointermove', onPinchMove);
+      canvasForPinch.removeEventListener('pointerup', onPinchEnd);
+      canvasForPinch.removeEventListener('pointercancel', onPinchEnd);
+    };
+  }
+
   // --- Hotbar strip: dirty-signature sync, taps ride the shell's own selection helper --------------
   /** @type {Array<{ button: HTMLElement, stack: HTMLElement|null }>} */
   let slotButtons = [];
@@ -459,6 +532,8 @@ export function createTouchControls({ touchInput, actions = {}, readHotbar, read
     interactButton.classList.remove('hh-tc-pressed');
     clearLanternHold();
     lanternHoldFired = false;
+    // A pinch must not survive a focus loss: its fingers will never report the lift that ends it.
+    pinchReset();
   }
 
   /**
@@ -500,6 +575,7 @@ export function createTouchControls({ touchInput, actions = {}, readHotbar, read
 
   function destroy() {
     suspend();
+    detachPinch?.();
     if (typeof window !== 'undefined') window.removeEventListener('blur', suspend);
     if (onVisibilityChange) document.removeEventListener('visibilitychange', onVisibilityChange);
     style.remove();

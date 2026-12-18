@@ -37,11 +37,13 @@
  *   `setMuted` afterwards to flip the label)
  * @param {() => void} options.onTitle the shell's `showTitle()` — which closes this overlay
  * @param {(text: string) => void} [options.toast] the shell's toast, for action feedback
+ * @param {object|undefined} options.settings the shell's settings store (reads for the labels,
+ *   writes for the rows); omitted under a headless caller, which never reaches this module
  * @returns {{ root: HTMLElement, open: () => void, close: () => void,
  *            isOpen: () => boolean, setMuted: (muted: boolean) => void,
  *            destroy: () => void }|null}
  */
-export function createPauseOverlay({ engine, onSaveLoad, onCraftTorch, onMuteToggle, onTitle }) {
+export function createPauseOverlay({ engine, onSaveLoad, onCraftTorch, onMuteToggle, onTitle, settings = null }) {
   if (typeof document === 'undefined' || !document.body || typeof document.createElement !== 'function') {
     return null;
   }
@@ -92,7 +94,17 @@ export function createPauseOverlay({ engine, onSaveLoad, onCraftTorch, onMuteTog
   card.appendChild(title);
 
   const body = document.createElement('div');
-  Object.assign(body.style, { display: 'flex', flexDirection: 'column', gap: '8px' });
+  Object.assign(body.style, {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '8px',
+    // Milestone 7 grew the menu to ten rows (volume, motion, text size, reset zoom joined it),
+    // which does not fit an 844x390 landscape phone upright. The list scrolls; the card stays
+    // inside the viewport. `dvh` follows mobile browser chrome as it collapses.
+    maxHeight: 'calc(100dvh - 120px)',
+    overflowY: 'auto',
+    overscrollBehavior: 'contain',
+  });
   card.appendChild(body);
 
   /** One tappable row — >= 44 CSS px tall, the consult's touch minimum. */
@@ -120,6 +132,44 @@ export function createPauseOverlay({ engine, onSaveLoad, onCraftTorch, onMuteTog
   makeRow('Save & Load', () => onSaveLoad?.());
   makeRow('Craft Torch', () => onCraftTorch?.());
   const muteRow = makeRow('Mute', () => onMuteToggle?.());
+
+  // Milestone 7 settings rows. Each one writes through the injected store — the shell's change
+  // handler in game.js is the only place that touches audio, the HUD scale or the view, so these
+  // rows never need to know about any of it.
+  const readSettings = () => (typeof settings?.get === 'function' ? settings.get() : { volume: 0.8, muted: false, reduceMotion: 'auto', textScale: 1 });
+  const volumeRow = makeRow('Volume −', () => {
+    const s = readSettings();
+    const next = Math.max(0, Math.round((s.volume - 0.1) * 10) / 10);
+    settings?.set?.({ volume: next, muted: false });
+    refreshLabels();
+  });
+  const volumeUpRow = makeRow('Volume +', () => {
+    const s = readSettings();
+    const next = Math.min(1, Math.round((s.volume + 0.1) * 10) / 10);
+    settings?.set?.({ volume: next, muted: false });
+    refreshLabels();
+  });
+  const motionRow = makeRow('Reduce motion: auto', () => {
+    const s = readSettings();
+    // auto -> on -> off -> auto: the first press opts IN to reduced motion, the second opts out,
+    // the third hands the decision back to the OS (Gate-1 blocker 4's precedence rule).
+    const next = s.reduceMotion === 'auto' ? true : s.reduceMotion === true ? false : 'auto';
+    settings?.set?.({ reduceMotion: next });
+    refreshLabels();
+  });
+  const textRow = makeRow('Text size: 100%', () => {
+    const s = readSettings();
+    const next = (s.textScale ?? 1) === 1 ? 1.25 : 1;
+    settings?.set?.({ textScale: next });
+    refreshLabels();
+  });
+  // A touch player who pinched into a fixed zoom needs a way back to the device's own field of
+  // view: the canvas has no keyboard on a phone, so `0` (reset) lives here (Gate-2 nit).
+  makeRow('Reset zoom', () => {
+    settings?.set?.({ zoom: 'auto' });
+    refreshLabels();
+  });
+
   makeRow('Return to Title', () => onTitle?.());
 
   document.body.appendChild(root);
@@ -149,6 +199,7 @@ export function createPauseOverlay({ engine, onSaveLoad, onCraftTorch, onMuteTog
   function open() {
     if (open_) return;
     open_ = true;
+    refreshLabels();
     root.style.display = 'flex';
     engine.pause('menu'); // the menu holds the world still, like the shop counter's 'prompt'
   }
@@ -162,6 +213,16 @@ export function createPauseOverlay({ engine, onSaveLoad, onCraftTorch, onMuteTog
 
   function setMuted(muted) {
     muteRow.textContent = muted === true ? 'Sound: off' : 'Sound: on';
+  }
+
+  /** Re-read every settings-derived label — called on open, and after each settings row runs. */
+  function refreshLabels() {
+    const s = readSettings();
+    muteRow.textContent = s.muted === true ? 'Sound: off' : 'Sound: on';
+    motionRow.textContent = `Reduce motion: ${s.reduceMotion === 'auto' ? 'auto' : s.reduceMotion === true ? 'on' : 'off'}`;
+    textRow.textContent = `Text size: ${Math.round((s.textScale ?? 1) * 100)}%`;
+    volumeRow.textContent = `Volume − (${Math.round((s.volume ?? 0.8) * 100)}%)`;
+    volumeUpRow.textContent = 'Volume +';
   }
 
   function destroy() {

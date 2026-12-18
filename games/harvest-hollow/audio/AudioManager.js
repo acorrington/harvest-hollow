@@ -175,6 +175,13 @@ export function createAudioManager({ backend = null, onUnknownCue = null } = {})
     silent: false,
     /** The session-only mute flag (Q3): the serializer never sees it. */
     muted: false,
+    /** Milestone 7: the player's master volume, 0..1. Like mute, it is a settings value, not save data. */
+    volume: 1,
+
+    /** The gain the master node should carry right now (mute wins over volume). */
+    _masterGain() {
+      return manager.muted ? 0.0001 : MASTER_LEVEL * manager.volume;
+    },
 
     /**
      * Honor a first gesture: build the graph (real AudioContext or the injected backend), resume a
@@ -195,7 +202,7 @@ export function createAudioManager({ backend = null, onUnknownCue = null } = {})
       }
       ctx = made;
       master = ctx.createGain();
-      master.gain.value = manager.muted ? 0.0001 : MASTER_LEVEL;
+      master.gain.value = manager._masterGain();
       master.connect(ctx.destination);
       noise = makeNoiseBuffer(ctx);
       if (ctx.state === 'suspended' && typeof ctx.resume === 'function') ctx.resume();
@@ -209,12 +216,28 @@ export function createAudioManager({ backend = null, onUnknownCue = null } = {})
      */
     setMuted(muted) {
       manager.muted = muted === true;
+      manager._applyMasterGain();
+    },
+
+    /**
+     * Milestone 7: the master volume, 0..1 (settings, not save data). Ramped like mute so a slider
+     * never clicks; mute still wins — unmuting restores this level.
+     * @param {number} volume
+     */
+    setVolume(volume) {
+      const v = Number(volume);
+      manager.volume = Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 1;
+      manager._applyMasterGain();
+    },
+
+    /** Ramp the live master node to the effective gain (no-op before unlock). */
+    _applyMasterGain() {
       if (!ctx || !master) return;
       const t = ctx.currentTime;
       const g = master.gain;
       g.cancelScheduledValues?.(t);
       g.setValueAtTime(g.value ?? MASTER_LEVEL, t);
-      g.linearRampToValueAtTime(manager.muted ? 0.0001 : MASTER_LEVEL, t + MUTE_RAMP_SECONDS);
+      g.linearRampToValueAtTime(manager._masterGain(), t + MUTE_RAMP_SECONDS);
     },
 
     /**

@@ -15,7 +15,6 @@
  * @module game
  */
 import { GameEngine } from '../../engine/GameEngine.js';
-import { AUTO } from '../../engine/GameView.js';
 import { Camera } from '../../engine/Camera.js';
 import { Particles } from '../../engine/Particles.js';
 import { clamp, smoothing } from '../../engine/math.js';
@@ -28,7 +27,6 @@ import {
 } from './world/hollowWorld.js';
 import {
   SIM_TILE, ART_TILE, PIXEL_ZOOM, VIEW_SCALE, MAP_TILES_X, MAP_TILES_Y,
-  ZOOM_STEP, ZOOM_MIN, ZOOM_MAX,
   DAY_START_MINUTE, DAY_END_MINUTE,
   AMBER_MINUTE, CURFEW_MINUTE, NIGHTFALL_MINUTE, MIDNIGHT_MINUTE, minutesPerSecond,
   HOTKEY_CODES, TOOLS, COLORS, cap, SEASON_DISPLAY, TOOL_ORDER,
@@ -38,8 +36,11 @@ import {
   paintChest, paintShippingBin, paintTree, paintGrass,
 } from './render/painters.js';
 import { createHudLayer } from './render/HudLayer.js';
+import { computeZoomPlan, stepZoom, zoomLabel, K_MIN, K_MAX } from './render/viewPolicy.js';
+import { createSettings } from './settings.js';
 import { createOverlayLayer, createTitleLayer } from './render/OverlayLayers.js';
 import { SceneRenderer } from './render/SceneRenderer.js';
+import { shouldPersistPinch } from './touch/pinch.js';
 import { drawEntity } from './render/renderer.js';
 import { paintDebris } from './render/debrisPainters.js';
 import { createDebugPanel } from './render/DebugPanel.js';
@@ -161,6 +162,19 @@ const TORCH_ITEM_ID = '(O)93';
  */
 export function registerGame(engine, options = {}) {
   const atlases = options.atlases ?? null;
+  // Milestone 7: the player's settings (volume, mute, motion, text size, zoom). The browser passes
+  // the localStorage-backed store from main.js; headless callers get an in-memory one, so every
+  // shell seam below can read it unconditionally.
+  const settings = options.settings ?? createSettings();
+  // Re-entrancy guard for the view policy: applying it resizes, and the resize listener re-applies
+  // it. Declared here because `applyTouchMode` (which runs at boot, before the wiring block below)
+  // calls `applyViewPolicy`.
+  let applyingView = false;
+  // Milestone 7 pinch: the scale the gesture started at, and the transient override it applies
+  // while the fingers are down (settings only learns the final value when the gesture ends).
+  let pinchScale = 1;
+  /** @type {number | null} */
+  let pinchOverrideK = null;
   // Milestone 3: the run boots in Autumn — the Hollow's short farming season. `GameLocation.season`
   // defaults to Spring, and `generate()`'s starter plot sows `SEED_FOR_TOOL.seeds` (the fall turnip,
   // '951') through `HoeDirt.plant`, which refuses an out-of-season seed — so the boot season lands on
@@ -1286,10 +1300,9 @@ export function registerGame(engine, options = {}) {
    * (v5 stays).
    */
   function toggleMute() {
-    audio.setMuted(!audio.muted);
-    pauseOverlay?.setMuted(audio.muted);
-    touchControls?.setMuted(audio.muted);
-    toast(audio.muted ? 'Muted.' : 'Sound on.');
+    // Milestone 7: mute is a setting now — the change handler below is the ONLY place that talks to
+    // the audio manager and the two mute labels, so the strip and the menu can never disagree.
+    settings.set({ muted: !settings.get().muted });
   }
 
   /**
@@ -1345,6 +1358,24 @@ export function registerGame(engine, options = {}) {
       save: () => openSaveLoad(),
       craft: () => craftTorch(),
       muteToggle: () => toggleMute(),
+      // Milestone 7 pinch seam: the strip owns the gesture, the shell owns the scale.
+      pinchStart: () => {
+        pinchScale = engine.view.scale || 1;
+      },
+      pinchTo: (ratio) => {
+        if (!Number.isFinite(ratio) || ratio <= 0) return;
+        pinchOverrideK = clamp(pinchScale * ratio, K_MIN, K_MAX);
+        applyViewPolicy();
+      },
+      pinchEnd: () => {
+        const finalK = pinchOverrideK;
+        pinchOverrideK = null;
+        // Gate-2 blocker 2: only a gesture that actually changed the scale is persisted; a jittery
+        // two-finger touch restores the policy's own framing instead of opting the player out of
+        // 'auto' with no touch control to undo it.
+        if (finalK != null && shouldPersistPinch(pinchScale, finalK)) settings.set({ zoom: finalK });
+        else applyViewPolicy();
+      },
     },
     readHotbar,
     readLantern,
@@ -1370,6 +1401,9 @@ export function registerGame(engine, options = {}) {
     }
     engine.resize();
     syncViewport(engine);
+    // Milestone 7: a mode flip is also a field-of-view decision — the touch budgets show fewer,
+    // larger tiles than the desktop ones — so the policy re-resolves the scale right here.
+    applyViewPolicy();
   }
 
   const touchMode = createTouchMode({ onModeChange: applyTouchMode });
@@ -1391,7 +1425,99 @@ export function registerGame(engine, options = {}) {
     onCraftTorch: () => craftTorch(),
     onMuteToggle: () => toggleMute(),
     onTitle: () => showTitle(),
+    settings,
   });
+
+  // ---------------------------------------------------------------------------
+  // Milestone 7: the field of view and the settings wiring
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Reduced motion is `auto` (follow the OS) or an explicit player choice. Read live rather than
+   * cached so a toggle applies on the next frame without a restart; the MediaQueryList itself is
+   * cached once (Gate-2 nit) because this is read from the 60 fps effects system.
+   * @returns {boolean}
+   */
+  let reducedMotionQuery = null;
+  const reducedMotion = () => {
+    const v = settings.get().reduceMotion;
+    if (v === true) return true;
+    if (v === false) return false;
+    if (reducedMotionQuery == null && typeof matchMedia === 'function') {
+      reducedMotionQuery = matchMedia('(prefers-reduced-motion: reduce)');
+    }
+    return reducedMotionQuery?.matches === true;
+  };
+
+  /**
+   * The ONE place the shell decides how much world is visible. Resolves the device's tile budget
+   * (or the stored user zoom), pushes it through the engine's existing zoom seam, and re-syncs the
+   * culled viewport so a scale change lands in the same frame it was requested.
+   * @returns {{ k: number, auto: boolean, limitedBy: string, clamped: boolean }}
+   */
+  function applyViewPolicy() {
+    const view = engine.view;
+    const plan = computeZoomPlan({
+      cssWidth: view.cssWidth || 1,
+      cssHeight: view.cssHeight || 1,
+      deviceClass: touchMode.isTouch ? 'touch' : 'fine',
+      userK: pinchOverrideK ?? settings.get().zoom,
+    });
+    if (applyingView) return plan;
+    applyingView = true;
+    try {
+      if (Math.abs((view.scale || 0) - plan.k) > 0.001) {
+        view.setZoom(plan.k);
+        engine.resize();
+      }
+      syncViewport(engine);
+    } finally {
+      applyingView = false;
+    }
+    return plan;
+  }
+
+  // The auto scale for this device right now — the caption's "default view" reference.
+  const autoScale = () =>
+    computeZoomPlan({
+      cssWidth: engine.view.cssWidth || 1,
+      cssHeight: engine.view.cssHeight || 1,
+      deviceClass: touchMode.isTouch ? 'touch' : 'fine',
+    }).k;
+
+  // A window resize changes the available CSS pixels, so the field of view re-resolves; the
+  // re-entrancy guard keeps `setZoom`'s own resize from looping.
+  engine.on('resize', () => {
+    if (!applyingView) applyViewPolicy();
+  });
+
+  /**
+   * The settings seam: EVERY consumer of a setting is wired here, and only here. The pause menu,
+   * the touch strip and the hotkeys all write through `settings.set`, so the labels and the audio
+   * graph cannot drift from the stored values.
+   */
+  settings.onChange((s, changed) => {
+    if ('muted' in changed) {
+      audio.setMuted(s.muted);
+      pauseOverlay?.setMuted(s.muted);
+      touchControls?.setMuted(s.muted);
+      toast(s.muted ? 'Muted.' : 'Sound on.');
+    }
+    if ('volume' in changed) audio.setVolume(s.volume);
+    if ('zoom' in changed) applyViewPolicy();
+    // textScale needs no seam: the HUD and the title card read it every frame. reduceMotion is
+    // read live by the effects system the same way.
+  });
+  audio.setMuted(settings.get().muted);
+  audio.setVolume(settings.get().volume);
+  // Gate-2 blocker 1: mute is persisted now, so a reload while muted must also put the strip's
+  // MUTE/SOUND button (and the pause menu's row) into the stored state — the audio graph alone
+  // is not the source of truth for the labels any more.
+  touchControls?.setMuted(settings.get().muted);
+  pauseOverlay?.setMuted(settings.get().muted);
+
+  // The boot application (idempotent: the epsilon in `applyViewPolicy` makes a second call free).
+  applyViewPolicy();
 
   // The touch drain system — order -10, BEFORE world@10 and work@15: the arrival-ordered
   // queue drains into exactly-one-tick edges before the farmer polls directions through
@@ -1868,32 +1994,22 @@ export function registerGame(engine, options = {}) {
       }
       case 'Minus':
       case 'Equal': {
-        // Field-of-view zoom, stepped multiplicatively from the *applied* scale. The view runs in fill
-        // mode, so neither key touches the canvas: `scale` is how many screen pixels one art pixel covers,
-        // and moving it changes how much of the world fits inside the fixed window. `=` makes the farmer
-        // and the tiles bigger and shows less farm; `-` pulls back for a wider view.
-        //
-        // `resize()` runs unconditionally. `setZoom` only answers whether the *request* moved, and the
-        // request is clamped here, so a press at either end of the range still has to re-apply the value
-        // that came out of the clamp — gating the resize on that return value is what froze these keys.
+        // Milestone 7: the keys step the SAME absolute art-pixel scale the policy owns, then store it
+        // as the player's zoom. `+` shows fewer, larger tiles; `-` widens the view down to the
+        // legibility floor (24 px/tile) — the pre-M7 behaviour let `-` reach the raw window fit,
+        // which is where the phone view became unusable. The re-apply owns the resize + viewport sync.
         const dir = code === 'Equal' ? 1 : -1;
-        const fit = engine.view.fitScale || 1;
-        const next = (engine.view.scale || fit) * (dir > 0 ? ZOOM_STEP : 1 / ZOOM_STEP);
-        engine.view.setZoom(clamp(next, fit * ZOOM_MIN, fit * ZOOM_MAX));
-        engine.resize();
-        // `camera.onResize` re-clamps the camera for the new visible extent, but the location's viewport
-        // is normally handed over by the camera *system*, which the engine skips while paused. Re-sync it
-        // here or zooming in the pause menu leaves the ground culled to the old, narrower rectangle.
-        syncViewport(engine);
-        toast(`Zoom x${(engine.view.scale / fit).toFixed(2)} of the default view.`);
+        const { userK } = stepZoom(engine.view.scale, dir);
+        settings.set({ zoom: userK });
+        const plan = applyViewPolicy();
+        toast(zoomLabel(plan.k, autoScale()));
         return true;
       }
       case 'Digit0':
       case 'Backquote': {
-        // AUTO = the window fit, i.e. exactly the framing the game boots with.
-        engine.view.setZoom(AUTO);
-        engine.resize();
-        syncViewport(engine);
+        // AUTO = this device's own default field of view — the framing the game boots with.
+        settings.set({ zoom: 'auto' });
+        applyViewPolicy();
         toast('Zoom reset: default view.');
         return true;
       }
@@ -2707,6 +2823,13 @@ export function registerGame(engine, options = {}) {
     {
       id: 'fx',
       update(dt) {
+        // Milestone 7: reduced motion drops the decorative movement (shake + particle spray)
+        // without touching the functional transitions — the day-end fade below still runs, and
+        // its scheduled callbacks are untouched (Gate-1 nit).
+        if (reducedMotion()) {
+          particles.clear();
+          camera.shake = 0;
+        }
         particles.update(dt);
         camera.shake = Math.max(0, camera.shake - dt * 22);
         // Fade keeps running through `freezeControls`, otherwise the sleep wipe would stall at
@@ -4141,6 +4264,8 @@ export function registerGame(engine, options = {}) {
       // DOM strip owns the slots there (44px targets), and the HUD's toast rides higher
       // so it never renders underneath the strip.
       hideCanvasHotbar: () => touchMode.isTouch,
+      // Milestone 7: the text-size setting (HUD units per CSS px) — one of {1, 1.25}.
+      uiScale: () => settings.get().textScale,
     }),
     30,
   );
@@ -4165,7 +4290,16 @@ export function registerGame(engine, options = {}) {
     40,
   );
 
-  engine.addDrawLayer(createTitleLayer({ world, session, state }), 50);
+  engine.addDrawLayer(
+    createTitleLayer({
+      world,
+      session,
+      state,
+      uiScale: () => settings.get().textScale,
+      isTouch: () => touchMode.isTouch,
+    }),
+    50,
+  );
 
   game.state = state;
   game.session = session;
@@ -4178,6 +4312,7 @@ export function registerGame(engine, options = {}) {
   game.noticeBoardOverlay = noticeBoardOverlay;
   game.epilogueOverlay = epilogueOverlay;
   game.saves = saves;
+  game.settings = settings;
   game.audio = audio;
   game.showTitle = showTitle;
   game.startPlaying = startPlaying;

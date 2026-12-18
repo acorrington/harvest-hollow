@@ -25,6 +25,7 @@ import { Particles } from '../../engine/Particles.js';
 import { beginHud } from '../../engine/ui/hudHelpers.js';
 import { registerGame } from './game.js';
 import { loadSpriteAtlases } from './render/spriteArt.js';
+import { createSettings, createBrowserSettingsStorage } from './settings.js';
 import {
   SIM_TILE,
   ART_TILE,
@@ -120,7 +121,7 @@ export function startGame(options = {}) {
     ...options.engineOptions,
   });
 
-  const game = registerGame(engine, { atlases: options.atlases ?? null });
+  const game = registerGame(engine, { atlases: options.atlases ?? null, settings: options.settings ?? null });
 
   // Engine diagnostics -> the footer, instead of a debugger.
   const status = typeof document !== 'undefined' ? document.getElementById('status') : null;
@@ -130,9 +131,9 @@ export function startGame(options = {}) {
     status.textContent =
       `canvas ${view.bufferWidth}x${view.bufferHeight}` +
       `  css ${Math.round(view.cssWidth)}x${Math.round(view.cssHeight)}` +
-      // What a field-of-view zoom is made of, straight from the view: how far the framing has moved off
-      // the window fit, and how much world that leaves on screen.
-      `  zoom x${(view.scale / (view.fitScale || 1)).toFixed(2)}` +
+      // Milestone 7: the status line reports the field of view the policy actually resolved — the
+      // art scale in CSS pixels per tile, which is the number the policy clamps (24-64).
+      `  tile ${(view.scale * ART_TILE).toFixed(0)}px` +
       `  view ${view.logicalWidth}x${view.logicalHeight}` +
       `  k ${view.k.toFixed(2)}  dpr ${view.dpr.toFixed(2)}` +
       `  ${engine.fps.toFixed(0)} fps`;
@@ -243,7 +244,10 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
   const boot = async () => {
     try {
       const atlases = await loadSpriteAtlases();
-      startGame({ atlases });
+      // Milestone 7: the persistent settings store (volume, mute, motion, text size, zoom). A
+      // hostile or unavailable localStorage degrades to in-memory defaults, never a failed boot.
+      const settings = createSettings({ storage: createBrowserSettingsStorage() });
+      startGame({ atlases, settings });
     } catch (error) {
       console.error('[Harvest Hollow] boot failed:', error);
       const note = document.getElementById('booting');

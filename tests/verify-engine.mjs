@@ -143,6 +143,7 @@ const { GameView } = viewModule;
 // scope. Its auto-boot guard needs `document.getElementById`, which the stub deliberately omits
 // until the integration check below installs it.
 const mainModule = await import('../games/harvest-hollow/main.js');
+const viewPolicyModule = await import('../games/harvest-hollow/render/viewPolicy.js');
 // Milestone 2: the day-end minute the shell's `time` system rolls the day over at (the 2:00 AM
 // pass-out, 1560 absolute minutes). The rollover check below collapses the clock onto it rather
 // than the demo's old 20:00 end-of-day.
@@ -1675,8 +1676,11 @@ check('the demo farm boots, renders and plays a whole day headlessly', () => {
     // one and two whole art pixels; then because resizing the *canvas* was mistaken for zooming, which
     // letterboxed the stage instead of changing the view. Zoom is field of view now: the canvas keeps
     // covering the parent and the visible world — `world.viewport`, the culling window the location draws
-    // against — is what grows and shrinks. Stub parent is 2560x1440, so the fit is exactly 2 and the
-    // default view is the authored 1280x720 of the farm.
+    // against — is what grows and shrinks.
+    //
+    // Milestone 7 replaced "zoom = fit" with a tiles-across policy clamped to 24-64 CSS px per 16 px
+    // tile (k 1.5-4). Stub parent is 2560x1440: the tile budget asks for k 6.67, the legibility ceiling
+    // stops it at k 4, so the default view is 40 tiles across (2560 sim px), not the authored 1280.
     const view = engine.view;
     // Enough of a context for `beginHud`, which saves, pins an absolute transform and hands back the area.
     const hudTransforms = [];
@@ -1685,18 +1689,18 @@ check('the demo farm boots, renders and plays a whole day headlessly', () => {
       setTransform(a, b, c, d, e, f) { hudTransforms.push([a, b, c, d, e, f]); },
       restore() {},
     };
-    const fitScale = view.fitScale;
-    assert.ok(Math.abs(view.scale - 2) < 1e-6, `the fit of a 2560x1440 parent should be 2, got ${view.scale}`);
+    const K_MIN = viewPolicyModule.K_MIN;
+    const K_MAX = viewPolicyModule.K_MAX;
+    assert.ok(Math.abs(view.scale - K_MAX) < 1e-6, `a 2560x1440 window is capped at the 64px ceiling (k 4), got ${view.scale}`);
     assert.ok(
       Math.abs(view.cssWidth - 2560) < 1 && Math.abs(view.cssHeight - 1440) < 1,
       `the canvas must cover its parent before zooming (${view.cssWidth}x${view.cssHeight})`,
     );
     const defaultView = { width: world.viewport.width, height: world.viewport.height };
-    // Phase 11.0: the culling window is handed over in sim px — the authored 1280x720 logical view
-    // at `PIXEL_ZOOM` — so the default visible world is 5120x2880 sim px.
+    // The viewport is handed over in sim px: 40 tiles at 64 sim px each is 2560 x 1440 sim px.
     assert.deepEqual(
       defaultView,
-      { width: 1280 * mainModule.PIXEL_ZOOM, height: 720 * mainModule.PIXEL_ZOOM },
+      { width: 2560, height: 1440 },
       'unexpected default visible world',
     );
 
@@ -1728,12 +1732,12 @@ check('the demo farm boots, renders and plays a whole day headlessly', () => {
       keys.up('Equal');
       drive(engine, 1);
     }
-    // `ZOOM_MAX` in main.js; the range is pinned here rather than imported so retuning it is a decision.
-    const maxZoom = view.scale / fitScale;
-    assert.ok(Math.abs(maxZoom - 4) < 1e-6, `zoom-in ceiling is x${maxZoom.toFixed(2)}, expected x4`);
+    // `K_MIN`/`K_MAX` come from the view policy module above: the range IS the contract now.
+    const maxZoom = view.scale;
+    assert.ok(Math.abs(maxZoom - K_MAX) < 1e-6, `zoom-in ceiling is k ${maxZoom.toFixed(2)}, expected k ${K_MAX}`);
     assert.ok(
-      Math.abs(world.viewport.width - 320 * mainModule.PIXEL_ZOOM) < 1,
-      `at the ceiling the view should be 320 logical px (1280 sim px) wide, got ${world.viewport.width}`,
+      Math.abs(world.viewport.width - (2560 / K_MAX) * mainModule.PIXEL_ZOOM) < 1,
+      `at the ceiling the view should be ${2560 / K_MAX} logical px wide, got ${world.viewport.width}`,
     );
     assert.ok(
       Math.abs(view.cssWidth - 2560) < 1,
@@ -1765,19 +1769,19 @@ check('the demo farm boots, renders and plays a whole day headlessly', () => {
       keys.up('Minus');
       drive(engine, 1);
     }
-    const minZoom = view.scale / fitScale;
-    // `ZOOM_MIN` in main.js.
-    assert.ok(Math.abs(minZoom - 0.5) < 1e-6, `zoom-out floor is x${minZoom.toFixed(2)}, expected x0.5`);
+    const minZoom = view.scale;
+    // `K_MIN` in the view policy: the 24 px/tile legibility floor.
+    assert.ok(Math.abs(minZoom - K_MIN) < 1e-6, `zoom-out floor is k ${minZoom.toFixed(2)}, expected k ${K_MIN}`);
     assert.ok(
       Math.abs(view.cssWidth - 2560) < 1 && Math.abs(view.cssHeight - 1440) < 1,
       'and it still fills the parent at the floor',
     );
 
-    // `0` walks it back to the authored framing.
+    // `0` walks it back to the device's own default field of view.
     keys.down('Digit0');
     keys.up('Digit0');
     drive(engine, 1);
-    assert.ok(Math.abs(view.scale - fitScale) < 1e-6, `Digit0 did not reset the zoom (scale ${view.scale})`);
+    assert.ok(Math.abs(view.scale - K_MAX) < 1e-6, `Digit0 did not reset the zoom (scale ${view.scale})`);
     assert.deepEqual(
       { width: world.viewport.width, height: world.viewport.height },
       defaultView,
@@ -1829,7 +1833,6 @@ check('the demo farm boots, renders and plays a whole day headlessly', () => {
       drive(engine, 1);
     }
     const hudZoomed = mainModule.beginHud(hudCtx, engine);
-    const zoomIn = view.scale / fitScale;
     assert.ok(
       view.k > view.dpr * 1.5,
       `the framing has to be deep enough that the world transform (${view.k}) differs from the HUD's (${view.dpr})`,
@@ -1837,7 +1840,7 @@ check('the demo farm boots, renders and plays a whole day headlessly', () => {
     assert.deepEqual(
       hudTransforms.at(-1),
       [view.dpr, 0, 0, view.dpr, 0, 0],
-      `the HUD transform drifted with the zoom (x${zoomIn.toFixed(2)} -> ${JSON.stringify(hudTransforms.at(-1))})`,
+      `the HUD transform drifted with the zoom (${JSON.stringify(hudTransforms.at(-1))})`,
     );
     assert.deepEqual(
       { w: hudZoomed.w, h: hudZoomed.h },
