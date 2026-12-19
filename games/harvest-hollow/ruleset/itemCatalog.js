@@ -173,7 +173,13 @@ export const DROP_CATALOG = Object.freeze({
   '(O)962': { name: 'Raw Amber', type: 'Mineral', price: 100 }, // 4-day crop's harvest; the amber press (1 amber + 1 lantern oil -> amber oil)
   '(O)963': { name: 'Amber Seeds', type: 'Resource', price: 70 }, // Clara sells them; CROP_DATA key 963
   '(O)964': { name: 'Moon-Bloom Seeds', type: 'Resource', price: 200 }, // the night-harvest crop's seed; CROP_DATA key 964
-  '(O)965': { name: 'Ghost-Cap', type: 'Resource', price: 120 }, // Deep Woods NIGHT forage — not sowable; +30 stamina / +20 health; Clara pays 90
+  '(O)965': { name: 'Ghost-Cap', type: 'Resource', price: 120 }, // Deep Woods NIGHT forage - not sowable; +30 stamina / +20 health; Clara pays 90
+  // Milestone 9: the survival-coupled crop band (Q-165). Wick-Reed is the fuel crop (2 -> 2 Lantern
+  // Oil at the Old Mill); Ember-Beet is the mine-dive ration (+45 stamina / +10 health).
+  '(O)966': { name: 'Wick-Reed Seeds', type: 'Resource', price: 35 }, // fuel crop seed; CROP_DATA key 966, Clara sells them
+  '(O)967': { name: 'Wick-Reed', type: 'Vegetable', price: 45 }, // 2-day fuel crop; 2 press into 2 Lantern Oil at the Old Mill
+  '(O)968': { name: 'Ember-Beet Seeds', type: 'Resource', price: 50 }, // stamina crop seed; CROP_DATA key 968, Clara sells them
+  '(O)969': { name: 'Ember-Beet', type: 'Vegetable', price: 80 }, // 3-day stamina ration: +45 stamina / +10 health
 });
 
 /**

@@ -28,11 +28,21 @@ import {
 import {
   OVERWORLD_KEY, OVERWORLD_LANDMARKS, overworldRegionAt,
 } from '../../js/world/overworld.js';
+// Milestone 9: the Hollow's stations (pure rules + the bag), the diegetic map's discovery and the
+// inventory room gate the stations share with the shops.
+import {
+  createStationsState, greenhousePlant, greenhousePlotState, greenhouseHarvest,
+  millQuote, colonyAvailable, colonyEat, COLONY_MEAL,
+  clinicAvailable, clinicRest, CLINIC_REST, churchNextLeaf, claimCabinCache, CABIN_CACHE_GRANTS,
+} from '../../js/world/hollowStations.js';
+import { discoverAround, markerById } from '../../js/world/hollowMap.js';
+import { hasRoomForOutputs, consumeAll } from '../../js/items/InventoryOps.js';
+import { telegraphFor } from '../../js/monsters/monsterData.js';
 import {
   SIM_TILE, ART_TILE, PIXEL_ZOOM, VIEW_SCALE, MAP_TILES_X, MAP_TILES_Y,
   DAY_START_MINUTE, DAY_END_MINUTE,
   AMBER_MINUTE, CURFEW_MINUTE, NIGHTFALL_MINUTE, MIDNIGHT_MINUTE, minutesPerSecond,
-  HOTKEY_CODES, TOOLS, COLORS, cap, SEASON_DISPLAY, TOOL_ORDER,
+  HOTKEY_CODES, TOOLS, COLORS, cap, SEASON_DISPLAY, TOOL_ORDER, CROP_DATA,
 } from './constants.js';
 import {
   paintPlayerArt, paintMonsterArt, paintNpcArt, paintProp, paintResourceClump, paintStoneObject,
@@ -57,6 +67,8 @@ import { createSaveOverlay } from './render/SaveOverlay.js';
 import { createDialogueOverlay } from './render/DialogueOverlay.js';
 import { createNpcShopOverlay } from './render/NpcShopOverlay.js';
 import { createNoticeBoardOverlay } from './render/NoticeBoardOverlay.js';
+// Milestone 9: Vance's road map — the diegetic parchment overlay (Tab / the touch MAP button).
+import { createMapOverlay } from './render/MapOverlay.js';
 // Milestone 5: the Highway Exit's epilogue/credits card — the win's presentation layer, modelled on
 // DialogueOverlay (DOM-safe factory, own engine-pause reason, raw key listener). The headless half
 // (`chooseEpilogue`, the auto-save) stays in game.js's callbacks; the card only presents.
@@ -80,7 +92,7 @@ import { BOULDER_INDEX } from '../../js/terrain/ResourceClump.js';
 // darkness curve, `Lantern` the fuel budget and the on/off latch, `LightRegistry` the per-location
 // lights and the Safe/Exposed query — all three are pure state arithmetic the shell feeds, and the
 // persisted bag rides `session.state.night` (see `ruleset/commands.js` + `ruleset/serializer.js`).
-import { darknessAt, phaseAt, isNight, NIGHT_DARKNESS } from '../../js/lighting/HollowClock.js';
+import { darknessAt, phaseAt, isNight, NIGHT_DARKNESS, curfewEveEdge } from '../../js/lighting/HollowClock.js';
 import {
   tickLantern, toggleLantern, maybeAutoOn, refillLantern, lanternTier, lanternRadius, lanternRepels,
   LANTERN_MAX_FUEL, OIL_REFILL,
@@ -120,7 +132,7 @@ import { WorldDate } from '../../js/calendar/WorldDate.js';
 // gate's own arithmetic, shared verbatim with commands.js's `WARP_LOCATION` so a locked door and
 // its knock dialogue never disagree.
 import { TOWNSFOLK, TOWNSFOLK_IDS, doorLockMinute } from '../../js/npcs/townsfolkData.js';
-import { routineAt } from '../../js/npcs/NpcRoutine.js';
+import { routineAt, commuteAt } from '../../js/npcs/NpcRoutine.js';
 import { createErrandState, hasPerk, perkLights } from '../../js/errands/ErrandManager.js';
 // Milestone 5: the four headless story/light/spawn/harvest leaves — the Day-1 beat bag and the
 // win/endless pair (`js/progression/hollowProgression.js`), the three Beacon recipes and their
@@ -129,7 +141,7 @@ import { createErrandState, hasPerk, perkLights } from '../../js/errands/ErrandM
 // (`js/crops/harvestGates.js`). All four are import-free leaves the shell feeds; none reads the
 // engine or the world builder.
 import {
-  createProgressionState, advanceBeat, endDay1, claimStarterChest,
+  createProgressionState, advanceBeat, endDay1, claimStarterChest, nextLead,
   objective as progressionObjective, chooseEpilogue,
 } from '../../js/progression/hollowProgression.js';
 import { checkBeaconRecipe, relightBeacon, isBeaconLit } from '../../js/lighting/beacons.js';
@@ -460,6 +472,9 @@ export function registerGame(engine, options = {}) {
       // `endlessMode` is the serializer's own normalization target (a gameWon save loads as
       // endless), so the one flag covers both the live Stay choice and every reload of a won run.
       let spot;
+      // Milestone 9: a fractional tile position while the NPC walks its commute (null otherwise).
+      let walkX = null;
+      let walkY = null;
       if (id === 'vance' && session.state.beacons?.mine === true
         && session.state.progression?.endlessMode !== true) {
         spot = { location: OVERWORLD_KEY, tile: { x: OVERWORLD_LANDMARKS.vanceExit.x, y: OVERWORLD_LANDMARKS.vanceExit.y } };
@@ -472,7 +487,17 @@ export function registerGame(engine, options = {}) {
         // routine: the Watchtower in the morning, the town avenue at midday, indoors by evening.
         spot = { location: OVERWORLD_KEY, tile: { x: OVERWORLD_LANDMARKS.vanceStart.x, y: OVERWORLD_LANDMARKS.vanceStart.y } };
       } else {
-        spot = routineAt(TOWNSFOLK[id], minute);
+        // Milestone 9: the noon / evening commute walks the NPC's route on the Overworld between
+        // the anchors (half-open windows; nobody walks after the 18:00 curfew). Outside the windows
+        // the routine anchor answers as before.
+        const walk = commuteAt(TOWNSFOLK[id], minute);
+        if (walk != null) {
+          spot = { location: walk.location, tile: walk.tile };
+          walkX = walk.fx;
+          walkY = walk.fy;
+        } else {
+          spot = routineAt(TOWNSFOLK[id], minute);
+        }
       }
       const loc = session.locations.get(spot.location);
       if (loc == null) continue; // an unregistered anchor would orphan the actor — skip it
@@ -481,8 +506,11 @@ export function registerGame(engine, options = {}) {
         loc.addCharacter(actor);
         actor._parkedAt = spot.location;
       }
-      actor.position.x = spot.tile.x * SIM_TILE;
-      actor.position.y = spot.tile.y * SIM_TILE;
+      actor.position.x = (walkX != null ? walkX : spot.tile.x) * SIM_TILE;
+      actor.position.y = (walkY != null ? walkY : spot.tile.y) * SIM_TILE;
+      // tilePoint stays integer-aligned (rounded) so proximity / interaction checks agree with the
+      // painter's fractional pixel position while commuting.
+      actor.tilePoint = { x: Math.round(walkX ?? spot.tile.x), y: Math.round(walkY ?? spot.tile.y) };
       // The proximity tag is visual-only (painters.js highlights nearby actors), so it must also
       // check the LOCATION, not just the tile: two anchors in different locations can share tile
       // coordinates, and a farmer standing at (6,4) on the Farm should never see the Diner's Marge
@@ -624,6 +652,7 @@ export function registerGame(engine, options = {}) {
       dialogueOverlay?.close();
       npcShopOverlay?.close();
       noticeBoardOverlay?.close();
+      mapOverlay?.close(); // Milestone 9: a load or a return to title drops the road map too
       // Milestone 5: the epilogue card closes like the rest — a load can never land under it, and
       // its `close()` releases the `'epilogue'` pause reason. The `epilogueOpen` transient clears
       // with the other shell flags below.
@@ -802,6 +831,9 @@ export function registerGame(engine, options = {}) {
     // latch, L6902-6905, and a warning whose 15-point window you only cross once). The farmer owns the
     // latching; these two flags only stop the toast queue from repeating the same line every swing.
     exhaustionTold: false,
+    // Milestone 9: the low-stamina warning latch (hysteresis: set under 20% of max, cleared at 40%
+    // or at dawn / reset / load). Runtime-only, like exhaustionTold.
+    lowStaminaTold: false,
     lowEnergyTold: false,
     // Milestone 3: the `[E]` prompt the work system's per-tick scan writes — a townsfolk within a
     // tile of the farmer, or the Diner's notice board under the faced tile. The HUD prints nothing
@@ -1042,6 +1074,7 @@ export function registerGame(engine, options = {}) {
     dialogueOverlay?.close();
     npcShopOverlay?.close();
     noticeBoardOverlay?.close();
+    mapOverlay?.close();
     // Milestone 5: the epilogue card closes too — it holds `'epilogue'`, and a title screen under
     // an open card would swallow the title's keys. Its own `close()` is the idempotent no-op if
     // the card was never up.
@@ -1201,6 +1234,32 @@ export function registerGame(engine, options = {}) {
   });
   const npcShopOverlay = createNpcShopOverlay({ engine, session, toast });
   const noticeBoardOverlay = createNoticeBoardOverlay({ engine, session, toast, onPerk });
+  // Milestone 9: the HUD's objective read (also the map's pin source). After Day 1's beats the
+  // resting line becomes the next beacon lead (nextLead) so Days 2-5 always name a concrete step;
+  // with every beacon lit or the run won, the old resting hint stands.
+  const readObjective = () => progressionObjective(session.state.progression ?? {}, {
+    daysPlayed: session.state.daysPlayed,
+    beacons: session.state.beacons,
+    errands: session.state.errands,
+    hint: nextLead({
+      progression: session.state.progression,
+      beacons: session.state.beacons,
+      daysPlayed: session.state.daysPlayed,
+    }) ?? 'Tend the hollow until the next bell.',
+  });
+  // Vance's road map overlay (Tab / the touch MAP button) — created with the other DOM overlays so
+  // its key listener folds before the shell's hotkey listener.
+  const mapOverlay = createMapOverlay({ engine, session, player, objectiveTracker: readObjective });
+  /** Tab / MAP: opens only from live play (never over a pause, modal, sleep or fade); closes if up. */
+  function toggleMap() {
+    if (mapOverlay == null) return;
+    if (mapOverlay.isOpen()) {
+      mapOverlay.close();
+      return;
+    }
+    if (state.screen !== 'playing' || state.sleeping || state.fadeTarget !== 0 || engine.paused) return;
+    mapOverlay.open();
+  }
   // Milestone 5: the win's epilogue/credits card — created BEFORE the hotkey listener like the rest,
   // so its raw key listener folds first while the card is up. The headless half lives in the three
   // callbacks below: Drive Out flips `gameWon` (the non-destructive win — the auto-save right after
@@ -1417,6 +1476,8 @@ export function registerGame(engine, options = {}) {
       save: () => openSaveLoad(),
       craft: () => craftTorch(),
       muteToggle: () => toggleMute(),
+      // Milestone 9: the top row's MAP button toggles the road-map overlay.
+      map: () => toggleMap(),
       // Milestone 7 pinch seam: the strip owns the gesture, the shell owns the scale.
       pinchStart: () => {
         pinchScale = engine.view.scale || 1;
@@ -2018,8 +2079,22 @@ export function registerGame(engine, options = {}) {
     if (!HOTKEY_CODES.includes(code)) return false;
 
     switch (code) {
+      case 'Tab': {
+        // Milestone 9: Tab toggles Vance's road map — only from live play (toggleMap refuses over a
+        // pause, modal, sleep or fade) and closes it when open. preventDefault keeps focus put.
+        event.preventDefault?.();
+        toggleMap();
+        return true;
+      }
       case 'Escape':
       case 'KeyP': {
+        // Milestone 9: a map that is up takes Escape/KeyP first (close, never open the pause menu
+        // behind it). While open the map's own key listener already swallowed the key, so this
+        // guard is the belt-and-braces seam.
+        if (mapOverlay?.isOpen()) {
+          mapOverlay.close();
+          return true;
+        }
         // Milestone 6 (Gate-1 Q3): the pause menu is the DOM overlay — `open()` holds
         // the engine paused under `'menu'` and the menu's own key listener (registered
         // before this fold) takes Escape and swallows the rest while it is up, so this
@@ -2212,6 +2287,11 @@ export function registerGame(engine, options = {}) {
         // fresh clock after the warp home below.
         w.npcs = Object.fromEntries(TOWNSFOLK_IDS.map((id) => [id, { met: false, rotation: 0 }]));
         w.errands = createErrandState();
+        // Milestone 9: a fresh run forgets the stations bag too — nothing discovered on the map,
+        // empty Greenhouse beds, no station used today, no cache claimed — and re-arms the
+        // low-stamina warning.
+        w.stations = createStationsState();
+        state.lowStaminaTold = false;
         // Milestone 5: the Beacons go dark again and the Day-1 story bag rolls back to beat 0 —
         // both IN PLACE, so the bag identities the closures and the serializer hold survive the
         // reset. The fresh `foragedToday` empties with the rest (commands.js's ADVANCE_DAY clears
@@ -2280,6 +2360,7 @@ export function registerGame(engine, options = {}) {
         state.readyToHarvest = 0;
         state.exhaustionTold = false;
         state.lowEnergyTold = false;
+        state.lowStaminaTold = false; // Milestone 9: the low-stamina warning re-arms at dawn / load
         // Milestone 4: the fail-state transients die with the old run — a stale `pendingFail`
         // latch would block the next real fail, and the resist-toast cooldown must not outlive it.
         state.pendingFail = null;
@@ -2461,6 +2542,7 @@ export function registerGame(engine, options = {}) {
         // nothing is active, the same read every other system makes.
         const loc = session.activeLocation ?? world;
         const minute = world.clock;
+        const prevMinute = state.audioPrevMinute;
         const outdoors = loc.isOutdoors === true && !isDarkLocation(session.activeLocationKey);
         const bell = curfewBellEdge({
           prevMinute: state.audioPrevMinute,
@@ -2471,11 +2553,40 @@ export function registerGame(engine, options = {}) {
         state.audioBellRungToday = bell.bellRungToday;
         state.audioPrevMinute = minute;
         if (bell.rung) audio.cue('curfewBell');
+        // Milestone 9: the 5:30 eve bell — the town closes up and the townsfolk walk home across
+        // [1050, 1080), arriving indoors exactly as the 18:00 curfew locks the doors.
+        if (curfewEveEdge({ prevMinute, minute })) {
+          audio.cue('curfewBell');
+          toast('The 5:30 bell — the town is closing up. Doors lock at six.');
+        }
         audio.setCricket(cricketAmbient({ minute, isOutdoors: outdoors, nearestHollowedTiles: nearestLiveHollowedTiles(loc) }));
         // Milestone 3: the townsfolk re-park off the fresh clock — four actors, four `routineAt`
         // lookups, no per-frame work worth skipping. The sleep path returns above and re-parks in
         // `beginSleep`'s morning callback instead.
         parkTownsfolk();
+        // Milestone 9: map discovery — standing on the Overworld reveals nearby markers in the
+        // persisted stations bag (a single toast names what was added; the boot tick stays quiet so
+        // it never talks over the opening toast).
+        if (session.activeLocationKey === OVERWORLD_KEY && session.state.stations != null) {
+          const found = discoverAround(session.state.stations.discovered, player.tilePoint.x, player.tilePoint.y);
+          if (found.added.length > 0) {
+            session.state.stations.discovered = found.discovered;
+            const first = markerById(found.added[0]);
+            if (first != null && world.clock > DAY_START_MINUTE + 2) {
+              toast(found.added.length === 1
+                ? `Map updated: ${first.label}.`
+                : `Map updated: ${first.label} (+${found.added.length - 1} more).`);
+            }
+          }
+        }
+        // Milestone 9: the low-stamina warning (hysteresis: fires under 20% of max, re-arms only
+        // once stamina recovers to 40% — or at dawn / reset / load).
+        if (!state.lowStaminaTold && player.maxStamina > 0 && player.stamina / player.maxStamina < 0.2) {
+          state.lowStaminaTold = true;
+          toast('You\'re running on empty. Eat something before the next swing.');
+        } else if (state.lowStaminaTold && player.stamina / player.maxStamina >= 0.4) {
+          state.lowStaminaTold = false;
+        }
         // Milestone 3: the Dusk Tonic's countdown decays with the same in-game minutes the clock
         // advances, and the stat the boost lives in (`player.addedSpeed`) goes back to 0 when it
         // runs out. `paintSwing`'s food branch is the only writer of both.
@@ -2913,6 +3024,17 @@ export function registerGame(engine, options = {}) {
         for (const event of tickMonsters(monsters, worldCtx, dt)) {
           handleMonsterEvent(event, loc);
         }
+        // Milestone 9: tag every live monster in the active location (Overworld raids and Mine
+        // bands alike) with its proximity telegraph for paintMonsterArt — 0 outside the archetype's
+        // danger band, 0.5..1 inside it. A plain number read by the painter, never combat state.
+        const ftx = player.tilePoint.x;
+        const fty = player.tilePoint.y;
+        for (const monster of monsters) {
+          monster.threatTelegraph = telegraphFor(
+            monster.archetype,
+            Math.hypot(monster.tilePoint.x - ftx, monster.tilePoint.y - fty),
+          );
+        }
       },
     },
     12,
@@ -3329,6 +3451,133 @@ export function registerGame(engine, options = {}) {
    * @param {{ x: number, y: number }|null} aim the cursor's world pixel, or `null` for a keyboard press
    * @returns {boolean} true when `checkAction` took the press
    */
+  /**
+   * Milestone 9: run one interior station (`info.station`). The pure rules live in
+   * js/world/hollowStations.js; this shell arm owns the toasts, the inventory mutations and the
+   * outpost sleep. Every grant checks inventory room (`hasRoomForOutputs`) BEFORE consuming inputs,
+   * clearing a bed or claiming the cache, so a full pack never loses a harvest or a recipe.
+   * @param {object} info the station interactable `{ kind: 'station', station, ... }`
+   * @param {object} loc the active interior (unused beyond documentation; kept for symmetry)
+   */
+  function useStation(info, loc) {
+    const stations = session.state.stations;
+    if (stations == null) return;
+    const days = session.state.daysPlayed ?? 1;
+    const grant = (grants) => {
+      for (const [qid, count] of Object.entries(grants)) {
+        player.addItemToInventoryBool(createDebrisItem(qid, count));
+      }
+    };
+    if (info.station === 'greenhousePlot') {
+      const plot = info.plot;
+      const cell = stations.greenhouse[plot] ?? null;
+      if (cell == null) {
+        const held = player.items.items?.[player.currentToolIndex] ?? null;
+        const qid = held?.qualifiedItemId ?? null;
+        const seedId = qid != null && qid.startsWith('(O)') ? qid.slice(3) : qid;
+        if (seedId == null || CROP_DATA[seedId] == null) {
+          toast('Hold a seed packet and use a Greenhouse bed to plant it.');
+          return;
+        }
+        if (greenhousePlant(stations, plot, seedId, CROP_DATA).ok) {
+          consumeStacks(player.items, qid, 1);
+          toast(`Planted ${CROP_DATA[seedId].name} in the Greenhouse bed — season-proof and twice as fast.`);
+        }
+        return;
+      }
+      const grow = greenhousePlotState(cell, CROP_DATA);
+      if (!grow.mature) {
+        toast(`The ${grow.cropDef?.name ?? 'crop'} is growing (${grow.growth}/${grow.needed} growth days; twice the field pace).`);
+        return;
+      }
+      const cropDef = grow.cropDef;
+      // The same night-harvest gate as the field: a Moon-Bloom bed only gives up its bloom after dark.
+      const blocked = harvestBlockReason(cropDef, world.clock);
+      if (blocked != null) {
+        toast(blocked);
+        return;
+      }
+      const produce = `(O)${cropDef.harvestItemId}`;
+      if (!hasRoomForOutputs(player.items, player.maxItems, { [produce]: 1 }, {})) {
+        toast('Your pack is full — the bed stays ripe.');
+        return;
+      }
+      const picked = greenhouseHarvest(stations, plot, CROP_DATA);
+      if (picked.ok) {
+        grant({ [picked.itemId]: 1 });
+        toast(`You harvest the ${cropDef.harvestName} from the Greenhouse bed.`);
+      }
+      return;
+    }
+    if (info.station === 'mill') {
+      const quote = millQuote(info.recipe, (id) => countStacks(player.items, id));
+      if (quote.recipe == null) return;
+      if (!quote.ok) {
+        const need = quote.missing.map((m) => `${m.need} ${DROP_CATALOG[m.itemId]?.name ?? m.itemId}`).join(', ');
+        toast(`The Old Mill needs ${need}.`);
+        return;
+      }
+      if (!hasRoomForOutputs(player.items, player.maxItems, quote.recipe.output, quote.recipe.inputs)) {
+        toast('Your pack is full — make room before milling.');
+        return;
+      }
+      consumeAll(player.items, quote.recipe.inputs);
+      grant(quote.recipe.output);
+      toast(`The Old Mill: ${quote.recipe.label}.`);
+      return;
+    }
+    if (info.station === 'colonyHearth') {
+      if (!colonyAvailable(stations, days)) {
+        toast('The pot\'s empty until tomorrow.');
+        return;
+      }
+      if (player.stamina >= player.maxStamina && player.health >= player.maxHealth) {
+        toast('You are full — the hearth can wait until you are hungry.');
+        return;
+      }
+      colonyEat(stations, days);
+      player.stamina = Math.min(player.maxStamina, player.stamina + COLONY_MEAL.stamina);
+      player.health = Math.min(player.maxHealth, player.health + COLONY_MEAL.health);
+      toast(`You eat at the Colony House hearth — +${COLONY_MEAL.stamina} stamina, +${COLONY_MEAL.health} health.`);
+      return;
+    }
+    if (info.station === 'clinicCot') {
+      if (!clinicAvailable(stations, days)) {
+        toast('The cot is made up — come back tomorrow.');
+        return;
+      }
+      clinicRest(stations, days);
+      player.exhausted = false;
+      player.stamina = player.maxStamina;
+      player.health = Math.min(player.maxHealth, player.health + CLINIC_REST.health);
+      toast(`You rest on the Clinic cot — exhaustion lifts, stamina refills, +${CLINIC_REST.health} health.`);
+      return;
+    }
+    if (info.station === 'churchLedger') {
+      const leaf = churchNextLeaf(stations);
+      toast(leaf.leaf);
+      return;
+    }
+    if (info.station === 'cabinCache') {
+      if (stations.cabinCacheClaimed === true) {
+        toast('The cupboard is bare now — you took what was worth keeping.');
+        return;
+      }
+      if (!hasRoomForOutputs(player.items, player.maxItems, CABIN_CACHE_GRANTS, {})) {
+        toast('Your pack is full — the scavenger\'s cache can wait.');
+        return;
+      }
+      claimCabinCache(stations);
+      grant(CABIN_CACHE_GRANTS);
+      toast('The scavenger\'s cache: 2 Lantern Oil and 3 Torches.');
+      return;
+    }
+    if (info.station === 'cabinOutpost') {
+      // The outpost bunk: sleep and wake at the second cabin's frontage instead of the porch.
+      beginSleep({ wake: { ...OVERWORLD_START, x: OVERWORLD_LANDMARKS.cabinTwoLanding.x, y: OVERWORLD_LANDMARKS.cabinTwoLanding.y } });
+    }
+  }
+
   function tryInteract(aim) {
     // Step 4 seam: the object lookup and the tile maths ask the session's ACTIVE location, not the
     // farm — a chest planted on the farm must not answer a press made standing in the mine. The farm
@@ -3403,6 +3652,12 @@ export function registerGame(engine, options = {}) {
     if (typeof loc.interactableAt === 'function') {
       const info = loc.interactableAt(tx, ty);
       if (!info) return false; // no interactable at the grab tile — the press ends as unused
+      // Milestone 9: the seven interior stations (Greenhouse beds, Old Mill recipes, Colony House
+      // hearth, Clinic cot, Church ledger, first cabin's cache, second cabin's outpost bunk).
+      if (info.kind === 'station') {
+        useStation(info, loc);
+        return true;
+      }
       if (info.kind === 'door') {
         const warp = typeof loc.warpAt === 'function' ? loc.warpAt(tx, ty) : null;
         if (warp) {
@@ -4036,7 +4291,10 @@ export function registerGame(engine, options = {}) {
         // the mine, or the farmhouse itself. The porch light is a seeded registry light, so the waking
         // tile is also a Safe spot. (M4 Chunk 5 adds the pass-out penalty below — the fail wake's
         // `wakeStamina` and Vance's rescue toast — so this warp stays the plain landing for all paths.)
-        session.dispatch({ type: 'WARP_LOCATION', ...PORCH_LANDING });
+        // Milestone 9: the second cabin's outpost bunk passes its own `wake` landing (the cabin's
+        // frontage tile); every other sleep — the farmhouse bed, the 2:00 AM pass-out, the KeyT
+        // debug rollover — keeps the farmhouse porch.
+        session.dispatch({ type: 'WARP_LOCATION', ...(options.wake ?? PORCH_LANDING) });
         // Milestone 3: the fresh morning re-parks every townsfolk — the clock reset above is the
         // routine's own dawn minute, so all four answer their work anchor again.
         parkTownsfolk();
@@ -4055,6 +4313,7 @@ export function registerGame(engine, options = {}) {
         player.stopJittering(); // L8180-8184
         state.exhaustionTold = false;
         state.lowEnergyTold = false;
+        state.lowStaminaTold = false; // Milestone 9: the low-stamina warning re-arms at dawn / load
         // Milestone 3: the Dusk Tonic's boost does not survive the night — the timer and the stat
         // it feeds go back together, the same pair KeyR and SNAPSHOT_IMPORTED clear (the boost is
         // a same-day effect; waking is a new day).
@@ -4075,6 +4334,16 @@ export function registerGame(engine, options = {}) {
         if (options.fromFail) {
           state.pendingFail = null;
           toast(options.failNote ?? 'Vance found you passed out and carried you home.');
+        }
+        // Milestone 9: the morning lead — from Day 2 on, the wake toast names the next concrete
+        // step (the first unlit beacon's recipe) unless a fail note already had the last word.
+        if (!options.fromFail && session.state.daysPlayed > 1) {
+          const morningLead = nextLead({
+            progression: session.state.progression,
+            beacons: session.state.beacons,
+            daysPlayed: session.state.daysPlayed,
+          });
+          if (morningLead != null) toast(`Lead: ${morningLead}`);
         }
         // Phase 15: the night is the save point — the demo writes the `'auto'` slot through the
         // same command the save menu drives, after the rollover, the warp-home and the refill
@@ -4371,12 +4640,7 @@ export function registerGame(engine, options = {}) {
     createHudLayer({
       world, player, session, state, isDarkLocation,
       beaconTracker: () => ({ total: litBeaconLights().length, near: beaconNear() }),
-      objectiveTracker: () => progressionObjective(session.state.progression ?? {}, {
-        daysPlayed: session.state.daysPlayed,
-        beacons: session.state.beacons,
-        errands: session.state.errands,
-        hint: 'Tend the hollow until the next bell.',
-      }),
+      objectiveTracker: readObjective,
       // Milestone 6 (Gate-1 Q4): the canvas hotbar row stands down in touch mode — the
       // DOM strip owns the slots there (44px targets), and the HUD's toast rides higher
       // so it never renders underneath the strip.

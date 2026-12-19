@@ -1036,6 +1036,13 @@ check('Section 4: the joystick rests visibly docked, floats under the thumb, and
     assert.equal(root.style.display, 'block');
     // The strip's top edge is reported to the shell's HUD so the canvas hint line can lift clear
     // of the DOM hotbar strip; hidden strips answer null.
+    // Milestone 9: the top-right row is MAP / II / SAVE / CRAFT — the same 2x2 four-button
+    // footprint (MAP took MUTE's seat; mute lives in the pause menu).
+    assert.deepEqual(
+      root.children[2].children.map((b) => b.textContent),
+      ['MAP', 'II', 'SAVE', 'CRAFT'],
+      'the top row is MAP / II / SAVE / CRAFT',
+    );
     const hotbar = root.children[4];
     hotbar.getBoundingClientRect = () => ({ left: 30, top: 700, right: 362, bottom: 744, width: 332, height: 44 });
     assert.equal(controls.stripTop(), 700, 'stripTop reports the hotbar strip top while visible');

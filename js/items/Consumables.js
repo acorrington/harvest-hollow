@@ -33,6 +33,7 @@ import {
   ITEM_LANTERN_OIL,
   ITEM_AMBER_OIL,
   ITEM_GHOST_CAP,
+  ITEM_EMBER_BEET,
 } from '../npcs/townsfolkData.js';
 
 /**
@@ -51,6 +52,9 @@ export const CONSUMABLES = Object.freeze({
   [ITEM_GHOST_CAP]: Object.freeze({ name: 'Ghost-Cap', kind: 'food', stamina: 30, health: 20 }),
   [ITEM_LANTERN_OIL]: Object.freeze({ name: 'Lantern Oil', kind: 'fuel', fuelGain: OIL_REFILL }),
   [ITEM_AMBER_OIL]: Object.freeze({ name: 'Amber Oil', kind: 'fuel', fuelGain: LANTERN_MAX_FUEL }), // a full top-up — the premium oil
+  // Milestone 9: the Ember-Beet harvest — the mine-dive ration (+45 stamina / +10 health; no other
+  // crop comes close, which is its niche beside Golden Squash's cash price).
+  [ITEM_EMBER_BEET]: Object.freeze({ name: 'Ember-Beet', kind: 'food', stamina: 45, health: 10 }),
 });
 
 /**

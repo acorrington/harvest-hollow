@@ -42,6 +42,18 @@
  * @module js/progression/hollowProgression
  */
 
+import { BEACON_RECIPES } from '../lighting/beacons.js';
+import {
+  ITEM_WOOD,
+  ITEM_COPPER_BAR,
+  ITEM_LANTERN_OIL,
+  ITEM_IRON_BAR,
+  ITEM_MOON_BLOOM,
+  ITEM_SHADOW_DUST,
+  ITEM_GOLD_BAR,
+  ITEM_AMBER_OIL,
+} from '../npcs/townsfolkData.js';
+
 /** The beat table, in order. `beatIndex` 0-3 indexes this; 4 means the intro is over.
  * @type {ReadonlyArray<{ id: string, objective: string }>} */
 export const BEATS = Object.freeze([
@@ -198,6 +210,49 @@ export function objective(progression, { daysPlayed = 1, beacons = null, errands
     return { source: 'errand', id: errands.pinnedId, text: `Errand: ${errands.pinnedId}` };
   }
   return { source: 'hint', id: 'hint', text: hint };
+}
+
+/** Display names for the beacon-recipe items the leads read out (no shell catalog in js/). */
+const LEAD_ITEM_LABELS = Object.freeze({
+  [ITEM_WOOD]: 'Wood',
+  [ITEM_COPPER_BAR]: 'Copper Bars',
+  [ITEM_LANTERN_OIL]: 'Lantern Oil',
+  [ITEM_IRON_BAR]: 'Iron Bars',
+  [ITEM_MOON_BLOOM]: 'Moon-Blooms',
+  [ITEM_SHADOW_DUST]: 'Shadow Dust',
+  [ITEM_GOLD_BAR]: 'Gold Bars',
+  [ITEM_AMBER_OIL]: 'Amber Oil',
+});
+
+/** One beacon's recipe as "20 Wood, 5 Copper Bars" — built from BEACON_RECIPES, never duplicated. */
+function leadNeed(id) {
+  return Object.entries(BEACON_RECIPES[id].inputs).map(([qid, n]) => `${n} ${LEAD_ITEM_LABELS[qid] ?? qid}`).join(', ');
+}
+
+/** The three post-tutorial leads, one per unlit beacon, in beacon order. */
+export const BEACON_LEADS = Object.freeze({
+  homestead: `Beacon #1 at the Homestead: ${leadNeed('homestead')}.`,
+  woods: `Beacon #2 in the Deep Woods glade: ${leadNeed('woods')}.`,
+  mine: `Beacon #3 on Mine floor 15: ${leadNeed('mine')}.`,
+});
+
+/**
+ * Milestone 9: the next concrete lead for Days 2-5, once Day 1's beat ladder is over. Returns the
+ * first unlit beacon's recipe line (built from BEACON_RECIPES so the numbers can never drift), or
+ * null while the Day-1 beats are still on deck, after the win, or when all three beacons are lit.
+ * The shell feeds this as the HUD `hint` and as the morning wake toast, so the player always has a
+ * clear next step after the tutorial ends.
+ * @param {{ progression?: object, beacons?: { homestead?: boolean, woods?: boolean, mine?: boolean }|null, daysPlayed?: number }} [state]
+ * @returns {string|null}
+ */
+export function nextLead({ progression, beacons, daysPlayed = 1 } = {}) {
+  if (progression == null || beacons == null) return null;
+  if (progression.gameWon === true) return null;
+  if (activeBeat(progression, daysPlayed) != null) return null; // the beats own Days 1's HUD line
+  if (beacons.homestead !== true) return BEACON_LEADS.homestead;
+  if (beacons.woods !== true) return BEACON_LEADS.woods;
+  if (beacons.mine !== true) return BEACON_LEADS.mine;
+  return null;
 }
 
 /**

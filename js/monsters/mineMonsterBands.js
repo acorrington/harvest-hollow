@@ -201,6 +201,21 @@ export function bandForLevel(level) {
 }
 
 /**
+ * Milestone 9: the mine's three difficulty tiers — tier 1 is floors 1-5 (copper), tier 2 is 6-10
+ * (iron), tier 3 is 11-14 (gold); floor 15 is the fixed Finale Chamber and has no tier (null), as
+ * does any out-of-range level. Pure band helper for balance tests and the telegraph tuning.
+ * @param {number} level the mine level
+ * @returns {1|2|3|null}
+ */
+export function mineTierOf(level) {
+  if (!Number.isInteger(level)) return null;
+  if (level >= 1 && level <= 5) return 1;
+  if (level >= 6 && level <= 10) return 2;
+  if (level >= 11 && level <= 14) return 3;
+  return null;
+}
+
+/**
  * Reassigns every compiled template stone's item id from the level's band — one weighted
  * `Next(totalWeight)` per stone, in compiled order. Mutates `compiled.stones` in place BEFORE
  * the factory's `placeTemplateStones` reads the ids (ruleset/index.js `createMineShaft`).

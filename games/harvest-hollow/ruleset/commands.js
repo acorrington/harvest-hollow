@@ -57,7 +57,11 @@ import { LocationWeather } from '../../../js/weather/LocationWeather.js';
 import { createDaySaveRandom } from '../../../js/random.js';
 // Milestone 2 (light): the lantern bag and the light registry ride the state bag and the serializer.
 import { createLantern } from '../../../js/lighting/Lantern.js';
-import { createLightRegistry, tickPlacedLights, pruneMineShaftLights, seedStaticLight } from '../../../js/lighting/LightRegistry.js';
+import { createLightRegistry, tickPlacedLights, pruneMineShaftLights, seedStaticLight, lightsFor } from '../../../js/lighting/LightRegistry.js';
+// Milestone 9: the stations bag (greenhouse beds), the lit-field growth bonus and the crop table.
+import { createStationsState, greenhouseAdvanceDay } from '../../../js/world/hollowStations.js';
+import { litGrowthKeys, applyLitGrowth } from '../../../js/crops/litGrowth.js';
+import { CROP_DATA } from '../constants.js';
 // Milestone 3 (townsfolk, dialogue & errands): the headless errand bag and the townsfolk table.
 // `createErrandState` seeds the notice board's persisted bag; `TOWNSFOLK_IDS` seeds a `{ met,
 // rotation }` flag pair per townsfolk for the dialogue selector; `doorLockMinute` answers the
@@ -237,6 +241,13 @@ export function createStardewState({ farmer = null, rng = null, date = null, day
      * tutorial).
      */
     progression: createProgressionState(),
+    /**
+     * Milestone 9: the Hollow's station state (js/world/hollowStations.js) — discovered map
+     * markers, the Greenhouse's four beds, the per-day Clinic / Colony House latches, the Church
+     * ledger cursor and the first cabin's one-time cache. Serializer v7 persists the bag; pre-v7
+     * payloads migrate to a fresh one.
+     */
+    stations: createStationsState(),
   };
 }
 
@@ -842,11 +853,22 @@ export const stardewCommands = {
     // 6. One `DayUpdate` per remaining location per day (L8411-8415). The farm's override returns the
     //    overnight readout (`{ grown, ready, dried, sold }`); every other location's `dayUpdate`
     //    returns nothing, so `farmSummary` stays null away from the farm key.
+    // Milestone 9: the lit-field snapshot runs BEFORE the dayUpdate pass (which dries the soil
+    // after growing the crop). Only the Overworld's own HoeDirt features count, under the
+    // Overworld's STATIONARY repel lights in the registry — the carried lantern walks to bed
+    // with the farmer and never lights a field.
+    const litRegistry = w.night?.lightRegistry ?? null;
+    const overworldLit = litRegistry != null && session.locations.has(OVERWORLD_KEY) ? session.locations.get(OVERWORLD_KEY) : null;
+    const litKeys = overworldLit != null ? litGrowthKeys(overworldLit.terrainFeatures, lightsFor(litRegistry, OVERWORLD_KEY)) : [];
     let farmSummary = null;
     for (const [key, loc] of session.locations) {
       const result = loc.dayUpdate?.(w.day);
       if (key === 'Farm') farmSummary = result ?? null;
     }
+    // Milestone 9: the lit-field bonus day (one extra growth day for every lit, growing crop) and
+    // the Greenhouse beds' double-speed, season-proof advance.
+    if (litKeys.length > 0 && overworldLit != null) applyLitGrowth(overworldLit.terrainFeatures, litKeys);
+    if (w.stations != null) greenhouseAdvanceDay(w.stations, CROP_DATA);
 
     // 7. The rain re-wet sweep (Game1.cs L8467-8489): an outdoor location that is raining waters its
     //    soil for free — every HoeDirt whose state is not hidden (2) goes to watered (1). The PetBowl

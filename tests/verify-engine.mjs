@@ -3078,6 +3078,161 @@ check('Day-1 beat 1: Vance waits at the Crash Site beside the spawn, then return
   }
 });
 
+check('Milestone 9: Clinic cot and Greenhouse bed work through tryInteract, the outpost bunk wakes at the cabin, and low stamina warns once', () => {
+  const canvas = makeCanvas({ parentWidth: 2560, parentHeight: 1440 });
+  const savedGetElementById = doc.getElementById;
+  const savedDocumentElement = doc.documentElement;
+  doc.getElementById = (id) => (id === 'game' ? canvas : null);
+  doc.documentElement = { setAttribute() {}, dataset: {} };
+  try {
+    const game = mainModule.startGame({ canvas });
+    const engine = game.engine;
+    const { player, session } = game;
+    engine.stop();
+    own(engine);
+    engine.start();
+    keys.down('Enter');
+    keys.up('Enter');
+    drive(engine, 2);
+    assert.equal(game.state.screen, 'playing');
+    // 1. The Clinic cot (10,2), faced from (10,3): clears exhaustion and refills stamina, once.
+    session.dispatch({ type: 'WARP_LOCATION', key: 'Clinic', x: 10, y: 3, facing: 0 });
+    drive(engine, 1);
+    player.stamina = 12;
+    player.exhausted = true;
+    keys.down('KeyX');
+    drive(engine, 1);
+    keys.up('KeyX');
+    drive(engine, 1);
+    assert.equal(player.stamina, player.maxStamina, 'the Clinic cot refills stamina');
+    assert.equal(player.exhausted, false, 'the Clinic cot clears exhaustion');
+    assert.equal(session.state.stations.clinicDay, session.state.daysPlayed, 'the cot latches for the day');
+    const healthCap = player.health;
+    keys.down('KeyX');
+    drive(engine, 1);
+    keys.up('KeyX');
+    drive(engine, 1);
+    assert.equal(player.health, healthCap, 'a second use on the same day is refused');
+    // 2. Greenhouse bed 0 (3,4), faced from (3,5): plant the held turnip seeds, grow 2 growth-days a
+    //    day (two ADVANCE_DAY rolls mature the 4-day turnip), then harvest the Turnip.
+    player.grantStarterChestGear();
+    player.selectSlot(2);
+    const seedsBefore = player.items.items[2].stack;
+    session.dispatch({ type: 'WARP_LOCATION', key: 'Greenhouse', x: 3, y: 5, facing: 0 });
+    drive(engine, 1);
+    keys.down('KeyX');
+    drive(engine, 1);
+    keys.up('KeyX');
+    drive(engine, 2);
+    assert.deepEqual(session.state.stations.greenhouse[0], { seed: '951', growth: 0 }, 'the held turnip seeds go into the bed');
+    assert.equal(player.items.items[2].stack, seedsBefore - 1, 'one seed packet was consumed');
+    session.dispatch({ type: 'ADVANCE_DAY' });
+    assert.equal(session.state.stations.greenhouse[0].growth, 2, 'the bed banks 2 growth-days per day');
+    session.dispatch({ type: 'ADVANCE_DAY' });
+    assert.equal(session.state.stations.greenhouse[0].growth, 4, 'the turnip matures in two greenhouse days');
+    session.dispatch({ type: 'WARP_LOCATION', key: 'Greenhouse', x: 3, y: 5, facing: 0 });
+    drive(engine, 1);
+    keys.down('KeyX');
+    drive(engine, 1);
+    keys.up('KeyX');
+    drive(engine, 2);
+    assert.equal(session.state.stations.greenhouse[0], null, 'the mature bed is harvested and cleared');
+    assert.ok(player.items.items.some((s) => s?.qualifiedItemId === '(O)950'), 'the Greenhouse harvest lands a Turnip');
+    // 3. The outpost bunk (8,2), faced from (8,3): sleeps to the cabin landing (79,13), not the porch.
+    assert.equal(session.state.daysPlayed, 3);
+    session.dispatch({ type: 'WARP_LOCATION', key: 'CabinTwo', x: 8, y: 3, facing: 0 });
+    drive(engine, 2);
+    keys.down('KeyX');
+    drive(engine, 1);
+    keys.up('KeyX');
+    drive(engine, 2);
+    assert.equal(game.state.sleeping, true, 'the outpost bunk starts a sleep');
+    drive(engine, 120);
+    assert.equal(session.activeLocationKey, 'Overworld', 'the outpost sleep wakes on the Overworld');
+    assert.equal(session.state.daysPlayed, 4);
+    assert.deepEqual({ x: player.tilePoint.x, y: player.tilePoint.y }, { x: 79, y: 13 }, 'waking at the second cabin landing (cabinTwoLanding)');
+    // 4. Low-stamina warning: under 20% fires once; re-arms only after stamina recovers to 40%.
+    game.state.lowStaminaTold = false;
+    game.state.toast = '';
+    game.state.toastLife = 0;
+    player.stamina = 15;
+    drive(engine, 1);
+    assert.ok(game.state.toast.includes('running on empty'), `low-stamina toast expected, got "${game.state.toast}"`);
+    game.state.toast = '';
+    game.state.toastLife = 0;
+    drive(engine, 1);
+    assert.equal(game.state.toast, '', 'the warning does not repeat every tick');
+    player.stamina = 60;
+    drive(engine, 1);
+    assert.equal(game.state.lowStaminaTold, false, 'stamina >= 40% re-arms the warning');
+    player.stamina = 10;
+    drive(engine, 1);
+    assert.ok(game.state.toast.includes('running on empty'), 'the re-armed warning fires again');
+  } finally {
+    keys.up('KeyX');
+    doc.getElementById = savedGetElementById;
+    doc.documentElement = savedDocumentElement;
+  }
+});
+
+check('Milestone 9: townsfolk walk their commute routes on the Overworld at noon and between the 17:30 and 18:00 bells', () => {
+  const canvas = makeCanvas({ parentWidth: 2560, parentHeight: 1440 });
+  const savedGetElementById = doc.getElementById;
+  const savedDocumentElement = doc.documentElement;
+  doc.getElementById = (id) => (id === 'game' ? canvas : null);
+  doc.documentElement = { setAttribute() {}, dataset: {} };
+  try {
+    const game = mainModule.startGame({ canvas });
+    const engine = game.engine;
+    const { session } = game;
+    engine.stop();
+    own(engine);
+    engine.start();
+    keys.down('Enter');
+    keys.up('Enter');
+    drive(engine, 2);
+    const actorOf = (id) => {
+      for (const [key, loc] of session.locations) {
+        for (const c of loc.characters ?? []) {
+          if (c?.isNpc === true && c.npcId === id) {
+            return { key, x: c.position.x, y: c.position.y, tilePoint: c.tilePoint };
+          }
+        }
+      }
+      return null;
+    };
+    game.world.clock = 725; // 12:05 — Clara is walking the loop lane from the Apothecary to her post
+    drive(engine, 1);
+    const noon = actorOf('clara');
+    assert.equal(noon.key, 'Overworld', 'Clara walks the Overworld at noon');
+    assert.ok(noon.x > 77 * 64 && noon.x < 85 * 64, `Clara is mid-route, x=${noon.x}`);
+    assert.equal(noon.y, 50 * 64, 'on the loop lane row (50)');
+    assert.deepEqual(noon.tilePoint, { x: Math.round(noon.x / 64), y: 50 }, 'tilePoint stays integer-aligned');
+    assert.equal(actorOf('gideon').key, 'Overworld', 'Gideon walks at noon too');
+    game.world.clock = 750; // 12:30 — at the errand anchor
+    drive(engine, 1);
+    const post = actorOf('clara');
+    assert.equal(post.key, 'Overworld');
+    assert.deepEqual({ x: post.x / 64, y: post.y / 64 }, { x: 77, y: 50 }, 'Clara reaches her errand tile');
+    game.world.clock = 1070; // 17:50 — walking home before the curfew
+    drive(engine, 1);
+    const home = actorOf('clara');
+    assert.equal(home.key, 'Overworld', 'Clara is on the road home at 17:50');
+    assert.ok(home.x > 77 * 64 && home.x < 85 * 64, `Clara is between the errand tile and the landing, x=${home.x}`);
+    assert.equal(home.y, 50 * 64);
+    game.world.clock = 1080; // 18:00 — indoors, nobody on the street
+    drive(engine, 1);
+    const indoors = actorOf('clara');
+    assert.equal(indoors.key, 'Apothecary', 'Clara is indoors at the curfew');
+    assert.deepEqual(indoors.tilePoint, { x: 7, y: 5 });
+    assert.equal(actorOf('gideon').key, 'Forge', 'Gideon is indoors at the curfew too');
+    assert.equal(actorOf('marge').key, 'Diner');
+  } finally {
+    doc.getElementById = savedGetElementById;
+    doc.documentElement = savedDocumentElement;
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Report
 // ---------------------------------------------------------------------------

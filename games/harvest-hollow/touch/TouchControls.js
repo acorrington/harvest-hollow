@@ -9,6 +9,8 @@
  *
  * Architecture rules baked in from the consult:
  *
+ *   - The top-right row is MAP / Pause / Save / Craft (Milestone 9: MAP opens the road map; mute
+ *     lives in the pause menu's Mute row, keeping the 2x2 footprint on narrow portrait screens).
  *   - Every button reports into the {@link touchInput} state machine as a REAL virtual key code
  *     (joystick -> KeyW/A/S/D + ShiftLeft, Tool -> Space), so the engine's action names, the
  *     shell's CODE_TO_ACTION rebinds and the merged input view all work unchanged. Nothing here
@@ -197,10 +199,13 @@ export function createTouchControls({ touchInput, actions = {}, readHotbar, read
     return button;
   }
 
+  // Milestone 9: the top row's MUTE seat goes to MAP (the road map overlay) — mute stays one tap
+  // away in the pause menu's Mute row, and the row keeps its four-button 2x2 footprint on narrow
+  // portrait screens.
+  makeTopButton('MAP', () => actions.map?.());
   const pauseButton = makeTopButton('II', () => actions.pause?.());
   const saveButton = makeTopButton('SAVE', () => actions.save?.());
   const craftButton = makeTopButton('CRAFT', () => actions.craft?.());
-  const muteButton = makeTopButton('MUTE', () => actions.muteToggle?.());
 
   /** Right cluster, top to bottom: Lantern (ring), Interact, Tool. */
   const cluster = document.createElement('div');
@@ -578,9 +583,9 @@ export function createTouchControls({ touchInput, actions = {}, readHotbar, read
     if (on !== true) suspend();
   }
 
-  function setMuted(muted) {
-    muteButton.textContent = muted === true ? 'SOUND' : 'MUTE';
-  }
+  // Mute's MUTE/SOUND toggle label lives on the pause menu now (Milestone 9: the top row carries
+  // MAP instead); this stays as a harmless no-op so the shell's existing call site keeps working.
+  function setMuted(_muted) {}
 
   // Focus loss and tab-hiding drop state regardless of what the engine does with its pause.
   /** @type {(() => void)|null} The visibilitychange handler, kept so destroy() can remove it. */

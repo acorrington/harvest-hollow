@@ -786,14 +786,18 @@ check('finale plan: the brazier r7.5 covers two guardians; all three stand >5 ti
 // 7. Serializer v5 (the GameSession seams — validate -> deserialize -> emit)
 // ===========================================================================
 
-check('serializer: SAVE_GAME_VERSION is 6 and a fresh export carries the v5 bags', () => {
-  assert.equal(SAVE_GAME_VERSION, 6);
+check('serializer: SAVE_GAME_VERSION is 7 (M9) and a fresh export carries the v5 bags plus the v7 stations bag', () => {
+  // M8 bumped the schema to 6; M9 bumped it to 7 with the stations bag (state.stations).
+  assert.equal(SAVE_GAME_VERSION, 7);
   assert.equal(SAVE_GAME_TAG, 'harvest-hollow');
   const snap = makeSession().exportSnapshot();
-  assert.equal(snap.version, 6);
+  assert.equal(snap.version, 7);
   assert.equal(snap.game, SAVE_GAME_TAG);
   assert.deepEqual(snap.state.beacons, { homestead: false, woods: false, mine: false });
   assert.deepEqual(snap.state.progression, createProgressionState());
+  assert.deepEqual(snap.state.stations, {
+    discovered: [], greenhouse: [null, null, null, null], clinicDay: -1, colonyDay: -1, churchReads: 0, cabinCacheClaimed: false,
+  });
 });
 
 check('serializer: mutate -> export -> import round-trips the beacon and progression bags', () => {

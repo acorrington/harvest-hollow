@@ -69,6 +69,8 @@ import {
   OVERWORLD_MOON_BLOOM_FORAGE_SPOTS, OVERWORLD_GHOST_CAP_FORAGE_SPOTS, OVERWORLD_DEEP_GHOST_CAP_FORAGE_SPOTS,
   isHighwayExitTile, overworldRegionAt, gladeBorderTiles, legacyToOverworldTile,
 } from '../../../js/world/overworld.js';
+// Milestone 9: the five carved signposts at the valley's forks (tile + direction line, one table).
+import { SIGNPOSTS } from '../../../js/world/hollowMap.js';
 
 /**
  * @typedef {Object} HollowPropSpec
@@ -997,6 +999,13 @@ function addLandmarks(loc) {
     kind: 'lakeShore',
     message: 'The lake\'s east shore. The water is very still, and the far bank is only pines.',
   });
+
+  // Milestone 9: the five carved signposts at the valley's forks (hollowMap.SIGNPOSTS): a solid
+  // post prop plus the direction line the farmer reads with USE / X.
+  for (const post of SIGNPOSTS) {
+    loc.addProp({ kind: 'signpost', tx: post.x, ty: post.y, solid: true });
+    loc.addInteractable(post.x, post.y, { kind: 'signpost', message: post.text });
+  }
 }
 
 /**
@@ -1573,6 +1582,28 @@ export function buildHollowWorld({ highwayOpen = false, woodsLit = false } = {})
       { kind: 'table', tx: 12, ty: 7, solid: true, message: 'A bench of finished sacks, stencilled with a name that has faded.' },
     ],
   });
+
+  // Milestone 9: the seven interior stations — one verb per new building, each replacing the
+  // inspect stub on its prop tile with a 'station' interactable the shell's tryInteract runs.
+  const station = (loc, tx, ty, info) => loc.addInteractable(tx, ty, { kind: 'station', message: '', ...info });
+  // Greenhouse: the four lower-row planters are the working beds (plant a held seed; season-proof,
+  // double-speed; harvest at the night gate).
+  station(greenhouse, 3, 4, { station: 'greenhousePlot', plot: 0 });
+  station(greenhouse, 5, 4, { station: 'greenhousePlot', plot: 1 });
+  station(greenhouse, 9, 4, { station: 'greenhousePlot', plot: 2 });
+  station(greenhouse, 11, 4, { station: 'greenhousePlot', plot: 3 });
+  // Old Mill: the millstone, workbench, grain cupboard and sacks each press one recipe.
+  station(oldMill, 8, 3, { station: 'mill', recipe: 'turnipOil' });
+  station(oldMill, 3, 3, { station: 'mill', recipe: 'squashStew' });
+  station(oldMill, 12, 3, { station: 'mill', recipe: 'wickOil' });
+  station(oldMill, 2, 6, { station: 'mill', recipe: 'amberOil' });
+  // Colony House hearth (once-a-day meal), Clinic cot (once-a-day recovery), Church ledger
+  // (lore leaves), first cabin's cupboard (one-time cache), second cabin's bunk (outpost sleep).
+  station(colonyHouse, 12, 5, { station: 'colonyHearth' });
+  station(clinic, 10, 2, { station: 'clinicCot' });
+  station(church, 11, 3, { station: 'churchLedger' });
+  station(cabinOne, 9, 6, { station: 'cabinCache' });
+  station(cabinTwo, 8, 2, { station: 'cabinOutpost' });
 
   const locations = new Map([
     [OVERWORLD_KEY, overworld],

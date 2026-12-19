@@ -78,3 +78,31 @@ export function rollMonsterDrops(monster, rng) {
   }
   return drops;
 }
+
+/**
+ * Milestone 9: the danger band (in tiles) inside which each archetype shows its threat telegraph
+ * — a visual proximity cue for the shell's `monsters` system and `paintMonsterArt`. The numbers
+ * are demo choices (Q-165): roughly each archetype's strike reach plus a small margin.
+ * @type {Readonly<Record<string, number>>}
+ */
+export const TELEGRAPH_RANGE_TILES = Object.freeze({
+  blightCrawler: 1.8,
+  wispLure: 2.9, // the lure's lungeRangeTiles (2.5) + 0.4
+  hollowed: 3.0, // the standoff radius
+  deepDweller: 2.2,
+  slime: 1.6,
+});
+
+/**
+ * The threat telegraph strength (0..1) at a farmer distance: 1 at contact, easing down to 0.5 at
+ * the edge of the archetype's danger band, and 0 outside it (the painter draws the warning when
+ * the value is >= 0.5). Pure; the shell's `monsters` system tags each live monster with this.
+ * @param {string} archetype @param {number} distanceTiles farmer distance in tiles
+ * @returns {number} 0..1
+ */
+export function telegraphFor(archetype, distanceTiles) {
+  const range = TELEGRAPH_RANGE_TILES[archetype] ?? TELEGRAPH_RANGE_TILES.slime;
+  if (!Number.isFinite(distanceTiles)) return 0;
+  if (distanceTiles > range) return 0;
+  return Math.max(0.5, 1 - Math.max(0, distanceTiles) / (range * 2));
+}

@@ -97,6 +97,10 @@ import { legacyProgressionState, BEATS_DONE } from '../../../js/progression/holl
 // Milestone 8 (v6): the unified overworld — the migration helper and the location key.
 import { OVERWORLD_KEY } from '../../../js/world/overworld.js';
 import { migrateV5ToV6 } from '../../../js/world/overworldMigration.js';
+// Milestone 9 (v7): the Hollow's station state bag (discovered map markers, greenhouse beds,
+// station latches, church ledger cursor, cabin cache) and the v6 -> v7 migration.
+import { sanitizeStations } from '../../../js/world/hollowStations.js';
+import { migrateV6ToV7 } from '../../../js/world/saveMigration.js';
 
 /** Payload format tag — `validate` rejects anything else. */
 export const SAVE_GAME_TAG = 'harvest-hollow';
@@ -136,8 +140,12 @@ export const SAVE_GAME_TAG = 'harvest-hollow';
  * — see the shape note above: the `beacons` and `progression` state keys are new; v1-v4 payloads
  * lack both and migrate to fresh beacons and the CLOSED progression shape (Q-5 — never hijack an
  * old save into the tutorial). The load invariant `endlessMode ⇒ gameWon` is enforced in
- * {@link deserialize} (a corrupt payload can never land a save in endless mode without the win). */
-export const SAVE_GAME_VERSION = 6;
+ * {@link deserialize} (a corrupt payload can never land a save in endless mode without the win).
+ * v7: Milestone 9's stations bump — one new state key, `state.stations` (discovered map markers,
+ * the Greenhouse's four beds, the per-day Clinic / Colony House latches, the Church ledger cursor,
+ * the first cabin's cache). {@link migrateV6ToV7} (js/world/saveMigration.js) stamps version 7 and
+ * fills a fresh stations bag when missing; pre-v7 payloads otherwise load unchanged. */
+export const SAVE_GAME_VERSION = 7;
 /** The four forge-upgradeable hotbar slots — mirrors ShopOverlay.js L48 `UPGRADE_SLOTS`. The
  * serializer is a headless leaf module, so the list is duplicated rather than imported from
  * render/; the forge queue can only ever hold one of these (a corrupt slot queues nothing). */
@@ -700,6 +708,8 @@ function serialize(session) {
           ? state.progression.foragedToday.filter((m) => typeof m === 'string')
           : [],
       },
+      // Milestone 9 (v7): the stations bag — always written in its sanitized shape.
+      stations: sanitizeStations(state.stations),
     },
     farmer: farmer != null
       ? {
@@ -835,7 +845,12 @@ function deserialize(session, payload) {
   // walk below then reads the migrated payload, so v1-v5 saves load exactly like natives. Keep
   // the original version around (`originalVersion`) in case a later migration step needs it.
   const originalVersion = payload.version;
-  payload = Number.isInteger(originalVersion) && originalVersion < SAVE_GAME_VERSION ? migrateV5ToV6(payload) : payload;
+  // Milestone 9: the chain is explicit and one step per version (never run the v5 translator on a
+  // payload that is already v6): < 6 translates legacy zones onto 'Overworld', < 7 adds stations.
+  if (Number.isInteger(originalVersion)) {
+    if (originalVersion < 6) payload = migrateV5ToV6(payload);
+    if (originalVersion < 7) payload = migrateV6ToV7(payload);
+  }
   const state = session.state;
   const savedState = payload.state ?? {};
   const savedFarmer = payload.farmer ?? null;
@@ -990,6 +1005,12 @@ function deserialize(session, payload) {
   } else {
     state.progression = legacyProgressionState();
   }
+
+  // --- stations (Milestone 9, v7) ------------------------------------------
+  // A pre-v7 payload carries no `stations` key (the migration above seeds a fresh one): the live
+  // bag is REPLACED with the sanitized saved shape — or a fresh bag when absent — never left
+  // alone, so a cross-run load cannot leak the previous run's discoveries or beds.
+  state.stations = sanitizeStations(savedState.stations);
 
   // --- mine shaft cache + statics ----------------------------------------
   // The shaft instances are caches: clear them (the same block ADVANCE_DAY

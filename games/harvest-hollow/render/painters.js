@@ -159,6 +159,18 @@ function paintMonsterArt(ctx, monster, atlases = null) {
     ctx.fillRect(-8, -22, 16, 3);
     ctx.fillStyle = COLORS.healthBar;
     ctx.fillRect(-8, -22, Math.round(16 * frac), 3);
+    // Milestone 9: the threat telegraph (a pulsing warning tick above the bar and a floor ring)
+    // when the shell has tagged this monster as within striking distance of the farmer.
+    const spriteTelegraph = typeof monster.threatTelegraph === 'number' ? monster.threatTelegraph : 0;
+    if (spriteTelegraph >= 0.5) {
+      const pulse = 0.5 + 0.5 * Math.sin(((monster.position?.x ?? 0) + (monster.position?.y ?? 0)) * 0.05);
+      ctx.fillStyle = pulse > 0.5 ? 'rgba(255,110,70,0.88)' : 'rgba(255,160,96,0.6)';
+      ctx.fillRect(-1, -33, 2, 5);
+      ctx.fillRect(-1, -27, 2, 2);
+      ctx.fillRect(-10, 1, 20, 2);
+      ctx.fillRect(-11, -1, 2, 2);
+      ctx.fillRect(9, -1, 2, 2);
+    }
     ctx.restore();
     return;
   }
@@ -242,6 +254,19 @@ function paintMonsterArt(ctx, monster, atlases = null) {
   ctx.fillRect(-8, barTop, 16, 3);
   ctx.fillStyle = barFill;
   ctx.fillRect(-8, barTop, Math.round(16 * frac), 3);
+
+  // Milestone 9: the threat telegraph (a pulsing warning tick above the bar and a floor ring)
+  // when the shell has tagged this monster as within striking distance of the farmer.
+  const telegraph = typeof monster.threatTelegraph === 'number' ? monster.threatTelegraph : 0;
+  if (telegraph >= 0.5) {
+    const pulse = 0.5 + 0.5 * Math.sin(((monster.position?.x ?? 0) + (monster.position?.y ?? 0)) * 0.05);
+    ctx.fillStyle = pulse > 0.5 ? 'rgba(255,110,70,0.88)' : 'rgba(255,160,96,0.6)';
+    ctx.fillRect(-1, barTop - 11, 2, 5);
+    ctx.fillRect(-1, barTop - 5, 2, 2);
+    ctx.fillRect(-10, 1, 20, 2);
+    ctx.fillRect(-11, -1, 2, 2);
+    ctx.fillRect(9, -1, 2, 2);
+  }
 
   ctx.restore();
 }
@@ -466,6 +491,18 @@ function paintProp(ctx, prop, atlases = null) {
     ctx.fillRect(x + 13, y + 10, 4, 4);
     ctx.fillStyle = 'rgba(255,255,255,0.10)';
     ctx.fillRect(x - 2, y + 2, 20, 1);
+  } else if (prop.kind === 'signpost') {
+    // Milestone 9: a carved timber signpost — post and two boards pointing opposite ways.
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.fillRect(x + 4, y + 14, 8, 2);
+    ctx.fillStyle = '#5a3f28';
+    ctx.fillRect(x + 7, y + 3, 2, 12);
+    ctx.fillStyle = '#8a643c';
+    ctx.fillRect(x + 2, y + 2, 11, 3);
+    ctx.fillRect(x + 3, y + 6, 10, 3);
+    ctx.fillStyle = '#c9a36a';
+    ctx.fillRect(x + 11, y + 2, 3, 1);
+    ctx.fillRect(x + 4, y + 7, 2, 1);
   } else if (prop.kind === 'lamp') {
     // A wrought-iron lamp post with a warm glass lantern (the town streetlamp and the Old Mill
     // yard lamp): foot, post, capped housing and lit panes.

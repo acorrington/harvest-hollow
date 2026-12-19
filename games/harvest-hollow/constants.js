@@ -174,6 +174,32 @@ const CROP_DATA = Object.freeze({
     // (19:30). Uprooting stays always-allowed — the gate is on HARVEST only (Q-2).
     nightHarvestOnly: true,
   }),
+  // Milestone 9: the two survival-coupled crops (Q-165). Wick-Reed is the fuel crop — 2 harvests
+  // press into 2 Lantern Oil at the Old Mill (2 days); Ember-Beet is the mine-dive stamina ration
+  // (+45 stamina / +10 health, 3 days) and its 50g/80g pricing leaves Golden Squash the top cash
+  // crop at 12g/day. Both are all-season like the M5 band and keyed by their seed ids 966 / 968.
+  966: Object.freeze({
+    name: 'Wick-Reed',
+    daysInPhase: [1, 1], // two watered days — the quick fuel crop
+    seasons: ['spring', 'summer', 'fall', 'winter'],
+    harvestItemId: 967,
+    harvestName: 'Wick-Reed',
+    price: 45,
+    experience: 6,
+    harvestMethod: 'grab',
+    isRaised: false,
+  }),
+  968: Object.freeze({
+    name: 'Ember-Beet',
+    daysInPhase: [1, 1, 1], // three watered days — the stamina ration for deeper mine runs
+    seasons: ['spring', 'summer', 'fall', 'winter'],
+    harvestItemId: 969,
+    harvestName: 'Ember-Beet',
+    price: 80,
+    experience: 12,
+    harvestMethod: 'grab',
+    isRaised: false,
+  }),
 });
 
 // `Crop.tryGetData` reads the static table exactly where the source reads its loaded asset, so this is
@@ -393,7 +419,8 @@ const COLORS = Object.freeze({
 /** Hotkey codes handled outside the polling path (they must work while paused). */
 // Every code handled in the hotkey switch below must appear here: the listener early-returns on codes
 // that are absent, so a case without an entry here is dead code (this once silently ate `KeyP`).
-const HOTKEY_CODES = ['Escape', 'KeyP', 'F2', 'F3', 'F4', 'F5', 'F6', 'F8', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Minus', 'Equal', 'Digit0', 'Backquote', 'KeyR', 'KeyB', 'KeyT', 'KeyM', 'KeyF', 'KeyG', 'KeyH', 'KeyO'];
+// Milestone 9: 'Tab' toggles Vance's road map (guarded so it only opens from live play).
+const HOTKEY_CODES = ['Escape', 'KeyP', 'Tab', 'F2', 'F3', 'F4', 'F5', 'F6', 'F8', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Minus', 'Equal', 'Digit0', 'Backquote', 'KeyR', 'KeyB', 'KeyT', 'KeyM', 'KeyF', 'KeyG', 'KeyH', 'KeyO'];
 
 /** Movement + tool codes, polled through `InputManager`'s action bindings. */
 const POLLED_CODES = [

@@ -117,6 +117,16 @@ export const ITEM_MOON_BLOOM_SEEDS = '(O)964';
 /** Ghost-cap — the Deep Woods night forage: not sowable, edible, and Clara pays well for it. */
 export const ITEM_GHOST_CAP = '(O)965';
 
+// --- the Milestone-9 content band: survival-coupled crops (demo choices, Q-165) -----------------
+/** Wick-reed seeds — the 2-day fuel crop's sowing item (CROP_DATA key 966); Clara sells them. */
+export const ITEM_WICK_REED_SEEDS = '(O)966';
+/** Wick-reed — the fuel crop's harvest; 2 press into 2 lantern oil at the Old Mill. */
+export const ITEM_WICK_REED = '(O)967';
+/** Ember-beet seeds — the 3-day stamina crop's sowing item (CROP_DATA key 968); Clara sells them. */
+export const ITEM_EMBER_BEET_SEEDS = '(O)968';
+/** Ember-beet — the hearty harvest: +45 stamina / +10 health, the mine-dive ration. */
+export const ITEM_EMBER_BEET = '(O)969';
+
 // ---------------------------------------------------------------------------
 // Routine boundaries (absolute minutes — the day runs 360..1560)
 // ---------------------------------------------------------------------------
@@ -162,6 +172,9 @@ const GIDEON = Object.freeze({
     errand: Object.freeze({ location: OVERWORLD_KEY, tile: Object.freeze({ x: CROSSROADS_ORIGIN.x + 15, y: CROSSROADS_ORIGIN.y + 15 }) }), // legacy Crossroads (15,15)
     indoor: Object.freeze({ location: 'Forge', tile: Object.freeze({ x: 7, y: 5 }) }),
   }),
+  // Milestone 9: the noon walk to his errand post (Forge landing -> errand tile corner list; the
+  // evening walk home is the same line reversed and ends at the door before the 18:00 curfew).
+  commuteRoute: Object.freeze([[60, 49], [60, 50], [67, 50], [67, 53]]),
   dialogue: Object.freeze({
     firstMeeting: Object.freeze([
       'Gideon sizes you up. "New blood, huh. The forge\'s open if you\'ve got ore worth my time."',
@@ -247,6 +260,12 @@ const CLARA = Object.freeze({
     errand: Object.freeze({ location: OVERWORLD_KEY, tile: Object.freeze({ x: CROSSROADS_ORIGIN.x + 25, y: CROSSROADS_ORIGIN.y + 12 }) }), // legacy Crossroads (25,12)
     indoor: Object.freeze({ location: 'Apothecary', tile: Object.freeze({ x: 7, y: 5 }) }),
   }),
+  // Milestone 9: one daytime stop inside a new interior — Clara tends the Greenhouse beds from
+  // 9:00 to 10:30 (minutes 540..630); and her noon commute along the loop lane.
+  stops: Object.freeze([
+    Object.freeze({ id: 'greenhouse', start: 540, end: 630, location: 'Greenhouse', tile: Object.freeze({ x: 7, y: 5 }) }),
+  ]),
+  commuteRoute: Object.freeze([[85, 49], [85, 50], [77, 50]]),
   dialogue: Object.freeze({
     firstMeeting: Object.freeze([
       'Clara looks up from her jars. "You\'re the new farmer. I\'ve got seeds, tonics, and a press that\'ll trade them for oil."',
@@ -278,6 +297,11 @@ const CLARA = Object.freeze({
       [ITEM_SUN_FLAX_SEEDS]: 40,
       [ITEM_AMBER_SEEDS]: 70,
       [ITEM_MOON_BLOOM_SEEDS]: 200,
+      // Milestone 9: the survival-coupled seed packs (Wick-Reed 35g -> 45g produce over 2 days = 5g/day
+      // sale profit but 2 -> 2 lantern oil at the Mill; Ember-Beet 50g -> 80g over 3 days = 10g/day,
+      // the stamina ration — both below Golden Squash's 12g/day cash niche, Q-165).
+      [ITEM_WICK_REED_SEEDS]: 35,
+      [ITEM_EMBER_BEET_SEEDS]: 50,
       [ITEM_LANTERN_OIL]: 75,
       [ITEM_AMBER_OIL]: 120,
       [ITEM_DUSK_TONIC]: 100,
@@ -291,6 +315,9 @@ const CLARA = Object.freeze({
       [ITEM_SUN_FLAX]: 60,
       [ITEM_AMBER]: 100,
       [ITEM_GHOST_CAP]: 90,
+      // Milestone 9: the survival-coupled harvests (same prices as their itemCatalog rows).
+      [ITEM_WICK_REED]: 45,
+      [ITEM_EMBER_BEET]: 80,
       [ITEM_WOOD]: 8,
       [ITEM_STONE]: 15,
     }),
@@ -356,6 +383,12 @@ const VANCE = Object.freeze({
     errand: Object.freeze({ location: OVERWORLD_KEY, tile: Object.freeze({ x: CROSSROADS_ORIGIN.x + 20, y: CROSSROADS_ORIGIN.y + 10 }) }), // legacy Crossroads (20,10)
     indoor: Object.freeze({ location: 'Watchtower', tile: Object.freeze({ x: 6, y: 5 }) }),
   }),
+  // Milestone 9: Vance looks in on the Clinic from 9:30 to 10:30 (minutes 570..630) and walks
+  // the avenue to his noon post (Watchtower landing -> stub -> street -> avenue -> errand tile).
+  stops: Object.freeze([
+    Object.freeze({ id: 'clinic', start: 570, end: 630, location: 'Clinic', tile: Object.freeze({ x: 7, y: 5 }) }),
+  ]),
+  commuteRoute: Object.freeze([[85, 58], [85, 56], [85, 54], [72, 54], [72, 48]]),
   dialogue: Object.freeze({
     firstMeeting: Object.freeze([
       'Vance rests a hand on his lantern. "Watchman. I count what comes out of the dark. You count your beacons — we should talk."',
@@ -409,6 +442,8 @@ const MARGE = Object.freeze({
     errand: Object.freeze({ location: OVERWORLD_KEY, tile: Object.freeze({ x: CROSSROADS_ORIGIN.x + 12, y: CROSSROADS_ORIGIN.y + 18 }) }), // legacy Crossroads (12,18)
     indoor: Object.freeze({ location: 'Diner', tile: Object.freeze({ x: 8, y: 5 }) }),
   }),
+  // Milestone 9: Marge's noon walk (Diner landing -> stub -> errand tile on the south side).
+  commuteRoute: Object.freeze([[61, 58], [61, 56], [64, 56]]),
   dialogue: Object.freeze({
     firstMeeting: Object.freeze([
       'Marge wipes the counter. "Fresh face! Good. Sit down, eat something, and stop letting that thing outside win."',

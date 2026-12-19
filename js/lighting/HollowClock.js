@@ -38,6 +38,18 @@ export const DAY_END_MINUTE = 26 * 60;
 export const AMBER_MINUTE = 16 * 60;
 /** The curfew bell — 18:00, minute 1080. Town doors lock; the HUD clock pulses red. */
 export const CURFEW_MINUTE = 18 * 60;
+/** The eve bell — 17:30, minute 1050. Milestone 9: the town closes up; the townsfolk walk home. */
+export const CURFEW_EVE_MINUTE = 17 * 60 + 30;
+
+/**
+ * Did the clock just cross the 17:30 eve bell? The shell rings the bell cue and warns once. A
+ * day-rollover jump (prev near midnight, minute back at dawn) never crosses upward from below 1050.
+ * @param {{ prevMinute: number, minute: number }} edge
+ * @returns {boolean}
+ */
+export function curfewEveEdge({ prevMinute, minute }) {
+  return prevMinute < CURFEW_EVE_MINUTE && minute >= CURFEW_EVE_MINUTE;
+}
 /** Nightfall — 19:30, minute 1170. The dark lands; lanterns auto-light. */
 export const NIGHTFALL_MINUTE = 19 * 60 + 30;
 /** Midnight — minute 1440. Milestone 4's `midnightSurge` threshold. */

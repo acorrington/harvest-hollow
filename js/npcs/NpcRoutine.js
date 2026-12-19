@@ -22,6 +22,15 @@
  * @module js/npcs/NpcRoutine
  */
 import { ROUTINE_STATES, INDOOR_START_MINUTE, DAY_END_MINUTE } from './townsfolkData.js';
+import { OVERWORLD_KEY } from '../world/overworld.js';
+
+/** Milestone 9: the commute windows — half-open [start, end) in absolute minutes. The noon walk
+ * (work -> errand) spans [705, 735); the evening walk home (errand -> indoor) spans [1050, 1080),
+ * starting at the 17:30 bell and ending exactly at the 18:00 curfew so nobody strolls after lock. */
+export const COMMUTE_WINDOWS = Object.freeze({
+  noon: Object.freeze({ start: 705, end: 735, to: 'errand' }),
+  evening: Object.freeze({ start: 1050, end: 1080, to: 'indoor' }),
+});
 
 /**
  * The routine state id at a minute — `'work'`, `'errand'` or `'indoor'`.
@@ -51,9 +60,82 @@ export function routineStateAt(minute) {
  *   where the NPC is — `location` the location key, `tile` the fixed anchor tile in it
  */
 export function routineAt(npc, minute) {
+  // Milestone 9: a daytime stop inside one of the new interiors (e.g. Clara tending the
+  // Greenhouse beds, Vance looking in on the Clinic) wins over the state anchor inside its window.
+  if (Array.isArray(npc.stops)) {
+    for (const stop of npc.stops) {
+      if (minute >= stop.start && minute < stop.end) {
+        return { state: 'stop', location: stop.location, tile: { x: stop.tile.x, y: stop.tile.y } };
+      }
+    }
+  }
   const state = routineStateAt(minute);
   const anchor = npc.routine[state];
   return { state, location: anchor.location, tile: { x: anchor.tile.x, y: anchor.tile.y } };
+}
+
+/**
+ * Position along a polyline route at distance `d` tiles from its start (fractional tile coords).
+ * @param {ReadonlyArray<ReadonlyArray<number>>} route [[x,y], ...] corners of orthogonal segments
+ * @param {number} d @returns {{ x: number, y: number }}
+ */
+function pointAlongRoute(route, d) {
+  let remaining = Math.max(0, d);
+  for (let i = 0; i + 1 < route.length; i++) {
+    const [ax, ay] = route[i];
+    const [bx, by] = route[i + 1];
+    const len = Math.abs(bx - ax) + Math.abs(by - ay);
+    if (len <= 0) continue;
+    if (remaining <= len) {
+      const t = remaining / len;
+      return { x: ax + (bx - ax) * t, y: ay + (by - ay) * t };
+    }
+    remaining -= len;
+  }
+  const last = route[route.length - 1];
+  return { x: last[0], y: last[1] };
+}
+
+/** Total tile length of a route. */
+function routeLength(route) {
+  let total = 0;
+  for (let i = 0; i + 1 < route.length; i++) {
+    total += Math.abs(route[i + 1][0] - route[i][0]) + Math.abs(route[i + 1][1] - route[i][1]);
+  }
+  return total;
+}
+
+/**
+ * Milestone 9: is the NPC walking between anchors right now? The noon walk (work -> errand, half-open
+ * [705, 735)) follows the NPC's `commuteRoute` (work landing -> errand tile) forward; the evening
+ * walk home (errand -> indoor, half-open [1050, 1080)) follows it back to the landing and arrives
+ * exactly at the 18:00 curfew. Returns null outside both windows.
+ * @param {object} npc a TOWNSFOLK entry with `commuteRoute`
+ * @param {number} minute @returns {{ location: string, state: 'commute', to: 'errand'|'indoor', tile: {x:number,y:number}, fx: number, fy: number }|null}
+ */
+export function commuteAt(npc, minute) {
+  const route = npc?.commuteRoute;
+  if (!Array.isArray(route) || route.length < 2) return null;
+  let active = null;
+  for (const w of Object.values(COMMUTE_WINDOWS)) {
+    if (minute >= w.start && minute < w.end) {
+      active = w;
+      break;
+    }
+  }
+  if (active == null) return null;
+  const total = routeLength(route);
+  const progress = (minute - active.start) / (active.end - active.start); // 0..1
+  const d = active.to === 'errand' ? progress * total : (1 - progress) * total;
+  const p = pointAlongRoute(route, d);
+  return {
+    location: OVERWORLD_KEY,
+    state: 'commute',
+    to: active.to,
+    tile: { x: Math.round(p.x), y: Math.round(p.y) },
+    fx: p.x,
+    fy: p.y,
+  };
 }
 
 /**

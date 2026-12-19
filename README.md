@@ -39,10 +39,12 @@ the game straight from the repository.
 | `F5` / `F6` | Quick save / quick load (plus autosave on sleep) |
 | `F3` | Performance overlay |
 | `-` `=` `0` | Zoom out / in / reset |
+| `Tab` | Vance's road map (toggles the parchment map overlay) |
 
 On phones and tablets a touch control strip appears automatically: a joystick docked in the
 lower-left that floats under your thumb anywhere on the left half of the screen, tool/lantern
-buttons on the right, a slot strip, and a DOM pause menu.
+buttons on the right, a slot strip, a top row with MAP / pause / save / craft (mute lives in the
+pause menu), and a DOM pause menu.
 
 ## Run it locally
 
@@ -54,8 +56,8 @@ ES modules need an HTTP origin, so `npm start` runs a 60-line static server
 (`scripts/serve.mjs`) — no install step, no bundler.
 
 ```bash
-npm test           # 1,132 headless checks across 24 verification suites
-npm run audit      # architecture + port-fidelity audit (139 files, 0 errors)
+npm test           # 1,159 headless checks across 25 verification suites
+npm run audit      # architecture + port-fidelity audit (145 files, 0 errors)
 ```
 
 ## Architecture
@@ -68,7 +70,7 @@ Three layers, with boundaries enforced by `npm run audit`:
 | [`js/`](js/) | Characters, locations, crops, terrain features, items, inventory, combat, persistence | Strictly **headless**: no DOM, canvas, or Web Audio. Runs under Node for the test suites. |
 | [`games/harvest-hollow/`](games/harvest-hollow/) | Shell, rendering, HUD, DOM overlays, touch controls, audio manager | The only place game content and presentation live. |
 
-- `tests/` holds the headless verification suites; `npm test` runs all 24.
+- `tests/` holds the headless verification suites; `npm test` runs all 25.
 - `docs/quirks.md` is the port's bug/quirks catalog: every deliberately preserved C# quirk
   is numbered (`Q-###`), cited by source line, and pinned by a test.
 - Type tests are answered **nominally** (rule 4): `feature.isHoeDirt`, `feature.isTree`,
@@ -84,6 +86,7 @@ Three layers, with boundaries enforced by `npm run audit`:
 | Hotfix | HUD hover readout reads terrain features by nominal tag — no more `isWatered` crash on grass/tree tiles |
 | M7 | Playable Everywhere: field-of-view policy in tiles, pinch-to-zoom, responsive title/HUD, settings (volume, mute, reduce motion, text size, reset zoom) |
 | M8 | Closer camera & Fromville-inspired unified 120×96 overworld (one `Overworld` location replacing Homestead/Crossroads/DeepWoods, NW→SE highway + Loop Warp, Mine Entrance Arch, landmarks, the east-woods Old Mill & millpond with its own lamp and lake trail, every building with a door enterable — 12 interiors, light culling, region-aware night raids), save format v6 with v5→v6 migration |
+| M9 | The Hollow Wakes: Vance's diegetic road map & discovery (Tab / touch MAP) + signposts; a gameplay verb for each of the seven new interiors (Greenhouse beds, Old Mill recipes, Colony House hearth, Clinic cot, Church ledger, cabin cache & outpost bunk); Wick-Reed & Ember-Beet crops; lit-field growth bonus; Days 2–5 beacon leads; threat telegraphs, low-stamina warning, mine tiers & pacing invariants; townsfolk stops, commute walks and the 17:30 eve bell; save format v7 (`state.stations`) with a v6→v7 migration |
 
 Each milestone is gated by an independent review pass (plan review, then diff review) before
 it is committed.
