@@ -2921,6 +2921,68 @@ check('entering the Diner keeps the farmer inside even when Down is held — no 
   }
 });
 
+check('HUD: an empty hand reads Empty hand, the objective wraps in full, and the porch chest fills the chip', () => {
+  const canvas = makeCanvas({ parentWidth: 390, parentHeight: 844 });
+  const savedGetElementById = doc.getElementById;
+  const savedDocumentElement = doc.documentElement;
+  doc.getElementById = (id) => (id === 'game' ? canvas : null);
+  doc.documentElement = { setAttribute() {}, dataset: {} };
+  try {
+    const game = mainModule.startGame({ canvas });
+    const engine = game.engine;
+    const { player, session } = game;
+    engine.stop();
+    own(engine);
+    engine.start();
+    keys.down('Enter');
+    keys.up('Enter');
+    drive(engine, 3);
+    const uiCtx = engine._bufferSurfaces.get('ui').ctx;
+    const frameTexts = () => {
+      uiCtx.calls.fillText.length = 0;
+      drive(engine, 1);
+      return uiCtx.calls.fillText.map((c) => String(c[0]));
+    };
+    // A fresh run is empty-handed: the hand chip must say so instead of repeating the stale 'Hoe'.
+    let texts = frameTexts();
+    assert.ok(
+      texts.includes('Empty hand'),
+      `a fresh run must read Empty hand, got chip ${texts.filter((t) => /Hoe|Empty/.test(t)).join(' / ')}`,
+    );
+    assert.equal(texts.includes('Hoe'), false, 'an empty hand must not print Hoe');
+    // The phone-width objective wraps onto a second line instead of ellipsizing: the two drawn
+    // lines add up to the full beat-1 instruction.
+    const objIdx = texts.findIndex((t) => t.startsWith('objective: '));
+    assert.ok(objIdx >= 0, 'the HUD must draw the objective line');
+    const firstLine = texts[objIdx];
+    assert.ok(!firstLine.includes('…'), 'the objective must wrap, not ellipsize');
+    const fullObjective = 'objective: The highway is down. Find Vance at the Crash Site - past the fallen tree.';
+    assert.equal(
+      `${firstLine} ${texts[objIdx + 1]}`.replace(/\s+/g, ' ').trim(),
+      fullObjective,
+      'the wrapped lines must spell out the whole objective',
+    );
+    assert.ok(firstLine.length < fullObjective.length, 'the objective really wrapped onto a second line');
+    // Open the porch chest (stand on the apron west of it, facing left): the gear lands and the
+    // chip flips from Empty hand to the held Hoe.
+    session.dispatch({ type: 'WARP_LOCATION', key: 'Overworld', x: 27, y: 14, facing: 3 });
+    drive(engine, 1);
+    keys.down('KeyX');
+    drive(engine, 1);
+    keys.up('KeyX');
+    drive(engine, 2);
+    assert.equal(session.state.progression.starterChestClaimed, true, 'the porch chest must grant the starter gear');
+    assert.equal(player.items.items[0]?.name, 'Hoe');
+    texts = frameTexts();
+    assert.ok(texts.includes('Hoe'), 'after the chest the hand chip names the held Hoe');
+    assert.equal(texts.includes('Empty hand'), false, 'the empty-hand chip is gone once the chest is open');
+  } finally {
+    keys.up('KeyX');
+    doc.getElementById = savedGetElementById;
+    doc.documentElement = savedDocumentElement;
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Report
 // ---------------------------------------------------------------------------

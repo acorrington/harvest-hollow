@@ -160,6 +160,19 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
       const barW = Math.min(128, panelW - 104);
       const countX = panelX + 10 + barW + 6;
 
+      // What the selected hotbar slot ACTUALLY holds. A fresh run boots empty-handed — the starter
+      // tools are the porch chest's loot — so the chip must not repeat the stale slot name ('hoe')
+      // the ported farmer carries before the chest: an empty slot reads "Empty hand" on a dim
+      // swatch, a tool reads its {@link TOOLS} name/colour, an item its own name.
+      const handIndex = player.currentToolIndex;
+      const handSlot = player.items?.items?.[handIndex] ?? null;
+      const handToolChip = handSlot instanceof Tool // audit-ignore-instanceof: host-side HUD rendering on the ported Tool class — tool swatch vs item letter, not cross-port coupling
+        ? (TOOLS[TOOL_ORDER[handIndex]] ?? { name: handSlot.name, color: '#5a4a2a' })
+        : null;
+      const handChip = handSlot == null
+        ? { name: 'Empty hand', color: 'rgba(255,255,255,0.10)' }
+        : (handToolChip ?? { name: handSlot.name ?? 'Item', color: '#5a4a2a' });
+
       if (compact) {
         // --- compact panel: stacked, numbers dropped, never wider than the corner it owns ---------
         const minuteC = world.clock;
@@ -170,7 +183,6 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
         } else if (minuteC >= AMBER_MINUTE) {
           clockColorC = '#e8a54a';
         }
-        const toolC = TOOLS[player.tool];
         const canC = player.wateringCan;
         const shownC = Math.max(0, player.stamina);
         const waterLeftC = canC?.waterLeft ?? 0;
@@ -217,11 +229,11 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
 
         ctx.fillStyle = 'rgba(255,255,255,0.08)';
         ctx.fillRect(barXC, 86 + offset, barWC, 18);
-        ctx.fillStyle = toolC.color;
+        ctx.fillStyle = handChip.color;
         ctx.fillRect(barXC + 2, 88 + offset, 14, 14);
-        ctx.fillStyle = '#efe6d8';
+        ctx.fillStyle = handSlot == null ? '#9c8f7d' : '#efe6d8';
         ctx.font = '12px ui-monospace, "Cascadia Mono", Consolas, monospace';
-        ctx.fillText(toolC.name, barXC + 20, 89 + offset);
+        ctx.fillText(handChip.name, barXC + 20, 89 + offset);
 
         drawBar(ctx, barXC, 110 + offset, 60, 6, clamp01(fuelC / 100), COLORS.lamp);
         // The bar IS the fuel readout at this width; a "lantern N%" label would run into SAFE.
@@ -290,15 +302,14 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
       ctx.font = '11px ui-monospace, "Cascadia Mono", Consolas, monospace';
       ctx.fillText(`${Math.round(player.health)}/${player.maxHealth}`, countX, 67 + offset);
 
-      // Tool chip, and the charge the hand is holding.
-      const tool = TOOLS[player.tool];
+      // Hand chip, and the charge the hand is holding.
       ctx.fillStyle = 'rgba(255,255,255,0.08)';
       ctx.fillRect(panelX + 10, 84 + offset, Math.min(152, panelW - 80), 20);
-      ctx.fillStyle = tool.color;
+      ctx.fillStyle = handChip.color;
       ctx.fillRect(panelX + 12, 86 + offset, 16, 16);
-      ctx.fillStyle = '#efe6d8';
+      ctx.fillStyle = handSlot == null ? '#9c8f7d' : '#efe6d8';
       ctx.font = '12px ui-monospace, "Cascadia Mono", Consolas, monospace';
-      ctx.fillText(tool.name, panelX + 34, 89 + offset);
+      ctx.fillText(handChip.name, panelX + 34, 89 + offset);
 
       // Five notches: `toolPower` can never pass five (`Farmer.toolPowerIncrease` stops there), and only the
       // first `upgradeLevel` of them are ever reachable, because the charge accumulator advances while
@@ -430,26 +441,54 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
       }
       // Milestone 6 (portrait verification): the beacon label is read BEFORE the objective line so
       // the objective can reserve its room — on a 390px phone the old unclipped line ran off the
-      // right edge (and under the beacon text). `fitText` ellipsizes to the reserved width; wide
-      // screens are untouched (the measure fits and the string passes through whole).
+      // right edge (and under the beacon text). The objective now WRAPS instead of ellipsizing:
+      // the first line leaves the beacon tracker its corner, and any overflow continues on
+      // full-width lines underneath (with `fitText` only as a safety net for an overlong word), so
+      // the whole instruction stays readable on a phone. Wide screens keep the single line.
       const beacon = typeof beaconTracker === 'function' ? beaconTracker() : null;
       const beaconLabel = beacon != null ? (beacon.near === true ? 'beacon: near' : `beacons ${beacon.total}`) : null;
+      const beaconW = beaconLabel != null ? ctx.measureText(beaconLabel).width + 20 : 0;
       const fitText = (text, maxW) => {
         if (ctx.measureText(text).width <= maxW) return text;
         let t = text;
         while (t.length > 1 && ctx.measureText(`${t}…`).width > maxW) t = t.slice(0, -1);
         return `${t}…`;
       };
+      const wrapText = (text, firstMaxW, restMaxW) => {
+        const words = String(text).split(' ');
+        const lines = [];
+        let line = '';
+        let maxW = Math.max(40, firstMaxW);
+        for (const word of words) {
+          const candidate = line === '' ? word : `${line} ${word}`;
+          if (line !== '' && ctx.measureText(candidate).width > maxW) {
+            lines.push(line);
+            line = word;
+            maxW = Math.max(40, restMaxW);
+          } else {
+            line = candidate;
+          }
+        }
+        if (line !== '') lines.push(line);
+        return lines;
+      };
       const objectiveY = compact ? 12 + offset + 122 + 6 : 178 + offset;
+      const objectiveLineH = 14;
+      /** Top of the last objective line actually drawn — the touch toast sits below it. */
+      let objectiveLastY = objectiveY;
       if (objectiveText != null) {
         ctx.fillStyle = '#e8c56a';
-        const room = W - 24 - (beaconLabel != null ? ctx.measureText(beaconLabel).width + 20 : 0);
-        ctx.fillText(fitText(objectiveText, room), 12, objectiveY);
+        const firstW = W - 24 - beaconW;
+        const lines = wrapText(objectiveText, firstW, W - 24);
+        lines.forEach((line, i) => {
+          ctx.fillText(fitText(line, i === 0 ? firstW : W - 24), 12, objectiveY + i * objectiveLineH);
+        });
+        objectiveLastY = objectiveY + (lines.length - 1) * objectiveLineH;
       }
 
-      // Milestone 3: the beacon tracker, right-aligned on the same row. The shell counts the seeded
-      // beacons (the always-lit statics) and answers whether the farmer stands near one — the same
-      // proximity that flips the townsfolk's beacon-reactions dialogue pool.
+      // Milestone 3: the beacon tracker, right-aligned on the first objective row. The shell counts
+      // the seeded beacons (the always-lit statics) and answers whether the farmer stands near one —
+      // the same proximity that flips the townsfolk's beacon-reactions dialogue pool.
       if (beaconLabel != null) {
         ctx.textAlign = 'right';
         ctx.fillStyle = beacon.near === true ? '#7fc44f' : '#8d8375';
@@ -548,7 +587,7 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
         ctx.font = '13px ui-monospace, "Cascadia Mono", Consolas, monospace';
         const maxToastW = W - 24;
         const w = Math.max(140, Math.min(maxToastW, ctx.measureText(state.toast).width + 28));
-        const toastY = canvasHotbarHidden ? objectiveY + 20 : H - 64;
+        const toastY = canvasHotbarHidden ? objectiveLastY + 20 : H - 64;
         const toastX = (W - w) / 2;
         panel(ctx, toastX, toastY, w, 28, 0.6);
         ctx.fillStyle = '#f4ecdd';

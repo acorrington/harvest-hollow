@@ -2798,10 +2798,14 @@ export function registerGame(engine, options = {}) {
         const promptTx = Math.trunc(promptTile.x / loc.tileSize);
         const promptTy = Math.trunc(promptTile.y / loc.tileSize);
         const nearNpc = npcNearTile(loc, promptTx, promptTy);
+        // Touch has no E / V keys: the prompt names the on-screen USE button instead (the counter
+        // browse lives on the dialogue card's "Browse shop" button there).
         if (nearNpc != null) {
-          state.promptText = `[E] Talk to ${nearNpc.name} · [V] Browse the counter`;
+          state.promptText = touchMode.isTouch
+            ? `USE: Talk to ${nearNpc.name}`
+            : `[E] Talk to ${nearNpc.name} · [V] Browse the counter`;
         } else if (typeof loc.interactableAt === 'function' && loc.interactableAt(promptTx, promptTy)?.kind === 'board') {
-          state.promptText = '[E] Read the notice board';
+          state.promptText = touchMode.isTouch ? 'USE: Read the notice board' : '[E] Read the notice board';
         }
       },
     },
