@@ -3034,6 +3034,9 @@ export function registerGame(engine, options = {}) {
             monster.archetype,
             Math.hypot(monster.tilePoint.x - ftx, monster.tilePoint.y - fty),
           );
+          // The painter's pulse phase rides the shell's real-time drift (state.drift, the same clock
+          // the HUD's curfew pulse breathes on) so even a stationary monster's warning ring pulses.
+          monster.threatPulse = 0.5 + 0.5 * Math.sin(state.drift * 9 + (monster.position?.x ?? 0) * 0.01);
         }
       },
     },

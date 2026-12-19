@@ -163,7 +163,7 @@ function paintMonsterArt(ctx, monster, atlases = null) {
     // when the shell has tagged this monster as within striking distance of the farmer.
     const spriteTelegraph = typeof monster.threatTelegraph === 'number' ? monster.threatTelegraph : 0;
     if (spriteTelegraph >= 0.5) {
-      const pulse = 0.5 + 0.5 * Math.sin(((monster.position?.x ?? 0) + (monster.position?.y ?? 0)) * 0.05);
+      const pulse = typeof monster.threatPulse === 'number' ? monster.threatPulse : 0.6;
       ctx.fillStyle = pulse > 0.5 ? 'rgba(255,110,70,0.88)' : 'rgba(255,160,96,0.6)';
       ctx.fillRect(-1, -33, 2, 5);
       ctx.fillRect(-1, -27, 2, 2);
@@ -259,7 +259,7 @@ function paintMonsterArt(ctx, monster, atlases = null) {
   // when the shell has tagged this monster as within striking distance of the farmer.
   const telegraph = typeof monster.threatTelegraph === 'number' ? monster.threatTelegraph : 0;
   if (telegraph >= 0.5) {
-    const pulse = 0.5 + 0.5 * Math.sin(((monster.position?.x ?? 0) + (monster.position?.y ?? 0)) * 0.05);
+    const pulse = typeof monster.threatPulse === 'number' ? monster.threatPulse : 0.6;
     ctx.fillStyle = pulse > 0.5 ? 'rgba(255,110,70,0.88)' : 'rgba(255,160,96,0.6)';
     ctx.fillRect(-1, barTop - 11, 2, 5);
     ctx.fillRect(-1, barTop - 5, 2, 2);

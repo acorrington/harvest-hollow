@@ -415,7 +415,11 @@ export function createMapOverlay({ engine, session, player, objectiveTracker }) 
   const removeKeyListener = typeof engine.input?.addKeyListener === 'function'
     ? engine.input.addKeyListener((event) => {
         if (!open_) return false;
-        if (event.code === 'Tab' || event.code === 'Escape') close();
+        if (event.code === 'Tab' || event.code === 'Escape') {
+          // Gate-2 nit: swallow Tab's default so closing the map never shifts browser focus.
+          event.preventDefault?.();
+          close();
+        }
         return true;
       })
     : null;
