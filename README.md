@@ -54,7 +54,7 @@ ES modules need an HTTP origin, so `npm start` runs a 60-line static server
 (`scripts/serve.mjs`) — no install step, no bundler.
 
 ```bash
-npm test           # 1,131 headless checks across 24 verification suites
+npm test           # 1,132 headless checks across 24 verification suites
 npm run audit      # architecture + port-fidelity audit (139 files, 0 errors)
 ```
 

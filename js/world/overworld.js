@@ -38,7 +38,9 @@
  *   the Lake in the north-east. The corridor between the hill and the woods holds the Stone
  *   Circle and a pond; south of town sit the Car Graveyard, the Farway Tree and the Crash Site;
  *   the Mine Entrance Arch ends the Deep Woods trail in the south-west. Every building with a
- *   door is enterable: all twelve door tiles carry a warp to their own interior room.
+ *   door is enterable: all twelve door tiles carry a warp to their own interior room. On Day 1's
+ *   opening beat Vance waits at the Crash Site beside the Fallen Tree (`vanceStart`, (81,88)),
+ *   right next to the fresh-run spawn (80,87), until beat 1 completes.
  *
  *   The east third has its own destination: a dirt trail leaves the town's east gate (95,54) for
  *   the Old Mill — an enterable mill house at 105..111 x 41..47 (door 108,47), a timber
@@ -232,6 +234,7 @@ export const OVERWORLD_LANDMARKS = Object.freeze({
   mineLanding: Object.freeze({ x: 28, y: 93 }), // where the Mine lobby's exit ladder + KeyM land (never the arch warp tile)
   // --- SE Crash Site / Fallen Tree roadblock --------------------------------------------------
   fallenTree: Object.freeze({ x: 79, y: 88 }), // the Fallen Tree prop on the road's west shoulder
+  vanceStart: Object.freeze({ x: 81, y: 88 }), // Vance's Day-1 beat-1 post: on the road beside the Fallen Tree, next to the spawn
   vanceExit: Object.freeze({ x: 81, y: 90 }), // Vance's post-win anchor on the road just before the exit tiles (a former mist tile)
   // --- From-map named buildings north of town (each door warps to its own interior) -----------
   colonyHouse: Object.freeze({ x: 70, y: 25 }), // the Colony House door (footprint 66..74 x 18..25)

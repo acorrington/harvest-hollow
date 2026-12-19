@@ -423,8 +423,26 @@ export function registerGame(engine, options = {}) {
   }
 
   /**
+   * Is Vance still waiting out Day 1's opening beat at the Crash Site? Beat 1 ("Find Vance at the
+   * Crash Site - past the fallen tree") stays on deck until Vance has been met AND the fallen tree
+   * inspected (`tryBeats`), and only while the day-1 onboarding is live: the intro not yet closed
+   * and day <= 1 — the same pair hollowProgression.js's day-1-active gate answers for the night plan.
+   * While both hold he stands at `OVERWORLD_LANDMARKS.vanceStart`, beside the Fallen Tree next to
+   * the spawn; the moment the beat completes (or day 1 closes) he falls back to his routine
+   * anchors.
+   * @returns {boolean}
+   */
+  function vanceOnCrashSiteBeat() {
+    const p = session.state.progression;
+    if (p == null || p.day1IntroDone === true || (session.state.daysPlayed ?? 1) > 1) return false;
+    return (p.beatIndex ?? 0) === 0;
+  }
+
+  /**
    * Parks every townsfolk actor at the tile its routine says it belongs at this minute: `work`
    * (morning), `errand` (midday, the Crossroads) or `indoor` (evening, behind the locked door).
+   * Two Vance overrides sit on top of the routine: the win window (`vanceExit` beside the open SE
+   * road) and Day 1's beat 1 (`vanceStart` beside the Fallen Tree, see `vanceOnCrashSiteBeat`).
    * An actor whose anchor moved locations leaves the old character map (`removeCharacter` nulls
    * `currentLocation`) and joins the new one (`addCharacter` re-sets it); the position and the
    * `nearby` tag follow. Out-of-range minutes answer `'indoor'` ({@link routineAt}), so a 2 AM
@@ -445,6 +463,14 @@ export function registerGame(engine, options = {}) {
       if (id === 'vance' && session.state.beacons?.mine === true
         && session.state.progression?.endlessMode !== true) {
         spot = { location: OVERWORLD_KEY, tile: { x: OVERWORLD_LANDMARKS.vanceExit.x, y: OVERWORLD_LANDMARKS.vanceExit.y } };
+      } else if (id === 'vance' && vanceOnCrashSiteBeat()) {
+        // Day 1's opening beat (Milestone 5): the objective reads "Find Vance at the Crash Site -
+        // past the fallen tree", so while that beat is on deck Vance waits on the road beside the
+        // Fallen Tree (`OVERWORLD_LANDMARKS.vanceStart`), right next to the fresh-run spawn — not
+        // at his Watchtower routine anchor across the map, which left the instruction pointing at
+        // nobody. Once beat 1 completes (Vance met AND the tree inspected) he returns to his
+        // routine: the Watchtower in the morning, the town avenue at midday, indoors by evening.
+        spot = { location: OVERWORLD_KEY, tile: { x: OVERWORLD_LANDMARKS.vanceStart.x, y: OVERWORLD_LANDMARKS.vanceStart.y } };
       } else {
         spot = routineAt(TOWNSFOLK[id], minute);
       }

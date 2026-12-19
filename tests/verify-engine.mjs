@@ -3010,6 +3010,74 @@ check('HUD: an empty hand reads Empty hand, the objective and toast wrap in full
   }
 });
 
+check('Day-1 beat 1: Vance waits at the Crash Site beside the spawn, then returns to his routine', () => {
+  const canvas = makeCanvas({ parentWidth: 2560, parentHeight: 1440 });
+  const savedGetElementById = doc.getElementById;
+  const savedDocumentElement = doc.documentElement;
+  doc.getElementById = (id) => (id === 'game' ? canvas : null);
+  doc.documentElement = { setAttribute() {}, dataset: {} };
+  try {
+    const game = mainModule.startGame({ canvas });
+    const engine = game.engine;
+    const { session } = game;
+    engine.stop();
+    own(engine);
+    engine.start();
+    keys.down('Enter');
+    keys.up('Enter');
+    drive(engine, 2);
+    assert.equal(game.state.screen, 'playing');
+    const vancePark = () => {
+      for (const [key, loc] of session.locations) {
+        for (const c of loc.characters ?? []) {
+          if (c?.isNpc === true && c.npcId === 'vance') {
+            return { key, tx: Math.floor(c.position.x / 64), ty: Math.floor(c.position.y / 64), nearby: c.nearby === true };
+          }
+        }
+      }
+      return null;
+    };
+    // 6:00 AM, Day 1, beat 1 on deck: Vance stands on the road beside the Fallen Tree, right next
+    // to the spawn (80,87) — NOT at his Watchtower routine anchor across the map, where the beat-1
+    // objective ("Find Vance at the Crash Site") could never be followed.
+    assert.equal(session.state.progression.beatIndex, 0);
+    assert.deepEqual(
+      vancePark(),
+      { key: 'Overworld', tx: 81, ty: 88, nearby: true },
+      'Vance must wait beside the Fallen Tree at the start of Day 1',
+    );
+    // The spawn-facing prompt offers the talk immediately (facing DOWN at (80,87) → grab tile (80,88)).
+    drive(engine, 1);
+    assert.ok(
+      game.state.promptText.includes('Talk to Vance'),
+      `the spawn prompt must offer Vance, got "${game.state.promptText}"`,
+    );
+    // Talk (met) + inspect the Fallen Tree (stand at (80,88), face LEFT at the tree (79,88), press X):
+    // beat 1 completes, the Personal Lantern is topped up, and on the next tick Vance returns to
+    // his 6:00 AM routine anchor — inside the Watchtower at (7,5).
+    session.state.npcs.vance = { met: true, rotation: 1 };
+    session.state.night.lantern.fuel = 20;
+    session.dispatch({ type: 'WARP_LOCATION', key: 'Overworld', x: 80, y: 88, facing: 3 });
+    drive(engine, 1);
+    keys.down('KeyX');
+    drive(engine, 1);
+    keys.up('KeyX');
+    drive(engine, 2);
+    assert.equal(game.state.fallenTreeInspected, true, 'facing the Fallen Tree and pressing X must inspect it');
+    assert.equal(session.state.progression.beatIndex, 1, 'Vance met + tree inspected must advance beat 1');
+    assert.equal(session.state.night.lantern.fuel, 100, 'beat 1 hands over the full Personal Lantern');
+    assert.deepEqual(
+      vancePark(),
+      { key: 'Watchtower', tx: 7, ty: 5, nearby: false },
+      'once beat 1 is done Vance returns to his Watchtower routine',
+    );
+  } finally {
+    keys.up('KeyX');
+    doc.getElementById = savedGetElementById;
+    doc.documentElement = savedDocumentElement;
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Report
 // ---------------------------------------------------------------------------

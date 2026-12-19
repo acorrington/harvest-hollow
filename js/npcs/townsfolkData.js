@@ -341,7 +341,9 @@ const CLARA = Object.freeze({
 /**
  * Vance — the watchman. Keeps the Watchtower, patrols the Crossroads at midday, and is indoors by the
  * bell. He sells torches, teaches the torch and the ward post, and trades in rumors of the beacons
- * and the mine.
+ * and the mine. The shell's `parkTownsfolk` overrides these routine anchors on Day 1's opening beat
+ * (he waits at the Crash Site beside the Fallen Tree until met and the tree inspected) and during
+ * the win window (the Highway Exit).
  */
 const VANCE = Object.freeze({
   id: 'vance',
