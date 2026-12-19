@@ -2921,8 +2921,10 @@ check('entering the Diner keeps the farmer inside even when Down is held — no 
   }
 });
 
-check('HUD: an empty hand reads Empty hand, the objective wraps in full, and the porch chest fills the chip', () => {
-  const canvas = makeCanvas({ parentWidth: 390, parentHeight: 844 });
+check('HUD: an empty hand reads Empty hand, the objective and toast wrap in full, and the porch chest fills the chip', () => {
+  // 430 CSS px wide — a large phone: the full (non-compact, narrow) panel branch, which is the one
+  // whose carried/mine row used to overprint and whose toast used to ellipsize.
+  const canvas = makeCanvas({ parentWidth: 430, parentHeight: 900 });
   const savedGetElementById = doc.getElementById;
   const savedDocumentElement = doc.documentElement;
   doc.getElementById = (id) => (id === 'game' ? canvas : null);
@@ -2976,6 +2978,31 @@ check('HUD: an empty hand reads Empty hand, the objective wraps in full, and the
     texts = frameTexts();
     assert.ok(texts.includes('Hoe'), 'after the chest the hand chip names the held Hoe');
     assert.equal(texts.includes('Empty hand'), false, 'the empty-hand chip is gone once the chest is open');
+    // The carried / mine row must never overprint on the 232px panel (the fake ctx measures 7px per
+    // character): with a held item the " · Nx Name" parenthetical is dropped first, and the two
+    // cells plus a 10px gap fit inside the panel's 212px inner width.
+    const carriedText = texts.find((t) => t.startsWith('carrying '));
+    const rightText = texts.find((t) => t.startsWith('mine · deepest ') || t.startsWith('bin '));
+    assert.ok(carriedText && rightText, 'the panel must draw both the carried and the mine/bin cells');
+    assert.ok(
+      carriedText.length * 7 + 10 + rightText.length * 7 <= 212,
+      `the carried row overprints: "${carriedText}" + "${rightText}" needs ${carriedText.length * 7 + 10 + rightText.length * 7}px of 212`,
+    );
+    // A long toast wraps onto extra lines in full instead of ending in an ellipsis.
+    game.state.toast = 'The Ghost-Caps are pale and dormant - they only fruit after dark.';
+    game.state.toastLife = 2;
+    texts = frameTexts();
+    const toastIdx = texts.findIndex((t) => t.startsWith('The Ghost-Caps'));
+    assert.ok(toastIdx >= 0, 'the toast must be drawn');
+    const toastFirst = texts[toastIdx];
+    assert.ok(!toastFirst.includes('…'), 'the toast must wrap, not ellipsize');
+    const toastSecond = texts[toastIdx + 1];
+    assert.equal(
+      `${toastFirst} ${toastSecond}`.replace(/\s+/g, ' ').trim(),
+      game.state.toast,
+      'the wrapped toast lines must spell out the whole sentence',
+    );
+    assert.ok(toastFirst.length < game.state.toast.length, 'the toast really wrapped onto a second line');
   } finally {
     keys.up('KeyX');
     doc.getElementById = savedGetElementById;

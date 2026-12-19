@@ -173,6 +173,35 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
         ? { name: 'Empty hand', color: 'rgba(255,255,255,0.10)' }
         : (handToolChip ?? { name: handSlot.name ?? 'Item', color: '#5a4a2a' });
 
+      // Text helpers for the whole HUD (defined before the panel rows that already need them):
+      // `fitText` is the last-resort ellipsis for a single overlong word; `wrapText` breaks a
+      // sentence into word-wrapped lines against the current `ctx.font` (the objective and the
+      // toast use it so phone-width HUD text is never cut off).
+      const fitText = (text, maxW) => {
+        if (ctx.measureText(text).width <= maxW) return text;
+        let t = text;
+        while (t.length > 1 && ctx.measureText(`${t}…`).width > maxW) t = t.slice(0, -1);
+        return `${t}…`;
+      };
+      const wrapText = (text, firstMaxW, restMaxW) => {
+        const words = String(text).split(' ');
+        const lines = [];
+        let line = '';
+        let maxW = Math.max(40, firstMaxW);
+        for (const word of words) {
+          const candidate = line === '' ? word : `${line} ${word}`;
+          if (line !== '' && ctx.measureText(candidate).width > maxW) {
+            lines.push(line);
+            line = word;
+            maxW = Math.max(40, restMaxW);
+          } else {
+            line = candidate;
+          }
+        }
+        if (line !== '') lines.push(line);
+        return lines;
+      };
+
       if (compact) {
         // --- compact panel: stacked, numbers dropped, never wider than the corner it owns ---------
         const minuteC = world.clock;
@@ -340,22 +369,30 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
       const active = player.activeItem;
       ctx.fillStyle = '#8d8375';
       ctx.font = '11px ui-monospace, "Cascadia Mono", Consolas, monospace';
-      ctx.fillText(
-        `carrying ${carried}${active ? ` · ${active.stack}x ${active.name}` : ''}`,
-        panelX + 10,
-        108 + offset,
-      );
       // Step 5: mine-aware panel. The shipping bin is a farm-only thing — it lives on the farm and the
       // overnight sale runs there — so away from the farm the right-hand cell names the mine instead:
       // how deep the session has reached (`deepestMineLevel`, MineShaft.cs L3431), the one number the
       // mine's own commands and the elevator prompt read.
-      ctx.textAlign = 'right';
-      if (session.activeLocationKey !== 'Farm') {
-        ctx.fillText(`mine · deepest ${session.state.deepestMineLevel ?? 0}`, rowRight, 108 + offset);
-      } else {
-        const binCount = world.sharedShippingBin.countItemStacks();
-        ctx.fillText(`bin ${binCount}`, rowRight, 108 + offset);
+      const rightRow = session.activeLocationKey !== 'Farm'
+        ? `mine · deepest ${session.state.deepestMineLevel ?? 0}`
+        : (() => {
+            const binCount = world.sharedShippingBin.countItemStacks();
+            return `bin ${binCount}`;
+          })();
+      // The two cells share one row inside the panel's inner width. On a phone-width panel a held
+      // item's parenthetical (" · 1x Torch") runs straight through the right-hand cell, so it is
+      // dropped first — the hand chip above already names what is held — and the bare count is
+      // ellipsized only if even that would collide. Nothing is allowed to overprint.
+      const rowInnerW = panelW - 20;
+      const rowGap = 10;
+      let carriedText = `carrying ${carried}${active ? ` · ${active.stack}x ${active.name}` : ''}`;
+      if (ctx.measureText(carriedText).width + rowGap + ctx.measureText(rightRow).width > rowInnerW) {
+        carriedText = `carrying ${carried}`;
       }
+      const carriedRoom = rowInnerW - rowGap - ctx.measureText(rightRow).width;
+      ctx.fillText(fitText(carriedText, carriedRoom), panelX + 10, 108 + offset);
+      ctx.textAlign = 'right';
+      ctx.fillText(rightRow, rowRight, 108 + offset);
       ctx.textAlign = 'left';
 
       // Phase 14: the calendar/weather row. The year is `WorldDate.year` (WorldDate.cs L20, the
@@ -448,30 +485,6 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
       const beacon = typeof beaconTracker === 'function' ? beaconTracker() : null;
       const beaconLabel = beacon != null ? (beacon.near === true ? 'beacon: near' : `beacons ${beacon.total}`) : null;
       const beaconW = beaconLabel != null ? ctx.measureText(beaconLabel).width + 20 : 0;
-      const fitText = (text, maxW) => {
-        if (ctx.measureText(text).width <= maxW) return text;
-        let t = text;
-        while (t.length > 1 && ctx.measureText(`${t}…`).width > maxW) t = t.slice(0, -1);
-        return `${t}…`;
-      };
-      const wrapText = (text, firstMaxW, restMaxW) => {
-        const words = String(text).split(' ');
-        const lines = [];
-        let line = '';
-        let maxW = Math.max(40, firstMaxW);
-        for (const word of words) {
-          const candidate = line === '' ? word : `${line} ${word}`;
-          if (line !== '' && ctx.measureText(candidate).width > maxW) {
-            lines.push(line);
-            line = word;
-            maxW = Math.max(40, restMaxW);
-          } else {
-            line = candidate;
-          }
-        }
-        if (line !== '') lines.push(line);
-        return lines;
-      };
       const objectiveY = compact ? 12 + offset + 122 + 6 : 178 + offset;
       const objectiveLineH = 14;
       /** Top of the last objective line actually drawn — the touch toast sits below it. */
@@ -580,19 +593,27 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
       // Toast. Desktop: bottom-centre, above the canvas hotbar row. Touch: the bottom of the screen
       // belongs to the DOM hotbar strip, the docked joystick (lower-left) and the button cluster
       // (right), so the toast sits at the top, centred just under the panel and objective line —
-      // clear of all three, and never fighting the dock for the same pixels.
+      // clear of all three, and never fighting the dock for the same pixels. Long toasts WRAP onto
+      // extra lines and the panel grows to fit (desktop grows upward, keeping its bottom edge), so
+      // a full sentence is never cut off with an ellipsis.
       if (state.toastLife > 0 && state.toast) {
         const alpha = clamp01(state.toastLife / 0.6);
         ctx.globalAlpha = alpha;
         ctx.font = '13px ui-monospace, "Cascadia Mono", Consolas, monospace';
         const maxToastW = W - 24;
-        const w = Math.max(140, Math.min(maxToastW, ctx.measureText(state.toast).width + 28));
-        const toastY = canvasHotbarHidden ? objectiveLastY + 20 : H - 64;
+        const toastLines = wrapText(state.toast, maxToastW - 28, maxToastW - 28);
+        const widest = Math.max(...toastLines.map((line) => ctx.measureText(line).width));
+        const w = Math.max(140, Math.min(maxToastW, widest + 28));
+        const lineH = 15;
+        const toastH = 28 + (toastLines.length - 1) * lineH;
         const toastX = (W - w) / 2;
-        panel(ctx, toastX, toastY, w, 28, 0.6);
+        const toastY = canvasHotbarHidden ? objectiveLastY + 20 : H - 36 - toastH;
+        panel(ctx, toastX, toastY, w, toastH, 0.6);
         ctx.fillStyle = '#f4ecdd';
         ctx.textAlign = 'center';
-        ctx.fillText(fitText(state.toast, w - 20), toastX + w / 2, toastY + 7);
+        toastLines.forEach((line, i) => {
+          ctx.fillText(line, toastX + w / 2, toastY + 7 + i * lineH);
+        });
         ctx.textAlign = 'left';
         ctx.globalAlpha = 1;
       }
