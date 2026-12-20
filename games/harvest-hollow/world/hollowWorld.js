@@ -71,6 +71,16 @@ import {
 } from '../../../js/world/overworld.js';
 // Milestone 9: the five carved signposts at the valley's forks (tile + direction line, one table).
 import { SIGNPOSTS } from '../../../js/world/hollowMap.js';
+import { DEBRIS_RESOURCE } from '../../../js/debris/Debris.js';
+
+/** Hit points a scenery tree prop needs before it falls (mature `Tree.STARTING_HEALTH`, Tree.js L81). */
+export const TREE_PROP_HEALTH = 10;
+/** Health a felled prop tree's stump keeps before its last swing removes it (Tree.js L1496). */
+export const TREE_PROP_STUMP_HEALTH = 5;
+/** Hit points a scenery rock prop needs before the pickaxe breaks it (the stone-tier table row). */
+export const ROCK_PROP_HEALTH = 4;
+/** The `breakStone` table id a rock prop breaks as (plain stone 1-3 + an 8% coal side-roll). */
+export const ROCK_PROP_STONE_ID = '846';
 
 /**
  * @typedef {Object} HollowPropSpec
@@ -80,6 +90,9 @@ import { SIGNPOSTS } from '../../../js/world/hollowMap.js';
  * @property {boolean} [solid]    true blocks the tile through `objects` collision (L2652-2674)
  * @property {boolean} [lit]      Milestone 5: beacon props carry their flame state — the painter
  *   reads it, `applyBeaconRelight` flips it in place, nothing serializes it
+ * @property {boolean} [locked]   fog-bound scenery (the Fallen Tree, the Crash Site firebreak while
+ *   the highway is closed): solid, painted, but no axe swing moves it
+ * @property {number} [health]    rock only: pre-damaged `minutesUntilReady` (tests)
  */
 
 /**
@@ -88,6 +101,16 @@ import { SIGNPOSTS } from '../../../js/world/hollowMap.js';
  * queries: `isPassable()` decides whether it blocks at all, and `getBoundingBox()` says how much of
  * its tile it actually occupies. The box is the tile, which is what the demo's placeholder art
  * draws (same convention as the farm's rocks and bushes).
+ *
+ * Scenery trees and rocks also carry the two tool seams the ported tools already duck-type (Q-166):
+ *   - a tree answers `Axe`'s object arm (Axe.js L86-95): non-null `type` other than `'Crafting'`,
+ *     and `performToolAction(tool)` takes the mature-tree damage table (Tree.js L1177-1185) until
+ *     the tree falls into a 5-health stump, then the stump's last hit returns true so Axe removes it;
+ *   - a rock answers `Pickaxe`'s stone arm (Pickaxe.js L131-179): `isBreakableStone()`,
+ *     `minutesUntilReady`, `itemId` (a `breakStone` row) and `performRemoveAction()`.
+ * Both shed debris through the location's `spawnChunksDebris` / `spawnResourceDebris` /
+ * `spawnObjectDebris` seams; the shell wires `createDebrisItem` + `onDebrisCollected` on every
+ * hollow location so the chunks are collectible.
  */
 class HollowProp {
   /** @param {HollowPropSpec} spec */
@@ -98,11 +121,81 @@ class HollowProp {
     this.variant = spec.variant ?? 0;
     this.solid = spec.solid === true;
     this.lit = spec.lit === true; // Milestone 5: beacon flame state, read by the painter
+    /** @type {HollowLocation|null} set by {@link HollowLocation#addProp}; the debris/remove target. */
+    this.location = null;
+    /** Fog-bound scenery: solid and painted like its breakable kin, but no tool touches it. */
+    this.locked = spec.locked === true;
+    this.shakeTimer = 0; // ms, ticked down by update(); the painter reads it as a hit wobble
+    if (this.kind === 'tree') {
+      this.type = 'Tree'; // Axe's object arm gate: non-null and not 'Crafting'
+      this.maxHealth = TREE_PROP_HEALTH;
+      this.health = TREE_PROP_HEALTH;
+      this.stump = false;
+      this.felled = false; // one-shot: the shell's paintSwing reports the fall on the next read
+    } else if (this.kind === 'rock') {
+      this.name = 'Stone'; // NOT 'Boulder': the pickaxe's boulder arm must not catch a plain rock
+      this.category = -999; // the breakable-stone category (Object.cs L6113-6120)
+      this.itemId = ROCK_PROP_STONE_ID;
+      this.qualifiedItemId = `(O)${ROCK_PROP_STONE_ID}`;
+      this.minutesUntilReady = typeof spec.health === 'number' ? spec.health : ROCK_PROP_HEALTH;
+    }
   }
 
   /** `StardewValley.Object.isPassable()` (L2656): scenery blocks, flowers and rope do not. */
   isPassable() {
     return this.solid !== true;
+  }
+
+  /** `Object.IsBreakableStone()` duck-type (Pickaxe.js L235): every scenery rock is a stone. */
+  isBreakableStone() {
+    return this.kind === 'rock';
+  }
+
+  /** `Object.performRemoveAction()` duck-type (Pickaxe.js L274, Axe.js L93): scenery has no inventory. */
+  performRemoveAction() {}
+
+  /**
+   * `Axe`'s object arm (Axe.js L86-95 -> `Object.performToolAction`). A breakable scenery tree takes
+   * the mature-tree axe damage table (Tree.js L1177-1185) and a 1-2 chip chunk burst per swing; the
+   * hit that empties its health fells it into a 5-health stump and scatters its timber; the stump's
+   * last hit returns true so Axe's arm removes the prop. Any other tool, and every locked tree,
+   * leaves it untouched.
+   * @param {object} tool the swinging tool (`toolType`, `upgradeLevel`, `lastUser`)
+   * @returns {boolean} true when the prop must come off the map
+   */
+  performToolAction(tool) {
+    if (this.kind !== 'tree' || this.locked) return false;
+    if (tool?.toolType !== 'Axe') return false;
+    const level = tool.upgradeLevel ?? 0; // Axe.cs L79 bumps it by additionalPower for the swing
+    const damage =
+      level === 0 ? 1 : level === 1 ? 1.25 : level === 2 ? 1.67 : level === 3 ? 2.5 : level === 4 ? 5 : level + 1;
+    this.health -= damage;
+    this.shakeTimer = 200;
+    const who = tool.lastUser ?? null; // Tool.doFunction records the farmer (Tool.js L275)
+    const loc = this.location;
+    // Tree.js L1124: the cosmetic wood-chip burst, Next(1, 3) chips. Deterministic per tile here.
+    loc?.spawnChunksDebris?.(12, this.tx, this.ty, 1 + ((this.tx * 7 + this.ty * 13) & 1), who);
+    const pineBonus = this.variant === 2 ? 1 : 0; // Tree.extraWoodCalculator L431-434: pines carry +1
+    if (this.health > 0) return false;
+    if (!this.stump) {
+      // First fall: the tree becomes a 5-health stump and scatters its timber (Tree.js L1495-1496,
+      // L526-539). The wood + sap debris chunks steer and collect on their own.
+      this.stump = true;
+      this.health = TREE_PROP_STUMP_HEALTH;
+      this.felled = true;
+      loc?.spawnResourceDebris?.(DEBRIS_RESOURCE.WOOD, this.tx, this.ty, who, 12 + pineBonus);
+      loc?.spawnObjectDebris?.('(O)92', this.tx, this.ty, who, 5);
+      return false; // the stump stays until its own health is chopped away
+    }
+    // Stump chop (Tree.js L1518-1577): the stump's timber, then the prop leaves the map.
+    loc?.spawnResourceDebris?.(DEBRIS_RESOURCE.WOOD, this.tx, this.ty, who, 5 + pineBonus);
+    loc?.spawnObjectDebris?.('(O)92', this.tx, this.ty, who, 2);
+    return true;
+  }
+
+  /** Tick hook: `GameLocation.updateObjects` calls `object.update(deltaTime)` on every entry. */
+  update(deltaTime) {
+    if (this.shakeTimer > 0) this.shakeTimer = Math.max(0, this.shakeTimer - deltaTime * 1000);
   }
 
   /** `StardewValley.Object.GetBoundingBox()` (L2660), in sim pixels. */
@@ -344,6 +437,7 @@ class HollowLocation extends GameLocation {
    */
   addProp(spec) {
     const prop = spec instanceof HollowProp ? spec : new HollowProp(spec); // audit-ignore-instanceof: HollowProp is declared in this same module — a same-file check, not a cross-port one
+    prop.location = this; // the tool seams read the location here for debris / removal (Q-166)
     this.placeObject(prop);
     return prop;
   }
@@ -797,6 +891,9 @@ function stampZone(overworld, zone, sub) {
   for (const prop of sub.objects.values()) {
     prop.tx += origin.x;
     prop.ty += origin.y;
+    // Q-166: a stamped prop's tool seams (performToolAction -> spawnResourceDebris/removeObjectAt)
+    // must target the overworld, not the throwaway legacy layout it was built on.
+    prop.location = overworld;
     overworld.placeObject(prop);
   }
   for (const info of sub.interactables.values()) {
@@ -1108,10 +1205,13 @@ function configureHighway(loc, highwayOpen) {
       loc.setTile(TILE_TYPE.PATH, t.x, t.y);
       loc.removeWarp(t.x, t.y);
     }
+    // Q-166: with the highway open the fog lifts off the firebreak too, so its trees can be chopped.
+    setCrashSiteFlanksLocked(loc, false);
     return loc;
   }
   const hasTree = typeof loc.getObjectAt === 'function' && loc.getObjectAt(tree.x, tree.y) != null;
-  if (!hasTree) loc.addProp({ kind: 'tree', tx: tree.x, ty: tree.y, variant: 1, solid: true });
+  // Q-166: the Fallen Tree is fog-bound scenery - the axe reports the fog, never a felled tree.
+  if (!hasTree) loc.addProp({ kind: 'tree', tx: tree.x, ty: tree.y, variant: 1, solid: true, locked: true });
   loc.addInteractable(tree.x, tree.y, {
     kind: 'fallenTree',
     message: 'The highway tree is down. The fog will not let you pass — not yet.',
@@ -1120,6 +1220,8 @@ function configureHighway(loc, highwayOpen) {
     loc.setTile(TILE_TYPE.MIST, t.x, t.y);
     loc.addWarp(t.x, t.y, { ...OVERWORLD_LOOP_LANDING, fade: true });
   }
+  // Q-166: while the highway is closed the firebreak stays fog-bound, so the roadblock holds.
+  setCrashSiteFlanksLocked(loc, true);
   return loc;
 }
 
@@ -1133,7 +1235,7 @@ function configureHighway(loc, highwayOpen) {
  * @param {HollowLocation} loc the overworld
  * @returns {HollowLocation} loc
  */
-function sealCrashSiteFlanks(loc) {
+function sealCrashSiteFlanks(loc, highwayOpen = false) {
   const fallen = OVERWORLD_LANDMARKS.fallenTree;
   for (let ty = 83; ty <= 94; ty++) {
     for (const tx of [fallen.x, fallen.x + 3]) {
@@ -1141,10 +1243,33 @@ function sealCrashSiteFlanks(loc) {
       // closed, and the flip's removal leaves the gap the fresh open build has (snapshot parity).
       if (tx === fallen.x && ty === fallen.y) continue;
       if (loc.getObjectAt(tx, ty) != null) continue; // never stack
-      loc.addProp({ kind: 'tree', tx, ty, variant: (tx + ty) % 3, solid: true });
+      // Q-166: closed-world flanks are fog-bound (locked) so they cannot be chopped to slip past
+      // the roadblock; an open build plants them choppable, matching the highway flip's unlock.
+      loc.addProp({ kind: 'tree', tx, ty, variant: (tx + ty) % 3, solid: true, locked: !highwayOpen });
     }
   }
   return loc;
+}
+
+/**
+ * Q-166: sets the fog-bound lock on the Crash Site firebreak trees (both shoulders, rows 83-94,
+ * the Fallen Tree's own tile excepted). While the highway is closed the trees cannot be chopped,
+ * so the only way down to the mist stays the road; once Beacon #3 opens the highway they unlock.
+ * Idempotent; called by {@link configureHighway} on every build/flip (the props may not exist yet
+ * when the fresh build runs, which is why {@link sealCrashSiteFlanks} also takes the flag).
+ * @param {HollowLocation} loc the overworld
+ * @param {boolean} locked
+ */
+function setCrashSiteFlanksLocked(loc, locked) {
+  if (typeof loc.getObjectAt !== 'function') return;
+  const fallen = OVERWORLD_LANDMARKS.fallenTree;
+  for (let ty = 83; ty <= 94; ty++) {
+    for (const tx of [fallen.x, fallen.x + 3]) {
+      if (tx === fallen.x && ty === fallen.y) continue;
+      const prop = loc.getObjectAt(tx, ty);
+      if (prop != null && prop.kind === 'tree') prop.locked = locked;
+    }
+  }
 }
 
 /**
@@ -1234,7 +1359,7 @@ export function buildOverworld({ highwayOpen = false, woodsLit = false } = {}) {
   //    the grid and stay clear; then the Crash Site's tree firebreak along the road shoulders
   //    (the scatter never plants next to a road, so these flanks are placed here).
   scatterForest(loc);
-  sealCrashSiteFlanks(loc);
+  sealCrashSiteFlanks(loc, highwayOpen);
 
   return loc;
 }

@@ -3233,6 +3233,115 @@ check('Milestone 9: townsfolk walk their commute routes on the Overworld at noon
   }
 });
 
+check('Overworld tool verbs: the axe fells a scenery tree to a stump, the pickaxe breaks a scenery rock, and the fog-bound Fallen Tree refuses', () => {
+  const canvas = makeCanvas({ parentWidth: 2560, parentHeight: 1440 });
+  const savedGetElementById = doc.getElementById;
+  const savedDocumentElement = doc.documentElement;
+  doc.getElementById = (id) => (id === 'game' ? canvas : null);
+  doc.documentElement = { setAttribute() {}, dataset: {} };
+  try {
+    const game = mainModule.startGame({ canvas });
+    const engine = game.engine;
+    const { player, session } = game;
+    engine.stop();
+    own(engine);
+    engine.start();
+    keys.down('Enter');
+    keys.up('Enter');
+    drive(engine, 2);
+    assert.equal(game.state.screen, 'playing');
+    const overworld = session.locations.get('Overworld');
+    player.grantStarterChestGear();
+    const countItem = (qid) => player.items.items.reduce((n, s) => n + (s?.qualifiedItemId === qid ? (s.stack ?? 0) : 0), 0);
+    /** Presses Space once and lets the swing run out (190 ms use frame + 475 ms animation). */
+    const swing = (after = 42) => {
+      keys.down('Space');
+      drive(engine, 1);
+      keys.up('Space');
+      drive(engine, after);
+    };
+
+    // 1. Scenery tree at (8,14), chopped from (8,15) facing up. The pickaxe must not touch it; ten
+    //    stone-axe hits fell it into a 5-health stump that scatters collectible wood; five more
+    //    hits remove the stump.
+    session.dispatch({ type: 'WARP_LOCATION', key: 'Overworld', x: 8, y: 15, facing: 0 });
+    drive(engine, 1);
+    const tree = overworld.getObjectAt(8, 14);
+    assert.equal(tree?.kind, 'tree', 'a scenery tree prop stands at (8,14)');
+    assert.equal(tree.health, 10, 'a scenery tree starts with a mature Tree\'s 10 health');
+    player.selectTool('pickaxe');
+    swing();
+    assert.equal(tree.health, 10, 'the pickaxe must not chop a scenery tree');
+    player.selectTool('axe');
+    swing();
+    assert.equal(tree.health, 9, 'one stone-axe hit takes one health off the tree');
+    assert.equal(player.message, 'The axe bites — 9 health left in the tree.');
+    for (let i = 0; i < 8; i++) swing();
+    assert.equal(tree.health, 1, 'nine hits leave the tree at 1 health');
+    // The tenth hit fells it: inspect right after the use frame, before the debris magnet runs.
+    keys.down('Space');
+    drive(engine, 1);
+    keys.up('Space');
+    drive(engine, 15);
+    assert.equal(tree.stump, true, 'the tenth hit fells the tree into a stump');
+    assert.equal(tree.health, 5, 'the stump starts with 5 health');
+    assert.equal(player.message, 'The tree crashes down — timber scatters, a stump remains.');
+    assert.ok(
+      overworld.debris.some((d) => d.itemId === '(O)388' && (d.chunks?.length ?? 0) >= 12),
+      `the felled tree scatters a collectible wood debris burst of at least 12 chunks: ${JSON.stringify(overworld.debris.map((d) => ({ itemId: d.itemId, chunks: d.chunks?.length, type: d.debrisType })))}`,
+    );
+    drive(engine, 30); // finish the swing animation
+    assert.equal(overworld.getObjectAt(8, 14), tree, 'the stump prop stays after the felling');
+    for (let i = 0; i < 4; i++) swing();
+    assert.equal(tree.health, 1, 'four stump hits leave the stump at 1 health');
+    swing(); // removes the prop through Axe's object arm
+    assert.equal(overworld.getObjectAt(8, 14), null, 'the stump\'s last hit removes the prop');
+    assert.equal(player.message, 'The stump gives way — the tree is gone.');
+    drive(engine, 150); // let the wood and sap debris magnet in and collect
+    assert.ok(countItem('(O)388') >= 17, `the chop should collect at least 17 Wood, got ${countItem('(O)388')}`);
+    assert.ok(countItem('(O)92') >= 7, `the chop should collect 7 Tree Sap, got ${countItem('(O)92')}`);
+
+    // 2. Scenery rock at (27,2), broken from (27,3) facing up. The axe must not break it; four
+    //    stone-pickaxe hits break it into collectible stone debris.
+    session.dispatch({ type: 'WARP_LOCATION', key: 'Overworld', x: 27, y: 3, facing: 0 });
+    drive(engine, 1);
+    const rock = overworld.getObjectAt(27, 2);
+    assert.equal(rock?.kind, 'rock', 'a scenery rock prop stands at (27,2)');
+    assert.equal(rock.minutesUntilReady, 4, 'a scenery rock starts with 4 health');
+    player.selectTool('axe');
+    swing();
+    assert.equal(rock.minutesUntilReady, 4, 'the axe must not break a scenery rock');
+    player.selectTool('pickaxe');
+    swing();
+    assert.equal(rock.minutesUntilReady, 3, 'one stone-pickaxe hit takes one health off the rock');
+    assert.equal(player.message, 'The stone chips — 3 left in it.');
+    for (let i = 0; i < 2; i++) swing();
+    assert.equal(overworld.getObjectAt(27, 2), rock, 'the rock stays until its last hit');
+    swing();
+    assert.equal(overworld.getObjectAt(27, 2), null, 'the fourth hit breaks the rock off the map');
+    drive(engine, 150); // collect the stone chunks
+    assert.ok(countItem('(O)390') >= 1, `the broken rock should drop Stone, got ${countItem('(O)390')}`);
+
+    // 3. The fog-bound Fallen Tree at (79,88), swung at from (80,88) facing left: no damage, and
+    //    the shell explains why.
+    session.dispatch({ type: 'WARP_LOCATION', key: 'Overworld', x: 80, y: 88, facing: 3 });
+    drive(engine, 1);
+    const fallen = overworld.getObjectAt(79, 88);
+    assert.equal(fallen?.kind, 'tree', 'the Fallen Tree is a scenery tree prop');
+    assert.equal(fallen.locked, true, 'the Fallen Tree is fog-bound');
+    player.selectTool('axe');
+    swing();
+    assert.equal(fallen.health, 10, 'the fog-bound Fallen Tree takes no axe damage');
+    assert.equal(fallen.stump, false, 'the fog-bound Fallen Tree never falls');
+    assert.ok(player.message.includes('fog binds'), `expected the fog message, got "${player.message}"`);
+    assert.equal(overworld.getObjectAt(79, 88), fallen, 'the Fallen Tree stays on the roadblock');
+  } finally {
+    keys.up('Space');
+    doc.getElementById = savedGetElementById;
+    doc.documentElement = savedDocumentElement;
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Report
 // ---------------------------------------------------------------------------

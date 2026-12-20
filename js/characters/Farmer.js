@@ -937,7 +937,17 @@ export class Farmer extends Character {
     }
     for (let i = 0; i < this.maxItems; i++) {
       const slot = this.items.items[i]; // L4774-4776
-      if (this.items.count > i && (slot == null || (slot.stack + stack <= slot.maximumStackSize() && slot.qualifiedItemId === itemId && slot.quality === quality))) {
+      // The port's `Tool` is a standalone class, not an `Item` subclass, so a held tool has no
+      // `maximumStackSize()` (the source's `Tool : Item` always does). Guard the call so the scan
+      // skips tool slots instead of throwing when the inventory holds starter gear (Q-166).
+      if (
+        this.items.count > i &&
+        (slot == null ||
+          (typeof slot.maximumStackSize === 'function' &&
+            slot.stack + stack <= slot.maximumStackSize() &&
+            slot.qualifiedItemId === itemId &&
+            slot.quality === quality))
+      ) {
         return true; // L4776-4779
       }
     }

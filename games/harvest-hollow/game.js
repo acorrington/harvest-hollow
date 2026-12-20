@@ -936,6 +936,13 @@ export function registerGame(engine, options = {}) {
   world.createDebrisItem = createDebrisItem;
   world.onDebrisCollected = onDebrisCollected;
   mine.onDebrisCollected = onDebrisCollected; // `createDebrisItem` already came from the factory
+  // Q-166: the hollow locations own choppable prop trees and breakable prop rocks, so they need the
+  // same debris pair: `createDebrisItem` turns `spawnObjectDebris`/`spawnResourceDebris` chunks into
+  // real items (wood, sap, stone, coal) and the toast hook announces each pickup.
+  for (const hollowLoc of hollow.locations.values()) {
+    hollowLoc.createDebrisItem = createDebrisItem;
+    hollowLoc.onDebrisCollected = onDebrisCollected;
+  }
 
   // Milestone 1 boot + Milestone 5's fresh-run spawn: the session starts on `activeLocationKey:
   // 'Homestead'`, but the farmer was built on the farm and added to `world.characters` above — the
@@ -2893,8 +2900,18 @@ export function registerGame(engine, options = {}) {
           // `clink`. Seeds, the can and a swing at nothing carry no cue (the vocabulary names
           // none), and the sword publishes no result — its slash rides the combat driver below.
           const swingResult = player.toolActionResult;
+          // Q-166: an axe swing at a hollow prop tree never sets `hitTree` (that field describes a
+          // terrain-feature Tree); the hit rides Axe's object arm, so read the prop back off the
+          // aimed tile. `hitObject` on an axe result is the stump's removal; a surviving prop
+          // (partial hit, fell, or locked scenery) still carries `kind: 'tree'`.
+          const axePropTree = swingResult.hitTree === false
+            ? propTreeAt(session.activeLocation ?? world, swingResult.aimedAt)
+            : null;
           if ((swingResult.tilled?.length ?? 0) > 0 || swingResult.dirtHoed > 0) audio.cue('till');
-          else if (swingResult.hitTree === true || swingResult.treeRemoved === true) audio.cue('chop');
+          else if (
+            swingResult.hitTree === true || swingResult.treeRemoved === true ||
+            (swingResult.hitTree === false && (swingResult.hitObject === true || axePropTree != null))
+          ) audio.cue('chop');
           else if (
             swingResult.hitStone === true || swingResult.stoneBroken === true ||
             swingResult.hitBoulder === true || swingResult.boulderBroken === true ||
@@ -4170,8 +4187,43 @@ export function registerGame(engine, options = {}) {
         return;
       }
       if (!result.hitTree) {
-        // Axe.cs L81-84 asked nothing: no terrain feature on the tile. The source's empty-tile arm
-        // has no ported effect, so the swing keeps the pickaxe's silence.
+        // Q-166: Axe.cs L81-84 asked nothing - no terrain-feature tree on the tile. On the hollow
+        // overworld the scenery trees are `HollowProp`s that answer Axe's object arm instead
+        // (Axe.js L86-95, `performToolAction`): report that hit here. `hitObject` means the
+        // object arm removed the prop, i.e. the stump's last hit (the prop is already gone).
+        if (result.hitObject === true) {
+          particles.burst(center.x, center.y, COLORS.trunk, 12, 46);
+          camera.shake = 2;
+          player.message = 'The stump gives way — the tree is gone.';
+          return;
+        }
+        const propTree = propTreeAt(session.activeLocation ?? world, result.aimedAt);
+        if (propTree != null) {
+          if (propTree.locked === true) {
+            // Fog-bound scenery: the Crash Site Fallen Tree and (while the highway is closed) the
+            // firebreak flanks. The strike lands but the fog will not let the tree fall.
+            particles.burst(center.x, center.y, COLORS.trunk, 4, 24);
+            camera.shake = 0.6;
+            player.message = 'The fog binds this tree fast. It will not fall — not yet.';
+            return;
+          }
+          if (propTree.felled === true) {
+            // The hit that emptied the tree's health felled it into a stump (one-shot flag).
+            propTree.felled = false;
+            particles.burst(center.x, center.y, COLORS.trunk, 12, 46);
+            camera.shake = 2;
+            player.message = 'The tree crashes down — timber scatters, a stump remains.';
+            return;
+          }
+          particles.burst(center.x, center.y, COLORS.trunk, 5, 26);
+          camera.shake = 1;
+          player.message = propTree.stump === true
+            ? `The stump chips — ${Math.max(0, propTree.health)} left in it.`
+            : `The axe bites — ${Math.max(0, propTree.health)} health left in the tree.`;
+          return;
+        }
+        // Axe.cs L81-84 asked nothing and no scenery tree stands there: the source's empty-tile
+        // arm has no ported effect, so the swing keeps the pickaxe's silence.
         return;
       }
       // A feature took the hit and stayed. Wood chips fly on every tree hit — the L1124 chip
@@ -4189,6 +4241,18 @@ export function registerGame(engine, options = {}) {
       // Grass and soil answer false to an axe (the mow arm needs a MeleeWeapon, Grass.cs L208;
       // `HoeDirt` answers false), so nothing happened and no ported feedback exists for it.
     }
+  }
+
+  /**
+   * Q-166: the hollow-world scenery tree prop at a tile (`HollowProp` kind `'tree'`), or null.
+   * The axe's result fields only describe terrain-feature trees; a prop tree answers Axe's object
+   * arm, so the shell reads the prop back off the tile to report the swing.
+   * @param {object|null} loc @param {{ x: number, y: number }} tile
+   * @returns {object|null}
+   */
+  function propTreeAt(loc, tile) {
+    const obj = loc?.getObjectAt?.(tile.x, tile.y) ?? null;
+    return obj != null && obj.kind === 'tree' ? obj : null;
   }
 
   /**

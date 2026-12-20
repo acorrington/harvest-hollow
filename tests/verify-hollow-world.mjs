@@ -31,6 +31,7 @@
 import assert from 'node:assert/strict';
 import {
   buildHollowWorld,
+  applyHighwayState,
   HollowLocation,
   OVERWORLD_START,
   OVERWORLD_LOOP_LANDING,
@@ -40,6 +41,9 @@ import {
   OVERWORLD_HEIGHT,
   OVERWORLD_LOOP_WARP,
   OVERWORLD_HIGHWAY_EXIT,
+  TREE_PROP_HEALTH,
+  TREE_PROP_STUMP_HEALTH,
+  ROCK_PROP_HEALTH,
 } from '../games/harvest-hollow/world/hollowWorld.js';
 import { TILE_TYPE, SIM_TILE } from '../games/harvest-hollow/constants.js';
 import { LAYER } from '../js/locations/GameLocation.js';
@@ -456,6 +460,79 @@ check('a hollow wall blocks without the Water key — walls are not watering-can
     true,
     'the pond must still refill the can',
   );
+});
+
+check('Q-166: scenery trees and rocks carry the axe/pickaxe seams; the Fallen Tree and closed firebreak are fog-bound', () => {
+  const ow = buildHollowWorld().locations.get(OVERWORLD_KEY);
+  // A Homestead scenery tree (stamped by zone translation) points at the overworld for its tool
+  // seams, and carries the mature-tree surface Axe's object arm duck-types.
+  const tree = ow.getObjectAt(8, 14);
+  assert.equal(tree?.kind, 'tree');
+  assert.equal(tree.location, ow, 'a stamped tree must target the overworld for debris/removal');
+  assert.equal(tree.type, 'Tree');
+  assert.equal(tree.health, TREE_PROP_HEALTH);
+  assert.equal(tree.stump, false);
+  assert.equal(tree.locked, false);
+  // A scenery rock carries the Pickaxe stone-arm surface, and the axe must not catch it.
+  const rock = ow.getObjectAt(27, 2);
+  assert.equal(rock?.kind, 'rock');
+  assert.equal(rock.location, ow);
+  assert.equal(rock.isBreakableStone(), true);
+  assert.equal(rock.minutesUntilReady, ROCK_PROP_HEALTH);
+  assert.equal(rock.name, 'Stone');
+  assert.equal(rock.type, undefined, 'the axe object arm must not catch a rock prop');
+  // Scatter rocks (outside the legacy regions) carry the same surface.
+  const scatterRock = [...ow.objects.values()].find((o) => o.kind === 'rock' && o.tx !== 27 && o.ty !== 2);
+  assert.ok(scatterRock, 'the forest scatter plants breakable rocks');
+  assert.equal(scatterRock.location, ow);
+  assert.equal(scatterRock.isBreakableStone(), true);
+  // The pickaxe never chops a tree; the stone axe takes 1 health per hit, fells into a 5-health
+  // stump (with wood + sap debris) on the 10th hit, and answers true (remove) on the stump's 5th.
+  const axe = { toolType: 'Axe', upgradeLevel: 0, lastUser: null };
+  const pick = { toolType: 'Pickaxe', upgradeLevel: 0, lastUser: null };
+  assert.equal(tree.performToolAction(pick), false);
+  assert.equal(tree.health, TREE_PROP_HEALTH, 'a pickaxe swing does not chop a tree prop');
+  assert.equal(tree.performToolAction(axe), false);
+  assert.equal(tree.health, TREE_PROP_HEALTH - 1, 'one stone-axe hit takes one health off the tree');
+  for (let i = 0; i < 8; i++) assert.equal(tree.performToolAction(axe), false);
+  assert.equal(tree.health, 1);
+  assert.equal(tree.stump, false);
+  assert.equal(tree.performToolAction(axe), false, 'the felling hit leaves the stump prop on the map');
+  assert.equal(tree.stump, true);
+  assert.equal(tree.felled, true);
+  assert.equal(tree.health, TREE_PROP_STUMP_HEALTH);
+  assert.ok(ow.debris.some((d) => d.itemId === '(O)388'), 'the fall scatters wood resource debris');
+  assert.ok(ow.debris.some((d) => d.itemId === '(O)92'), 'the fall scatters tree sap debris');
+  for (let i = 0; i < 4; i++) assert.equal(tree.performToolAction(axe), false);
+  assert.equal(tree.performToolAction(axe), true, "the stump's last hit asks Axe to remove the prop");
+  // The Fallen Tree and the closed-world firebreak are fog-bound: no tool damages them.
+  const fallen = ow.getObjectAt(OVERWORLD_LANDMARKS.fallenTree.x, OVERWORLD_LANDMARKS.fallenTree.y);
+  assert.equal(fallen?.locked, true, 'the Fallen Tree is fog-bound');
+  assert.equal(fallen.performToolAction(axe), false);
+  assert.equal(fallen.health, TREE_PROP_HEALTH, 'the Fallen Tree takes no axe damage');
+  for (let ty = 83; ty <= 94; ty++) {
+    for (const tx of [OVERWORLD_LANDMARKS.fallenTree.x, OVERWORLD_LANDMARKS.fallenTree.x + 3]) {
+      if (tx === OVERWORLD_LANDMARKS.fallenTree.x && ty === OVERWORLD_LANDMARKS.fallenTree.y) continue;
+      const flank = ow.getObjectAt(tx, ty);
+      assert.equal(flank?.kind, 'tree');
+      assert.equal(flank.locked, true, `closed-world firebreak tree (${tx},${ty}) must be fog-bound`);
+    }
+  }
+  // An open-highway build plants the firebreak choppable and leaves no Fallen Tree.
+  const open = buildHollowWorld({ highwayOpen: true }).locations.get(OVERWORLD_KEY);
+  assert.equal(open.getObjectAt(OVERWORLD_LANDMARKS.fallenTree.x, OVERWORLD_LANDMARKS.fallenTree.y), null);
+  for (let ty = 83; ty <= 94; ty++) {
+    for (const tx of [OVERWORLD_LANDMARKS.fallenTree.x, OVERWORLD_LANDMARKS.fallenTree.x + 3]) {
+      if (tx === OVERWORLD_LANDMARKS.fallenTree.x && ty === OVERWORLD_LANDMARKS.fallenTree.y) continue;
+      assert.equal(open.getObjectAt(tx, ty)?.locked, false, `open-world firebreak tree (${tx},${ty}) unlocks`);
+    }
+  }
+  // The runtime highway flip unlocks the firebreak in place; its trees then take axe damage.
+  applyHighwayState(ow, true);
+  const opened = ow.getObjectAt(OVERWORLD_LANDMARKS.fallenTree.x + 3, 88);
+  assert.equal(opened?.locked, false, 'applyHighwayState(true) unlocks the firebreak');
+  assert.equal(opened.performToolAction(axe), false);
+  assert.equal(opened.health, TREE_PROP_HEALTH - 1, 'an unlocked firebreak tree takes axe damage');
 });
 
 // ---------------------------------------------------------------------------

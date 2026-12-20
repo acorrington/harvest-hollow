@@ -371,29 +371,44 @@ function paintProp(ctx, prop, atlases = null) {
   ctx.scale(PIXEL_ZOOM, PIXEL_ZOOM);
   const x = 0;
   const y = 0;
+  // Hit wobble: the same 40 ms flip the resource clumps use, driven by `prop.shakeTimer`
+  // (HollowProp.update ticks it down; the axe and pickaxe set it on a hit - Q-166).
+  const jitter = prop.shakeTimer > 0 ? (Math.floor(prop.shakeTimer / 40) % 2 === 0 ? 1 : -1) : 0;
 
   if (prop.kind === 'tree') {
-    ctx.fillStyle = 'rgba(0,0,0,0.22)';
-    ctx.fillRect(x - 3, y + 12, 22, 5);
-    ctx.fillStyle = COLORS.trunk;
-    ctx.fillRect(x + 6, y - 6, 4, 20);
-    ctx.fillStyle = COLORS.canopy[prop.variant];
-    ctx.fillRect(x - 2, y - 22, 20, 18);
-    ctx.fillStyle = COLORS.canopy[(prop.variant + 1) % 3];
-    ctx.fillRect(x + 1, y - 26, 14, 8);
-    ctx.fillStyle = 'rgba(255,255,255,0.08)';
-    ctx.fillRect(x - 2, y - 22, 20, 2);
+    if (prop.stump === true) {
+      // Q-166: a felled scenery tree's stump - a short trunk with a pale cut face.
+      ctx.fillStyle = 'rgba(0,0,0,0.22)';
+      ctx.fillRect(x - 1, y + 12, 18, 4);
+      ctx.fillStyle = COLORS.trunk;
+      ctx.fillRect(x + 5 + jitter, y + 5, 7, 10);
+      ctx.fillStyle = COLORS.canopy[prop.variant];
+      ctx.fillRect(x + 6 + jitter, y + 4, 5, 3);
+      ctx.fillStyle = 'rgba(255,255,255,0.12)';
+      ctx.fillRect(x + 6 + jitter, y + 4, 5, 1);
+    } else {
+      ctx.fillStyle = 'rgba(0,0,0,0.22)';
+      ctx.fillRect(x - 3, y + 12, 22, 5);
+      ctx.fillStyle = COLORS.trunk;
+      ctx.fillRect(x + 6 + jitter, y - 6, 4, 20);
+      ctx.fillStyle = COLORS.canopy[prop.variant];
+      ctx.fillRect(x - 2 + jitter, y - 22, 20, 18);
+      ctx.fillStyle = COLORS.canopy[(prop.variant + 1) % 3];
+      ctx.fillRect(x + 1 + jitter, y - 26, 14, 8);
+      ctx.fillStyle = 'rgba(255,255,255,0.08)';
+      ctx.fillRect(x - 2 + jitter, y - 22, 20, 2);
+    }
   } else if (prop.kind === 'rock') {
     ctx.fillStyle = 'rgba(0,0,0,0.2)';
     ctx.fillRect(x + 2, y + 11, 12, 3);
     // Stage B: the painted stone cell replaces the procedural rock when the bundle carries it.
     const sprite = spriteFrame('props_buildings', 'stone');
-    if (!sprite || !drawSpriteFrame(ctx, sprite, atlases, x, y)) {
+    if (!sprite || !drawSpriteFrame(ctx, sprite, atlases, x + jitter, y)) {
       ctx.fillStyle = COLORS.rock;
-      ctx.fillRect(x + 3, y + 3, 10, 9);
-      ctx.fillRect(x + 5, y, 6, 4);
+      ctx.fillRect(x + 3 + jitter, y + 3, 10, 9);
+      ctx.fillRect(x + 5 + jitter, y, 6, 4);
       ctx.fillStyle = COLORS.rockHi;
-      ctx.fillRect(x + 5, y + 1, 4, 2);
+      ctx.fillRect(x + 5 + jitter, y + 1, 4, 2);
     }
   } else if (prop.kind === 'beacon') {
     // Milestone 5: the beacon cairn — a stone stack with a cold crown until `lit` (the shell
