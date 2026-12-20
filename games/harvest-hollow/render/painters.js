@@ -21,7 +21,7 @@ import { FACING_VECTOR } from '../world/Player.js';
 // rect straight from the layout table (no registry coupling — the painters name their own cells),
 // and `drawSpriteFrame` paints it nearest-neighbour, answering false when the sheet is missing so
 // the procedural stub below keeps running. Both are Node-safe; `atlases` defaults to null.
-import { farmerWalkFrame, spriteFrame } from '../ruleset/spriteLayout.js';
+import { farmerWalkFrame, monsterAnimFrame, npcWalkFrame, spriteFrame } from '../ruleset/spriteLayout.js';
 import { drawSpriteFrame } from './spriteArt.js';
 
 /**
@@ -161,10 +161,22 @@ function paintMonsterArt(ctx, monster, atlases = null) {
   if (floating) ctx.fillRect(-4, -2, 8, 3);
   else ctx.fillRect(-6, -2, 12, 3);
 
-  // Stage B: the cell's bottom edge (-2) meets the shadow's top edge, so the monster still stands
-  // on its shadow; the health bar parks 1 px above the cell's top (-18).
-  const sprite = spriteFrame('monsters_items', monster.archetype ?? 'slime');
-  if (sprite && drawSpriteFrame(ctx, sprite, atlases, -8, -18)) {
+  // Q-167 Stage C: the 4-frame `monster_anim` loop (the shell tags `monster.animTime` with the
+  // real-time drift plus a per-monster position offset so packs do not move in lockstep).
+  // A missing sheet/cell falls back to the Stage B single cell, then the procedural body below;
+  // the health bar + telegraph code is the same either way.
+  const animFrame = monsterAnimFrame(
+    monster.archetype,
+    (monster.animTime ?? 0) + (pos.x * 0.01) + (pos.y * 0.013),
+  );
+  let drewSprite = animFrame != null && drawSpriteFrame(ctx, animFrame, atlases, -8, -18);
+  if (!drewSprite) {
+    // Stage B: the cell's bottom edge (-2) meets the shadow's top edge, so the monster still
+    // stands on its shadow; the health bar parks 1 px above the cell's top (-18).
+    const sprite = spriteFrame('monsters_items', monster.archetype ?? 'slime');
+    drewSprite = sprite != null && drawSpriteFrame(ctx, sprite, atlases, -8, -18);
+  }
+  if (drewSprite) {
     const max = monster.maxHealth > 0 ? monster.maxHealth : 1;
     const frac = clamp01(monster.health / max);
     ctx.fillStyle = 'rgba(0,0,0,0.55)';
@@ -321,9 +333,17 @@ function paintNpcArt(ctx, npc, atlases = null) {
   ctx.fillStyle = 'rgba(0,0,0,0.28)';
   ctx.fillRect(-6, -2, 12, 3);
 
-  // Stage B: the cell's bottom edge (-2) meets the shadow's top edge, exactly like the monsters.
-  const sprite = spriteFrame('characters_npcs', npc.portrait);
-  if (sprite && drawSpriteFrame(ctx, sprite, atlases, -8, -18)) {
+  // Q-167 Stage C: townsfolk walking their Overworld commute routes draw the 4-direction
+  // `npc_walk` frames (parkTownsfolk sets `facingDirection`/`isMoving`/`walkPhase`); stationary
+  // townsfolk, a missing sheet or an unknown portrait keep the Stage B single cell below.
+  const walkFrame = npcWalkFrame(npc.portrait, npc.facingDirection, npc.isMoving === true, npc.walkPhase ?? 0);
+  let drewNpc = walkFrame != null && drawSpriteFrame(ctx, walkFrame, atlases, -8, -18);
+  if (!drewNpc) {
+    // Stage B: the cell's bottom edge (-2) meets the shadow's top edge, exactly like the monsters.
+    const sprite = spriteFrame('characters_npcs', npc.portrait);
+    drewNpc = sprite != null && drawSpriteFrame(ctx, sprite, atlases, -8, -18);
+  }
+  if (drewNpc) {
     ctx.restore();
   } else {
     ctx.fillStyle = '#2f2a24'; // pants
@@ -386,6 +406,17 @@ function paintProp(ctx, prop, atlases = null) {
   // Hit wobble: the same 40 ms flip the resource clumps use, driven by `prop.shakeTimer`
   // (HollowProp.update ticks it down; the axe and pickaxe set it on a hit - Q-166).
   const jitter = prop.shakeTimer > 0 ? (Math.floor(prop.shakeTimer / 40) % 2 === 0 ? 1 : -1) : 0;
+
+  // Q-167 Stage C: the `interiors.png` sheet carries the furniture, station and landmark prop
+  // cells (bed, table, counter, cabinet, bench, pew, altar, stove, furnace, anvil, rack, press,
+  // planter, booth, jukebox, board, rope, window, millstone, sacks, ladder, waterwheel, signpost,
+  // lamp). A kind the sheet does not carry (tree, rock, beacon, ghostCap, chest, bin, ...) falls
+  // through to its own branch below, and a missing sheet/cell keeps the procedural stub.
+  const propCell = spriteFrame('interiors', prop.kind);
+  if (propCell && drawSpriteFrame(ctx, propCell, atlases, x + jitter, y)) {
+    ctx.restore();
+    return;
+  }
 
   if (prop.kind === 'tree') {
     if (prop.stump === true) {

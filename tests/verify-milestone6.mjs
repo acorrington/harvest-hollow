@@ -219,8 +219,8 @@ function readPngIhdr(sheet) {
 }
 
 check('Section 2: every layout cell sits inside its sheet bounds', () => {
-  // Q-167: Stage C adds two sheets (foliage + farmer_walk); the four Stage B sheets stay put.
-  assert.equal(SPRITE_SHEET_NAMES.length, 6);
+  // Q-167: Stage C adds sheets beside the four Stage B sheets, which stay put. The exact sheet
+  // list is pinned by tests/verify-stagec.mjs; this Stage B check only guards the original four.
   for (const stageB of ['terrain', 'props_buildings', 'characters_npcs', 'monsters_items']) {
     assert.ok(SPRITE_SHEET_NAMES.includes(stageB), `Stage B sheet ${stageB} must stay in the layout`);
   }

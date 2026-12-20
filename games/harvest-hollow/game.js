@@ -497,9 +497,19 @@ export function registerGame(engine, options = {}) {
           spot = { location: walk.location, tile: walk.tile };
           walkX = walk.fx;
           walkY = walk.fy;
+          // Q-167: the walk cycle's facing + phase for the npc_walk sprite frames.
+          actor.facingDirection = Number.isInteger(walk.facing) ? walk.facing : FACING.DOWN;
+          actor.isMoving = true;
+          actor.walkPhase = minute * 3.5;
         } else {
           spot = routineAt(TOWNSFOLK[id], minute);
         }
+      }
+      if (walkX == null) {
+        // Stationary townsperson (anchor, stop, or Vance's override): idle facing the camera.
+        actor.facingDirection = FACING.DOWN;
+        actor.isMoving = false;
+        actor.walkPhase = 0;
       }
       const loc = session.locations.get(spot.location);
       if (loc == null) continue; // an unregistered anchor would orphan the actor — skip it
@@ -3056,6 +3066,8 @@ export function registerGame(engine, options = {}) {
           // The painter's pulse phase rides the shell's real-time drift (state.drift, the same clock
           // the HUD's curfew pulse breathes on) so even a stationary monster's warning ring pulses.
           monster.threatPulse = 0.5 + 0.5 * Math.sin(state.drift * 9 + (monster.position?.x ?? 0) * 0.01);
+    // Q-167: the real-time clock for the 4-frame monster_anim loop (paintMonsterArt reads it).
+    monster.animTime = state.drift;
         }
       },
     },
@@ -4474,6 +4486,9 @@ export function registerGame(engine, options = {}) {
         // the first warp, then the mine — through the same call, against the viewport `syncViewport`
         // wrote. The farm stands in while nothing is active.
         const loc = session.activeLocation ?? world;
+        // Q-167: ripple-animate the sprite-drawn water in the terrain cache (4 fps, no-op without
+        // atlases / water tiles; the engine clock freezes while paused so the pond pauses too).
+        loc.updateWaterAnimation?.(eng.elapsedTime);
         sceneRenderer.renderLocation(ctx, loc, loc.viewport, {
           theme: stardewDemoRuleset.theme,
           terrain: { canvas: loc.terrainCanvas ?? null },

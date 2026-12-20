@@ -412,6 +412,16 @@ const FRAME_PAINTERS = {
   'terrain/waterB': (g) => groundWater(g, 1),
   'terrain/waterC': (g) => groundWater(g, 2),
 
+  // --- terrain.png: Stage C building & interior tiles (row 4, Q-167) ----------------------------
+  'terrain/floorA': (g) => floorPlanks(g, 0),
+  'terrain/floorB': (g) => floorPlanks(g, 1),
+  'terrain/wallInt': (g) => wallInterior(g),
+  'terrain/doorIn': (g) => doorCell(g, false),
+  'terrain/wallExt': (g) => wallExterior(g),
+  'terrain/roofExt': (g) => roofShingles(g),
+  'terrain/doorExt': (g) => doorCell(g, true),
+  'terrain/windowPane': (g) => windowPaneCell(g),
+
   // --- props_buildings.png (row 0) ----------------------------------------------------------
   'props_buildings/boulder': (g) => {
     // The boulder badge (registry `#8a8f98`): a chunky five-sided rock.
@@ -643,6 +653,37 @@ const FRAME_PAINTERS = {
     g.rect(9, 3, 1, 3, '#3f8f34');
   },
 
+  // --- interiors.png (Stage C, Q-167): outlined 16x16 furniture / station / landmark props ---------
+  'interiors/bed': (g) => interiorProp(g, 'bed'),
+  'interiors/table': (g) => interiorProp(g, 'table'),
+  'interiors/counter': (g) => interiorProp(g, 'counter'),
+  'interiors/cabinet': (g) => interiorProp(g, 'cabinet'),
+  'interiors/bench': (g) => interiorProp(g, 'bench'),
+  'interiors/pew': (g) => interiorProp(g, 'pew'),
+  'interiors/altar': (g) => interiorProp(g, 'altar'),
+  'interiors/stove': (g) => interiorProp(g, 'stove'),
+  'interiors/furnace': (g) => interiorProp(g, 'furnace'),
+  'interiors/anvil': (g) => interiorProp(g, 'anvil'),
+  'interiors/rack': (g) => interiorProp(g, 'rack'),
+  'interiors/press': (g) => interiorProp(g, 'press'),
+  'interiors/planter': (g) => interiorProp(g, 'planter'),
+  'interiors/booth': (g) => interiorProp(g, 'booth'),
+  'interiors/jukebox': (g) => interiorProp(g, 'jukebox'),
+  'interiors/board': (g) => interiorProp(g, 'board'),
+  'interiors/rope': (g) => interiorProp(g, 'rope'),
+  'interiors/window': (g) => interiorProp(g, 'window'),
+  'interiors/millstone': (g) => interiorProp(g, 'millstone'),
+  'interiors/sacks': (g) => interiorProp(g, 'sacks'),
+  'interiors/ladder': (g) => interiorProp(g, 'ladder'),
+  'interiors/waterwheel': (g) => interiorProp(g, 'waterwheel'),
+  'interiors/signpost': (g) => interiorProp(g, 'signpost'),
+  'interiors/lamp': (g) => interiorProp(g, 'lamp'),
+  'interiors/flower': (g) => interiorProp(g, 'flower'),
+  'interiors/moonBloom': (g) => interiorProp(g, 'moonBloom'),
+  'interiors/fence': (g) => interiorProp(g, 'fence'),
+  'interiors/log': (g) => interiorProp(g, 'log'),
+  'interiors/bin': (g) => interiorProp(g, 'bin'),
+
   // --- foliage.png (Stage C, Q-167): 32x32 scenery tree variants + a 16x16 stump ---------------
   // Variants match `HollowProp.variant` 0..2 (broad oak, leafy crown, conical pine); the palette
   // is COLORS.canopy / COLORS.trunk from constants.js. `paintProp` draws a tree at dx = -8,
@@ -659,6 +700,37 @@ for (let frame = 0; frame < 4; frame++) {
   FRAME_PAINTERS[`farmer_walk/right${frame}`] = (g) => farmerWalkFigure(g, 'right', frame);
   FRAME_PAINTERS[`farmer_walk/down${frame}`] = (g) => farmerWalkFigure(g, 'down', frame);
   FRAME_PAINTERS[`farmer_walk/left${frame}`] = (g) => farmerWalkFigure(g, 'left', frame);
+}
+
+// --- ground_edges.png + water_anim.png (Stage C, Q-167): autotile masks + ripple overlays ----------
+for (const material of ['path', 'soil', 'water']) {
+  for (let mask = 0; mask < 16; mask++) {
+    FRAME_PAINTERS[`ground_edges/${material}${mask}`] = (g) => groundEdge(g, material, mask);
+  }
+}
+for (let frame = 0; frame < 4; frame++) {
+  FRAME_PAINTERS[`water_anim/water${frame}`] = (g) => waterRipple(g, frame);
+}
+
+// --- monster_anim.png + npc_walk.png (Stage C, Q-167): 4-frame monster loops + townsfolk walks ----
+/** Townsfolk walk palettes (the same palette ids/stems as `painters.js` PALETTES + villagerFigure). */
+const NPC_WALK_PALETTES = {
+  gideon: { shirt: '#7a3b2e', shirtShade: '#5c2c22', pants: '#3a2f28', pantsShade: '#2c231e', skin: '#c9976b', skinShade: '#a87c55', hat: '#3d2a20', hatShade: '#2a1c15', hair: '#2a1c15', boot: '#22262e', eye: '#2b2018' },
+  clara: { shirt: '#3e6b4f', shirtShade: '#2e513b', pants: '#2e3a35', pantsShade: '#232d29', skin: '#d9ab7f', skinShade: '#b88d64', hat: '#28402f', hatShade: '#1c2e22', hair: '#6b4a2c', boot: '#22262e', eye: '#2b2018' },
+  vance: { shirt: '#33506e', shirtShade: '#263c52', pants: '#2a2e36', pantsShade: '#20232a', skin: '#c4906a', skinShade: '#a37452', hat: '#1f3247', hatShade: '#152333', hair: '#4a3a2a', boot: '#22262e', eye: '#2b2018' },
+  marge: { shirt: '#a06a2c', shirtShade: '#7c5020', pants: '#3a2c22', pantsShade: '#2c211a', skin: '#d9ab7f', skinShade: '#b88d64', hat: '#6b4519', hatShade: '#4e3112', hair: '#8a6a4a', boot: '#22262e', eye: '#2b2018' },
+};
+for (const arch of ['slime', 'blightCrawler', 'wispLure', 'hollowed', 'deepDweller']) {
+  for (let frame = 0; frame < 4; frame++) {
+    FRAME_PAINTERS[`monster_anim/${arch}${frame}`] = (g) => paintMonsterFrame(g, arch, frame);
+  }
+}
+for (const [npcId, pal] of Object.entries(NPC_WALK_PALETTES)) {
+  for (let frame = 0; frame < 4; frame++) {
+    for (const dir of ['up', 'right', 'down', 'left']) {
+      FRAME_PAINTERS[`npc_walk/${npcId}_${dir}${frame}`] = (g) => villagerWalkFigure(g, pal, dir, frame);
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -754,6 +826,741 @@ function groundSoil(g, variant) {
     g.rect(3, 7, 4, 1, '#7a5634');
     g.px(11, 6, '#7f5a36');
     g.px(4, 14, '#5c3f25');
+  }
+}
+
+/** Grass lip colours used by the path/soil transition masks. */
+const FRINGE_GRASS = Object.freeze({ base: COLORS.grass[0], dark: COLORS.grass[2], light: COLORS.grass[1] });
+
+/**
+ * One ground-edge transition cell: the material's base tile (path/soil/water) plus the rim on every
+ * side whose mask bit is set (bit 1 N, 2 E, 4 S, 8 W). Path/soil get a jagged grass lip + rounded
+ * corners; water gets a shallow shoreline band with foam pixels.
+ */
+function groundEdge(g, material, mask) {
+  if (material === 'path') groundPath(g, mask % 2);
+  else if (material === 'soil') groundSoil(g, mask % 2);
+  else groundWater(g, mask % 3);
+  if (material === 'water') waterShore(g, mask);
+  else grassFringe(g, mask);
+}
+
+/** A grass lip along each marked side (jagged inner edge, rounded outer corners). */
+function grassFringe(g, mask) {
+  const N = (mask & 1) !== 0;
+  const E = (mask & 2) !== 0;
+  const S = (mask & 4) !== 0;
+  const W = (mask & 8) !== 0;
+  const G1 = FRINGE_GRASS.base;
+  const G2 = FRINGE_GRASS.light;
+  const G3 = FRINGE_GRASS.dark;
+  for (let x = 0; x < 16; x++) {
+    if (N) {
+      const thick = 2 + ((x * 5 + 1) % 2);
+      for (let y = 0; y < thick; y++) g.px(x, y, y === 0 ? G3 : ((x + y) % 5 === 0 ? G2 : G1));
+      if (x % 4 === 1) g.px(x, thick, G3);
+    }
+    if (S) {
+      const thick = 2 + ((x * 3 + 2) % 2);
+      for (let y = 0; y < thick; y++) g.px(x, 15 - y, y === 0 ? G3 : ((x + y) % 5 === 1 ? G2 : G1));
+      if (x % 4 === 2) g.px(x, 15 - thick, G3);
+    }
+  }
+  for (let y = 0; y < 16; y++) {
+    if (W) {
+      const thick = 2 + ((y * 5 + 2) % 2);
+      for (let x = 0; x < thick; x++) g.px(x, y, x === 0 ? G3 : ((x + y) % 5 === 2 ? G2 : G1));
+      if (y % 4 === 1) g.px(thick, y, G3);
+    }
+    if (E) {
+      const thick = 2 + ((y * 3 + 1) % 2);
+      for (let x = 0; x < thick; x++) g.px(15 - x, y, x === 0 ? G3 : ((x + y) % 5 === 3 ? G2 : G1));
+      if (y % 4 === 2) g.px(15 - thick, y, G3);
+    }
+  }
+  // Rounded outer corners where two adjacent sides meet.
+  if (N && E) { g.rect(13, 0, 3, 1, G1); g.rect(15, 0, 1, 3, G1); g.px(15, 0, G3); }
+  if (E && S) { g.rect(13, 15, 3, 1, G1); g.rect(15, 13, 1, 3, G1); g.px(15, 15, G3); }
+  if (S && W) { g.rect(0, 15, 3, 1, G1); g.rect(0, 13, 1, 3, G1); g.px(0, 15, G3); }
+  if (W && N) { g.rect(0, 0, 3, 1, G1); g.rect(0, 0, 1, 3, G1); g.px(0, 0, G3); }
+}
+
+/** A shallow shoreline band (with foam + a deeper trough) along each marked water side. */
+function waterShore(g, mask) {
+  const N = (mask & 1) !== 0;
+  const E = (mask & 2) !== 0;
+  const S = (mask & 4) !== 0;
+  const W = (mask & 8) !== 0;
+  const shallow = COLORS.waterShallow;
+  const foam = '#9fd0ea';
+  const trough = '#27598a';
+  for (let x = 0; x < 16; x++) {
+    if (N) {
+      g.px(x, 0, shallow);
+      g.px(x, 1, x % 5 === 2 ? foam : shallow);
+      if (x % 3 === 0) g.px(x, 2, '#3676ad');
+    }
+    if (S) {
+      g.px(x, 15, shallow);
+      g.px(x, 14, x % 5 === 1 ? foam : shallow);
+      if (x % 3 === 1) g.px(x, 13, '#3676ad');
+    }
+  }
+  for (let y = 0; y < 16; y++) {
+    if (W) {
+      g.px(0, y, shallow);
+      g.px(1, y, y % 5 === 2 ? foam : shallow);
+      if (y % 3 === 0) g.px(2, y, '#3676ad');
+    }
+    if (E) {
+      g.px(15, y, shallow);
+      g.px(14, y, y % 5 === 1 ? foam : shallow);
+      if (y % 3 === 1) g.px(13, y, '#3676ad');
+    }
+  }
+  // Soft inner corner arcs where two sides meet.
+  if (N && E) { g.px(15, 0, COLORS.water); g.px(14, 0, foam); g.px(15, 1, foam); g.px(15, 2, trough); }
+  if (E && S) { g.px(15, 15, COLORS.water); g.px(14, 15, foam); g.px(15, 14, foam); g.px(15, 13, trough); }
+  if (S && W) { g.px(0, 15, COLORS.water); g.px(1, 15, foam); g.px(0, 14, foam); g.px(0, 13, trough); }
+  if (W && N) { g.px(0, 0, COLORS.water); g.px(1, 0, foam); g.px(0, 1, foam); g.px(0, 2, trough); }
+}
+
+/** A transparent animated-water ripple overlay frame: three clusters drifting across the 4 frames. */
+function waterRipple(g, frame) {
+  const shallow = COLORS.waterShallow;
+  const ripples = [[3, 3, 4], [9, 8, 4], [5, 13, 3]];
+  for (let i = 0; i < ripples.length; i++) {
+    const [bx, by, w] = ripples[i];
+    const x = (bx + ((frame + i) % 2) * 2) % 15;
+    const y = (by + frame + i * 3) % 16;
+    g.rect(x, y, w, 1, shallow);
+    if ((frame + i) % 2 === 0) g.px(x + 1, y, '#9fd0ea');
+    g.px((x + 2) % 15, (y + 4) % 16, '#27598a');
+  }
+}
+
+/** Interior wooden floorboard tile (two staggered joint phases: floorA / floorB). */
+function floorPlanks(g, variant) {
+  g.rect(0, 0, 16, 16, COLORS.floor);
+  for (let row = 0; row < 16; row += 4) {
+    g.rect(0, row, 16, 1, COLORS.floorHi);
+    g.rect(0, row + 3, 16, 1, COLORS.floorLine);
+    const jx = (5 + variant * 5 + ((row / 4) % 2) * 5) % 15;
+    g.rect(jx, row, 1, 3, COLORS.floorLine);
+    g.px((jx + 3) % 16, row + 1, COLORS.floorHi);
+    g.px((jx + 10) % 16, row + 2, '#927653');
+  }
+  for (let i = 0; i < 6; i++) {
+    g.px(Math.floor(g.rand() * 16), Math.floor(g.rand() * 16), '#957752');
+  }
+}
+
+/** Interior wall panel tile: vertical panelling with bevels and a stud per panel, seamless. */
+function wallInterior(g) {
+  g.rect(0, 0, 16, 16, COLORS.wall);
+  for (let x = 0; x < 16; x += 4) {
+    g.rect(x, 0, 1, 16, '#584838');
+    g.rect(x + 1, 0, 1, 16, COLORS.wallHi);
+  }
+  for (let y = 5; y < 16; y += 8) {
+    for (let x = 2; x < 16; x += 4) {
+      g.px(x, y, COLORS.wallHi);
+      g.px(x, y + 1, '#584838');
+    }
+  }
+}
+
+/** Exterior building facade tile: warm painted clapboard siding, seamless. */
+function wallExterior(g) {
+  g.rect(0, 0, 16, 16, '#8a7056');
+  for (let y = 0; y < 16; y += 4) {
+    g.rect(0, y, 16, 1, '#9c8063');
+    g.rect(0, y + 3, 16, 1, '#5f4b37');
+    g.px((y * 5 + 3) % 16, y + 1, '#7e654c');
+    g.px((y * 7 + 11) % 16, y + 2, '#7e654c');
+  }
+}
+
+/** Roof shingle tile for the top wall row of an outdoor building footprint. */
+function roofShingles(g) {
+  g.rect(0, 0, 16, 16, '#5d4032');
+  for (let row = 0; row < 16; row += 4) {
+    const off = (row / 4) % 2 === 0 ? 0 : 4;
+    g.rect(0, row, 16, 1, '#7a5542');
+    for (let x = off; x < 16; x += 8) {
+      g.rect(x, row + 1, 1, 3, '#433026');
+      g.px((x + 4) % 16, row + 2, '#6b4a3a');
+    }
+    g.rect(0, row + 3, 16, 1, '#433026');
+  }
+}
+
+/** Door tile in a wall: interior (warm panelled) or exterior (weathered plank). */
+function doorCell(g, exterior) {
+  const frame = exterior ? '#5a3f28' : COLORS.doorFrame;
+  const slab = exterior ? '#6a4a2c' : '#7a5636';
+  const panel = exterior ? '#573b22' : '#684828';
+  const hi = exterior ? '#7d5a38' : '#8f6a44';
+  g.rect(0, 0, 16, 16, frame);
+  g.rect(1, 1, 14, 15, '#4a3420');
+  g.rect(2, 2, 12, 14, slab);
+  g.rect(2, 2, 12, 1, hi);
+  g.rect(3, 4, 10, 4, panel);
+  g.rect(3, 10, 10, 4, panel);
+  g.rect(4, 5, 8, 2, slab);
+  g.rect(4, 11, 8, 2, slab);
+  g.rect(11, 8, 2, 2, '#e8c56a');
+  g.px(11, 8, '#fff0b0');
+  if (exterior) {
+    g.rect(1, 14, 14, 1, '#433026');
+    g.px(4, 3, '#8f6a44');
+    g.px(7, 14, '#8f6a44');
+  }
+}
+
+/** Daytime facade window tile: timber frame, two glass panes + mullion, pale sill. */
+function windowPaneCell(g) {
+  g.rect(0, 0, 16, 16, '#5a3f28');
+  g.rect(1, 1, 14, 13, '#3a5468');
+  g.rect(2, 2, 12, 11, '#446378');
+  g.rect(2, 2, 12, 1, '#2c4152');
+  g.rect(2, 6, 12, 1, '#2c4152');
+  g.rect(2, 11, 12, 2, '#2c4152');
+  g.rect(7, 2, 2, 11, '#5a3f28');
+  g.rect(2, 7, 12, 1, '#5a3f28');
+  g.rect(3, 3, 3, 3, '#6f96ab');
+  g.rect(3, 3, 2, 1, '#9dc4d6');
+  g.rect(9, 8, 3, 2, '#6f96ab');
+  g.rect(8, 4, 2, 1, '#5a7d92');
+  g.rect(0, 14, 16, 2, COLORS.doorFrame);
+  g.rect(0, 14, 16, 1, '#9c8063');
+  g.rect(0, 0, 16, 1, '#6b4a2c');
+}
+
+/** One interior / station / landmark prop cell (16x16, outlined by the sheet pass). */
+function interiorProp(g, kind) {
+  switch (kind) {
+    case 'bed': {
+      g.rect(2, 1, 12, 13, '#5a3f28');
+      g.rect(2, 1, 12, 2, '#7a5a3a');
+      g.rect(1, 3, 14, 2, '#6b4a2c');
+      g.rect(3, 4, 4, 3, '#e8e0d0');
+      g.rect(7, 4, 7, 9, '#8a4a3a');
+      g.rect(7, 4, 7, 1, '#a45c4a');
+      g.rect(8, 6, 5, 1, '#7a3f31');
+      g.rect(3, 8, 4, 5, '#7a5a3a');
+      g.rect(2, 12, 12, 2, '#5a3f28');
+      break;
+    }
+    case 'table': {
+      g.rect(1, 4, 14, 4, '#8a6a42');
+      g.rect(1, 4, 14, 1, '#b08a5c');
+      g.rect(1, 7, 14, 1, '#5f452a');
+      g.rect(2, 8, 2, 6, '#5f452a');
+      g.rect(12, 8, 2, 6, '#5f452a');
+      g.rect(3, 8, 10, 1, '#6b4a2c');
+      g.rect(4, 3, 4, 1, '#c9a36a');
+      g.rect(9, 3, 3, 1, '#c9a36a');
+      break;
+    }
+    case 'counter': {
+      g.rect(1, 2, 14, 11, '#6b4a2c');
+      g.rect(1, 2, 14, 3, '#a8845a');
+      g.rect(1, 4, 14, 1, '#8a643c');
+      g.rect(3, 6, 4, 6, '#5a3c22');
+      g.rect(9, 6, 4, 6, '#5a3c22');
+      g.rect(4, 7, 2, 4, '#6b4a2c');
+      g.rect(10, 7, 2, 4, '#6b4a2c');
+      g.rect(7, 8, 2, 2, '#e8c56a');
+      break;
+    }
+    case 'cabinet': {
+      g.rect(2, 1, 12, 13, '#6b4a2c');
+      g.rect(3, 2, 10, 2, '#8a643c');
+      g.rect(3, 4, 10, 9, '#5f4227');
+      g.rect(4, 5, 3, 7, '#75522f');
+      g.rect(9, 5, 3, 7, '#75522f');
+      g.rect(7, 8, 1, 2, '#e8c56a');
+      g.rect(8, 8, 1, 2, '#e8c56a');
+      g.rect(2, 12, 12, 2, '#5a3c22');
+      break;
+    }
+    case 'bench': {
+      g.rect(1, 4, 14, 4, '#8a643c');
+      g.rect(1, 4, 14, 1, '#a8845a');
+      g.rect(1, 7, 14, 1, '#5f4227');
+      g.rect(2, 8, 2, 5, '#6b4a2c');
+      g.rect(12, 8, 2, 5, '#6b4a2c');
+      g.rect(4, 8, 8, 2, '#75522f');
+      g.rect(5, 11, 6, 1, '#5f4227');
+      break;
+    }
+    case 'pew': {
+      g.rect(2, 2, 12, 11, '#6b4a2c');
+      g.rect(2, 2, 12, 2, '#8a643c');
+      g.rect(3, 4, 10, 4, '#75522f');
+      g.rect(3, 8, 10, 2, '#8a643c');
+      g.rect(3, 10, 10, 2, '#4a3320');
+      g.rect(1, 2, 2, 11, '#c9a36a');
+      g.rect(13, 2, 2, 11, '#c9a36a');
+      break;
+    }
+    case 'altar': {
+      g.rect(2, 6, 12, 9, '#9a9790');
+      g.rect(2, 6, 12, 1, '#b8b4ac');
+      g.rect(2, 10, 12, 1, '#7d7a73');
+      g.rect(1, 4, 14, 4, '#eae4d6');
+      g.rect(1, 7, 14, 1, '#c9bfae');
+      g.rect(3, 8, 4, 4, '#eae4d6');
+      g.rect(3, 8, 1, 4, '#cfc5b2');
+      g.rect(10, 3, 2, 3, '#f0e6d6');
+      g.rect(10, 1, 2, 2, '#f7d24f');
+      g.px(11, 1, '#fff0b0');
+      break;
+    }
+    case 'stove': {
+      g.rect(3, 5, 10, 9, '#3a3732');
+      g.rect(5, 3, 6, 2, '#3a3732');
+      g.rect(10, 0, 2, 4, '#2c2a26');
+      g.rect(4, 6, 8, 1, '#55504a');
+      g.rect(4, 9, 8, 4, '#2a2824');
+      g.rect(6, 9, 4, 3, '#e8913a');
+      g.rect(7, 10, 2, 1, '#f7d24f');
+      g.rect(3, 13, 10, 1, '#2c2a26');
+      g.rect(7, 5, 2, 2, '#55504a');
+      break;
+    }
+    case 'furnace': {
+      g.rect(1, 2, 14, 12, '#6e6a63');
+      g.rect(1, 2, 14, 2, '#8a857c');
+      g.rect(2, 5, 3, 2, '#77726a');
+      g.rect(11, 5, 3, 2, '#77726a');
+      g.rect(4, 6, 8, 7, '#2a1a12');
+      g.rect(5, 9, 6, 3, '#e8913a');
+      g.rect(6, 10, 4, 2, '#f7d24f');
+      g.px(8, 8, '#f7d24f');
+      g.rect(1, 12, 14, 2, '#57534d');
+      break;
+    }
+    case 'anvil': {
+      g.rect(4, 9, 8, 5, '#6b4a2c');
+      g.rect(4, 9, 8, 1, '#8a643c');
+      g.rect(2, 4, 12, 4, '#3a3d40');
+      g.rect(1, 4, 2, 2, '#3a3d40');
+      g.rect(6, 8, 4, 2, '#3a3d40');
+      g.rect(3, 4, 9, 1, '#777c80');
+      g.rect(10, 5, 2, 1, '#55595c');
+      break;
+    }
+    case 'rack': {
+      g.rect(3, 2, 2, 12, '#5a3f28');
+      g.rect(11, 2, 2, 12, '#5a3f28');
+      g.rect(3, 4, 10, 1, '#7a5a3a');
+      g.rect(3, 11, 10, 1, '#7a5a3a');
+      g.rect(7, 3, 1, 10, '#9a9a94');
+      g.rect(6, 5, 3, 1, '#b07a4a');
+      g.px(7, 2, '#c9cdd0');
+      g.rect(3, 13, 2, 1, '#3f2c1c');
+      g.rect(11, 13, 2, 1, '#3f2c1c');
+      break;
+    }
+    case 'press': {
+      g.rect(3, 2, 2, 12, '#6b4a2c');
+      g.rect(11, 2, 2, 12, '#6b4a2c');
+      g.rect(3, 2, 10, 2, '#8a643c');
+      g.rect(4, 8, 8, 3, '#8a643c');
+      g.rect(4, 8, 8, 1, '#a8845a');
+      g.rect(7, 4, 2, 4, '#55504a');
+      g.rect(7, 3, 2, 1, '#8a857c');
+      g.rect(10, 11, 2, 2, '#7a9a5a');
+      g.px(11, 13, '#9dc47a');
+      g.rect(3, 13, 10, 1, '#4a3320');
+      break;
+    }
+    case 'planter': {
+      g.rect(1, 6, 14, 7, '#7a5634');
+      g.rect(1, 6, 14, 1, '#a8845a');
+      g.rect(2, 7, 12, 2, '#4a3a26');
+      g.rect(3, 9, 10, 1, '#5f4327');
+      g.rect(5, 12, 6, 1, '#4a3320');
+      g.rect(3, 2, 3, 5, '#4f8a3c');
+      g.rect(7, 1, 3, 6, '#4f8a3c');
+      g.rect(11, 3, 3, 4, '#4f8a3c');
+      g.rect(4, 2, 1, 3, '#7fc44f');
+      g.rect(8, 1, 1, 3, '#7fc44f');
+      g.rect(12, 3, 1, 2, '#7fc44f');
+      break;
+    }
+    case 'booth': {
+      g.rect(2, 2, 12, 7, '#9a3b32');
+      g.rect(2, 2, 12, 1, '#c25a4c');
+      g.rect(4, 4, 8, 3, '#b0473c');
+      g.rect(2, 9, 12, 3, '#8a332b');
+      g.rect(2, 9, 12, 1, '#b0473c');
+      g.rect(2, 12, 12, 2, '#3a2c24');
+      g.rect(3, 14, 2, 1, '#2a201b');
+      g.rect(11, 14, 2, 1, '#2a201b');
+      break;
+    }
+    case 'jukebox': {
+      g.rect(2, 2, 12, 4, '#7a3b2e');
+      g.rect(3, 1, 10, 2, '#a8553c');
+      g.rect(2, 5, 12, 9, '#6b3328');
+      g.rect(3, 3, 10, 2, '#f2c84b');
+      g.rect(4, 6, 8, 3, '#e8913a');
+      g.rect(5, 6, 6, 1, '#f7d24f');
+      g.rect(4, 10, 8, 2, '#3a2a1c');
+      g.rect(4, 10, 8, 1, '#c9a36a');
+      g.rect(6, 12, 4, 1, '#a8553c');
+      break;
+    }
+    case 'board': {
+      g.rect(3, 10, 2, 5, '#5a3f28');
+      g.rect(11, 10, 2, 5, '#5a3f28');
+      g.rect(1, 1, 14, 10, '#6b4a2c');
+      g.rect(2, 2, 12, 8, '#8a643c');
+      g.rect(3, 3, 4, 5, '#e8e0d0');
+      g.rect(8, 3, 5, 3, '#e8e0d0');
+      g.rect(8, 7, 5, 2, '#d8c9a8');
+      g.px(5, 3, '#c25a4c');
+      g.px(10, 3, '#c25a4c');
+      g.rect(4, 5, 2, 1, '#8a7a62');
+      g.rect(9, 5, 3, 1, '#8a7a62');
+      break;
+    }
+    case 'rope': {
+      g.rect(3, 5, 10, 8, '#8a6a3b');
+      g.rect(4, 4, 8, 2, '#8a6a3b');
+      g.rect(5, 3, 6, 2, '#a3803f');
+      g.rect(5, 6, 6, 4, '#6f5430');
+      g.rect(6, 7, 4, 2, '#5a421f');
+      g.rect(3, 9, 10, 1, '#6f5430');
+      g.rect(6, 11, 4, 1, '#a3803f');
+      g.rect(2, 8, 2, 2, '#5a421f');
+      g.rect(12, 6, 2, 2, '#5a421f');
+      break;
+    }
+    case 'window': {
+      g.rect(1, 2, 14, 10, '#5a3f28');
+      g.rect(2, 3, 12, 7, '#3a4a52');
+      g.rect(3, 4, 4, 2, '#587a90');
+      g.rect(3, 4, 3, 1, '#8fb4c8');
+      g.rect(9, 6, 4, 2, '#4a6474');
+      g.rect(7, 3, 2, 7, '#5a3f28');
+      g.rect(2, 6, 12, 1, '#5a3f28');
+      g.rect(0, 12, 16, 2, '#8a643c');
+      g.rect(0, 12, 16, 1, '#a8845a');
+      break;
+    }
+    case 'millstone': {
+      g.rect(4, 1, 8, 13, '#8a8780');
+      g.rect(2, 3, 12, 9, '#8a8780');
+      g.rect(4, 2, 8, 1, '#a9a59c');
+      g.rect(2, 4, 1, 7, '#a9a59c');
+      g.rect(12, 4, 2, 7, '#6e6b64');
+      g.rect(5, 11, 6, 1, '#6e6b64');
+      g.rect(7, 7, 2, 2, '#3a3834');
+      g.rect(5, 4, 2, 1, '#b8b4ab');
+      g.rect(6, 6, 4, 1, '#7a7770');
+      g.rect(6, 9, 4, 1, '#7a7770');
+      break;
+    }
+    case 'sacks': {
+      g.rect(2, 5, 12, 9, '#c9b88a');
+      g.rect(3, 9, 10, 1, '#a8976c');
+      g.rect(4, 2, 8, 4, '#dcd0a8');
+      g.rect(6, 1, 4, 2, '#8a7a54');
+      g.rect(5, 6, 3, 2, '#e8dcc0');
+      g.rect(8, 11, 4, 2, '#b3a278');
+      g.rect(4, 13, 8, 1, '#a8976c');
+      break;
+    }
+    case 'ladder': {
+      g.rect(4, 0, 2, 15, '#5a3f28');
+      g.rect(10, 0, 2, 15, '#5a3f28');
+      g.rect(4, 0, 1, 15, '#7a5a3a');
+      g.rect(10, 0, 1, 15, '#7a5a3a');
+      for (let r = 2; r < 14; r += 3) {
+        g.rect(5, r, 6, 1, '#8a643c');
+        g.px(6, r, '#a8845a');
+      }
+      break;
+    }
+    case 'waterwheel': {
+      // Octagonal timber wheel with a hub and four spokes.
+      g.rect(4, 1, 8, 14, '#6b4a2c');
+      g.rect(2, 3, 12, 10, '#6b4a2c');
+      g.rect(1, 5, 14, 6, '#6b4a2c');
+      g.rect(5, 2, 6, 12, '#8a643c');
+      g.rect(3, 4, 10, 8, '#8a643c');
+      g.rect(2, 6, 12, 4, '#8a643c');
+      g.rect(4, 4, 8, 8, '#3a2c1c');
+      g.rect(5, 5, 6, 6, '#6b4a2c');
+      g.rect(7, 7, 2, 2, '#c9a36a');
+      g.rect(7, 3, 2, 10, '#5a3f28');
+      g.rect(3, 7, 10, 2, '#5a3f28');
+      g.px(4, 3, '#a8845a');
+      g.px(11, 3, '#a8845a');
+      g.px(4, 12, '#a8845a');
+      g.px(11, 12, '#a8845a');
+      break;
+    }
+    case 'signpost': {
+      g.rect(7, 6, 2, 10, '#6b4a2c');
+      g.rect(7, 6, 1, 10, '#8a643c');
+      g.rect(2, 3, 12, 4, '#8a643c');
+      g.rect(2, 3, 12, 1, '#a8845a');
+      g.rect(13, 4, 2, 2, '#8a643c');
+      g.rect(4, 4, 7, 1, '#5a3f28');
+      g.rect(4, 6, 9, 1, '#5a3f28');
+      g.rect(7, 12, 2, 2, '#4a3320');
+      break;
+    }
+    case 'lamp': {
+      g.rect(7, 6, 2, 9, '#3a3630');
+      g.rect(5, 14, 6, 2, '#2a2622');
+      g.rect(7, 6, 1, 8, '#55504a');
+      g.rect(5, 2, 6, 4, '#3a3630');
+      g.rect(6, 3, 4, 2, '#ffd9a0');
+      g.rect(6, 2, 4, 1, '#f2a33c');
+      g.px(7, 3, '#fff0b0');
+      g.rect(4, 1, 8, 1, '#2a2622');
+      break;
+    }
+    case 'flower': {
+      // Wildflower tuft: leafy base + three small golden blossoms (the old procedural flower,
+      // redrawn as a proper sprite so the Deep Woods clearings read as flowers, not tiles).
+      g.rect(2, 11, 12, 3, '#3d7a34');
+      g.rect(4, 9, 3, 2, '#4f9a42');
+      g.rect(9, 9, 3, 2, '#4f9a42');
+      g.rect(7, 10, 2, 3, '#356b2e');
+      g.rect(4, 8, 1, 2, '#356b2e');
+      g.rect(11, 8, 1, 2, '#356b2e');
+      g.rect(3, 5, 4, 3, '#e8d24f');
+      g.rect(4, 4, 2, 1, '#f7e58a');
+      g.px(4, 6, '#f2a33c');
+      g.rect(9, 6, 4, 3, '#e8d24f');
+      g.rect(10, 5, 2, 1, '#f7e58a');
+      g.px(10, 7, '#f2a33c');
+      g.rect(6, 2, 3, 3, '#f2c84b');
+      g.px(7, 2, '#fff0b0');
+      g.px(6, 3, '#f7e58a');
+      break;
+    }
+    case 'moonBloom': {
+      // Moon-Bloom: pale silver-blue petals on a tall stem, distinct from the golden wildflowers.
+      g.rect(7, 8, 2, 6, '#3f7a58');
+      g.rect(4, 11, 3, 2, '#4f9a6a');
+      g.rect(9, 12, 3, 2, '#4f9a6a');
+      g.px(8, 9, '#8fe0c0');
+      g.rect(6, 6, 4, 3, '#cfe8f4');
+      g.rect(4, 7, 2, 2, '#a9cfe6');
+      g.rect(10, 7, 2, 2, '#a9cfe6');
+      g.rect(7, 4, 2, 2, '#e8f6ff');
+      g.rect(5, 5, 2, 1, '#cfe8f4');
+      g.rect(9, 5, 2, 1, '#cfe8f4');
+      g.px(7, 5, '#ffffff');
+      g.px(10, 8, '#7fb8d8');
+      g.px(4, 9, '#7fb8d8');
+      break;
+    }
+    case 'fence': {
+      // A fence segment: two posts and a rail (the same shape as props_buildings/fence).
+      g.rect(3, 4, 2, 10, '#5b3a22');
+      g.rect(11, 4, 2, 10, '#5b3a22');
+      g.rect(2, 7, 12, 2, '#6b4a2c');
+      g.rect(2, 7, 12, 1, '#7a5636');
+      g.px(3, 4, '#8a6440');
+      g.px(11, 4, '#8a6440');
+      g.px(4, 12, '#4a2e1b');
+      g.px(12, 12, '#4a2e1b');
+      break;
+    }
+    case 'log': {
+      // A fallen log: horizontal trunk with a ring end and a tuft of moss.
+      g.rect(2, 7, 12, 5, '#6b4a2c');
+      g.rect(2, 7, 12, 1, '#8a643c');
+      g.rect(2, 11, 12, 1, '#4a3320');
+      g.rect(2, 7, 3, 5, '#8a6a42');
+      g.rect(3, 8, 1, 3, '#5a3f28');
+      g.rect(4, 9, 1, 2, '#a8845a');
+      g.rect(7, 5, 4, 2, '#4f8a3c');
+      g.rect(11, 6, 2, 1, '#5fa04a');
+      g.rect(5, 12, 7, 1, '#3a2a1c');
+      break;
+    }
+    case 'bin': {
+      // The shipping bin prop (same art as props_buildings/bin): plank box with a flat lid.
+      g.rect(2, 4, 12, 10, COLORS.binBody);
+      g.rect(2, 2, 12, 3, COLORS.binLid);
+      g.rect(2, 2, 12, 1, COLORS.binTrim);
+      g.rect(2, 7, 12, 1, COLORS.binDark);
+      g.rect(2, 10, 12, 1, COLORS.binDark);
+      g.rect(3, 3, 10, 1, '#b07c42');
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+/** One 16x16 townsfolk walk frame (villager proportions: hat, head, shirt, legs/boots). */
+function villagerWalkFigure(g, pal, dir, frame) {
+  if (dir === 'left') {
+    villagerWalkFigure(mirrorCellX(g), pal, 'right', frame);
+    return;
+  }
+  const step = frame === 0 ? -1 : frame === 2 ? 1 : 0;
+  if (dir === 'right') {
+    g.rect(5, 0, 5, 3, pal.hat);
+    g.rect(3, 3, 11, 2, pal.hat);
+    g.rect(4, 3, 2, 1, pal.hatShade);
+    g.rect(5, 5, 6, 4, pal.skin);
+    g.rect(4, 5, 2, 4, pal.hair);
+    g.rect(9, 6, 2, 2, pal.eye);
+    g.rect(5, 8, 6, 1, pal.skinShade);
+    g.rect(4, 9, 8, 4, pal.shirt);
+    g.rect(4, 9, 1, 4, pal.shirtShade);
+    const armY = step < 0 ? 9 : step > 0 ? 11 : 10;
+    g.rect(6, armY, 3, 2, pal.shirt);
+    g.rect(7, armY + 2, 2, 1, pal.skin);
+    if (step < 0) {
+      g.rect(8, 13, 3, 2, pal.pants);
+      g.rect(9, 15, 3, 1, pal.boot);
+      g.rect(4, 13, 3, 1, pal.pants);
+      g.rect(3, 14, 4, 1, pal.boot);
+    } else if (step > 0) {
+      g.rect(4, 13, 3, 2, pal.pants);
+      g.rect(4, 15, 3, 1, pal.boot);
+      g.rect(9, 13, 3, 1, pal.pants);
+      g.rect(8, 14, 4, 1, pal.boot);
+    } else {
+      g.rect(4, 13, 3, 2, pal.pants);
+      g.rect(4, 15, 3, 1, pal.boot);
+      g.rect(9, 13, 3, 2, pal.pants);
+      g.rect(9, 15, 3, 1, pal.boot);
+    }
+    return;
+  }
+  g.rect(4, 0, 8, 3, pal.hat);
+  g.rect(2, 3, 12, 2, pal.hat);
+  g.rect(4, 3, 8, 1, pal.hatShade);
+  g.rect(4, 5, 8, 4, pal.skin);
+  if (dir === 'down') {
+    g.rect(5, 6, 2, 2, pal.eye);
+    g.rect(9, 6, 2, 2, pal.eye);
+    g.rect(4, 8, 8, 1, pal.skinShade);
+  } else {
+    g.rect(4, 6, 8, 3, pal.hair);
+    g.rect(4, 8, 8, 1, pal.skinShade);
+  }
+  g.rect(3, 9, 10, 4, pal.shirt);
+  g.rect(3, 9, 2, 4, pal.shirtShade);
+  const swing = step > 0 ? 1 : step < 0 ? -1 : 0;
+  g.rect(1, 10 + swing, 2, 2, pal.shirt);
+  g.rect(1, 12 + swing, 2, 1, pal.skin);
+  g.rect(13, 10 - swing, 2, 2, pal.shirt);
+  g.rect(13, 12 - swing, 2, 1, pal.skin);
+  if (step < 0) {
+    g.rect(4, 13, 3, 2, pal.pants);
+    g.rect(4, 15, 4, 1, pal.boot);
+    g.rect(9, 13, 3, 1, pal.pants);
+    g.rect(9, 14, 3, 1, pal.boot);
+  } else if (step > 0) {
+    g.rect(9, 13, 3, 2, pal.pants);
+    g.rect(8, 15, 4, 1, pal.boot);
+    g.rect(4, 13, 3, 1, pal.pants);
+    g.rect(4, 14, 3, 1, pal.boot);
+  } else {
+    g.rect(4, 13, 3, 2, pal.pants);
+    g.rect(4, 15, 3, 1, pal.boot);
+    g.rect(9, 13, 3, 2, pal.pants);
+    g.rect(9, 15, 3, 1, pal.boot);
+  }
+}
+
+/** One 16x16 monster loop frame: per-archetype squash/bob/leg/arm motion around the Stage B body. */
+function paintMonsterFrame(g, archetype, frame) {
+  switch (archetype) {
+    case 'slime': {
+      const bodyY = [6, 5, 6, 8][frame];
+      const topY = [4, 2, 4, 6][frame];
+      const left = [2, 3, 2, 1][frame];
+      const right = [13, 12, 13, 14][frame];
+      const width = right - left + 1;
+      g.rect(left, bodyY, width, 14 - bodyY, COLORS.slimeBody);
+      g.rect(left + 2, topY, width - 4, bodyY - topY + 1, COLORS.slimeBody);
+      g.rect(left + 2, topY + 1, 4, 3, COLORS.slimeHi);
+      const eyeY = [9, 8, 9, 11][frame];
+      g.rect(5, eyeY, 2, 2, '#1e3a14');
+      g.rect(9, eyeY, 2, 2, '#1e3a14');
+      if (frame === 3) {
+        g.rect(left + 1, 12, 3, 1, COLORS.slimeHi);
+        g.rect(right - 3, 12, 3, 1, COLORS.slimeHi);
+      }
+      break;
+    }
+    case 'blightCrawler': {
+      const bob = frame === 1 || frame === 3 ? -1 : 0;
+      g.rect(1, 8 + bob, 14, 5, COLORS.crawlerBody);
+      g.rect(3, 6 + bob, 10, 2, COLORS.crawlerBody);
+      const legLift = frame === 1 || frame === 3 ? 1 : 0;
+      g.rect(0, 12 + bob + legLift, 2, 3 - legLift, COLORS.crawlerBody);
+      g.rect(14, 12 + bob + legLift, 2, 3 - legLift, COLORS.crawlerBody);
+      g.rect(4, 12 + bob + (1 - legLift), 2, 2, '#3a2a5c');
+      g.rect(10, 12 + bob + (1 - legLift), 2, 2, '#3a2a5c');
+      g.rect(4, 9 + bob, 2, 2, COLORS.crawlerEye);
+      g.rect(10, 9 + bob, 2, 2, COLORS.crawlerEye);
+      g.rect(4, 7 + bob, 8, 1, '#4a2f73');
+      if (frame === 2) g.rect(6, 11 + bob, 4, 1, '#6b4a8c');
+      break;
+    }
+    case 'wispLure': {
+      const dy = [0, -1, -2, -1][frame];
+      g.rect(3, 4 + dy, 10, 7, COLORS.wispBody);
+      g.rect(5, 2 + dy, 6, 2, COLORS.wispBody);
+      const tailX = [7, 6, 7, 8][frame];
+      g.rect(tailX, 11 + dy, 2, 3, COLORS.wispBody);
+      const glow = [4, 5, 4, 3][frame];
+      g.rect(8 - Math.ceil(glow / 2), 6 - Math.floor(glow / 2) + dy, glow, glow, COLORS.wispGlow);
+      if (frame === 1 || frame === 2) g.px(7, 6 + dy, '#ffffff');
+      if (frame === 2) {
+        g.px(2, 5 + dy, '#bfe8d8');
+        g.px(13, 7 + dy, '#bfe8d8');
+      }
+      break;
+    }
+    case 'hollowed': {
+      const lean = [-1, 0, 1, 0][frame];
+      g.rect(2 + lean, 4, 12, 11, COLORS.hollowedBody);
+      g.rect(3 + lean, 1, 10, 3, COLORS.hollowedBody);
+      g.rect(5 + lean, 6, 2, 2, COLORS.hollowedEye);
+      g.rect(9 + lean, 6, 2, 2, COLORS.hollowedEye);
+      g.rect(7 + lean, 9, 1, 4, '#2a2a32');
+      g.rect(10 + lean, 11, 1, 3, '#2a2a32');
+      if (frame === 0) g.rect(0, 8, 2, 4, COLORS.hollowedBody);
+      if (frame === 2) g.rect(14, 8, 2, 4, COLORS.hollowedBody);
+      if (frame === 1 || frame === 3) {
+        g.rect(1, 11, 2, 3, COLORS.hollowedBody);
+        g.rect(13, 11, 2, 3, COLORS.hollowedBody);
+      }
+      break;
+    }
+    case 'deepDweller': {
+      const bob = frame === 1 || frame === 3 ? -1 : 0;
+      g.rect(1, 6 + bob, 14, 8, COLORS.dwellerBody);
+      g.rect(4, 3 + bob, 8, 3, COLORS.dwellerBody);
+      const armShift = frame === 0 ? -1 : frame === 2 ? 1 : 0;
+      g.rect(0, 8 + bob + armShift, 2, 5, COLORS.dwellerBody);
+      g.rect(14, 8 + bob - armShift, 2, 5, COLORS.dwellerBody);
+      g.rect(6, 4 + bob, 2, 2, COLORS.dwellerEye);
+      g.rect(9, 4 + bob, 2, 2, COLORS.dwellerEye);
+      g.rect(3, 12 + bob, 10, 1, '#5a3a2a');
+      if (frame === 1 || frame === 3) g.px(7, 11 + bob, COLORS.dwellerEye);
+      break;
+    }
+    default:
+      break;
   }
 }
 
@@ -1089,8 +1896,8 @@ function geode(g, shell, band, crystal) {
 // Main: paint every generated sheet, write the committed PNGs
 // ---------------------------------------------------------------------------
 
-/** Cells that are full-bleed tiles (they paint their own edge; no silhouette outline). */
-const FULL_BLEED = new Set(['terrain']);
+/** Cells that are full-bleed tiles or transparent overlays (no silhouette outline). */
+const FULL_BLEED = new Set(['terrain', 'ground_edges', 'water_anim']);
 
 /**
  * Q-167: the sheets the generator writes — every layout sheet whose `generated` flag is not `false`.

@@ -36,12 +36,66 @@ export const SPRITE_FRAME = 16;
 export const SPRITE_OUTLINE = '#1b1d29';
 
 /**
- * The four sheets. `cells` maps a cell name to its column/row; {@link spriteFrame} turns that into the
+ * Build the 16 mask cells of one `ground_edges.png` block: mask bit 1 = N, 2 = E, 4 = S, 8 = W;
+ * the mask's four cells sit in a 4x4 block whose columns start at `colBase`.
+ * @param {string} prefix @param {number} colBase @returns {Record<string, { col: number, row: number }>}
+ */
+function groundEdgeCells(prefix, colBase) {
+  const cells = {};
+  for (let mask = 0; mask < 16; mask++) {
+    cells[`${prefix}${mask}`] = { col: colBase + (mask % 4), row: Math.floor(mask / 4) };
+  }
+  return cells;
+}
+
+/**
+ * The nine sheets. `cells` maps a cell name to its column/row; {@link spriteFrame} turns that into the
  * `{ sheet, sx, sy, sw, sh }` frame the renderer consumes. Sheet pixel dimensions are derived, never
  * stored: `width = cols * SPRITE_FRAME`, `height = rows * SPRITE_FRAME` (the tests pin the committed
  * PNGs against exactly those numbers).
  * @type {Readonly<Record<string, { file: string, cols: number, rows: number, cells: Readonly<Record<string, { col: number, row: number }>> }>>}
  */
+/** The farmer_walk row names in `FACING` order (0 up, 1 right, 2 down, 3 left — Character.js). */
+export const FARMER_WALK_DIRS = Object.freeze(['up', 'right', 'down', 'left']);
+
+/** The number of walk frames per direction in `farmer_walk.png` (`[stepL, idle, stepR, idle]`). */
+export const FARMER_WALK_FRAME_COUNT = 4;
+
+/** The number of ripple frames in `water_anim.png` (one full cycle = 1 s at 4 fps). */
+export const WATER_ANIM_FRAME_COUNT = 4;
+
+/** The five monster archetypes that own a row in `monster_anim.png` (same order as the sheet rows). */
+export const MONSTER_ANIM_ARCHETYPES = Object.freeze(['slime', 'blightCrawler', 'wispLure', 'hollowed', 'deepDweller']);
+/** The number of loop frames per monster archetype in `monster_anim.png`. */
+export const MONSTER_ANIM_FRAME_COUNT = 4;
+/** Playback speeds (frames/sec) per monster archetype — heavier things move slower. */
+const MONSTER_ANIM_FPS = Object.freeze({ slime: 5, blightCrawler: 7, wispLure: 3, hollowed: 2.5, deepDweller: 2.5 });
+
+/** The four townsfolk portrait ids that own a 4-frame walk strip in `npc_walk.png`. */
+export const NPC_WALK_IDS = Object.freeze(['gideon', 'clara', 'vance', 'marge']);
+/** The number of walk frames per direction in `npc_walk.png` (`[stepL, idle, stepR, idle]`). */
+export const NPC_WALK_FRAME_COUNT = 4;
+
+/**
+ * Build the 64 `npc_walk.png` cells: each NPC owns 4 columns (frames) x 4 rows (directions in
+ * `FARMER_WALK_DIRS` order; column block = npcIndex * 4 + frame; row = direction). Cell names are
+ * `${npcId}_${dir}${frame}`, e.g. `clara_right2`.
+ */
+function npcWalkCells() {
+  const cells = {};
+  NPC_WALK_IDS.forEach((npcId, npcIndex) => {
+    FARMER_WALK_DIRS.forEach((dirName, row) => {
+      for (let frame = 0; frame < NPC_WALK_FRAME_COUNT; frame++) {
+        cells[`${npcId}_${dirName}${frame}`] = { col: npcIndex * NPC_WALK_FRAME_COUNT + frame, row };
+      }
+    });
+  });
+  return cells;
+}
+
+/** The ground-edge transition mask bits: bit 1 N, bit 2 E, bit 4 S, bit 8 W. */
+export const GROUND_EDGE_BITS = Object.freeze({ N: 1, E: 2, S: 4, W: 8 });
+
 export const SPRITE_SHEETS = Object.freeze({
   /**
    * Ground and mine tiles: the open-air terrain vocabulary plus every `MINE_TILES` sprite index the
@@ -58,7 +112,7 @@ export const SPRITE_SHEETS = Object.freeze({
   terrain: {
     file: 'terrain.png',
     cols: 8,
-    rows: 4,
+    rows: 5,
     generated: true,
     cells: Object.freeze({
       // Row 0 — the ground vocabulary.
@@ -92,6 +146,17 @@ export const SPRITE_SHEETS = Object.freeze({
       // Row 3 — two more water ripple phases, so a pond does not repeat one tile in a hard grid.
       waterB: { col: 0, row: 3 },
       waterC: { col: 1, row: 3 },
+      // Row 4 — Stage C (Q-167) building & interior tiles: interior floor/wall/door, the exterior
+      // facade / roof / door cells (`bakeTerrain` picks by `isOutdoors` + footprint) and the
+      // daytime window cell stamped over outdoor walls at each `litWindows` rect.
+      floorA: { col: 0, row: 4 },
+      floorB: { col: 1, row: 4 },
+      wallInt: { col: 2, row: 4 },
+      doorIn: { col: 3, row: 4 },
+      wallExt: { col: 4, row: 4 },
+      roofExt: { col: 5, row: 4 },
+      doorExt: { col: 6, row: 4 },
+      windowPane: { col: 7, row: 4 },
     }),
   },
 
@@ -190,6 +255,91 @@ export const SPRITE_SHEETS = Object.freeze({
   },
 
   /**
+   * Stage C (Q-167): seamless ground-transition overlays, 16 masks per material (4 columns x 4
+   * rows per block). `mask` bit 1 = north, 2 = east, 4 = south, 8 = west borders a different
+   * ground type: `path0..15` and `soil0..15` paint a grass lip on those sides, `water0..15` paint
+   * the shallow shoreline band. `HollowLocation.bakeTerrain` picks the cell from the neighbour mask.
+   */
+  ground_edges: {
+    file: 'ground_edges.png',
+    cols: 12,
+    rows: 4,
+    generated: true,
+    cells: Object.freeze({
+      ...groundEdgeCells('path', 0),
+      ...groundEdgeCells('soil', 4),
+      ...groundEdgeCells('water', 8),
+    }),
+  },
+
+  /**
+   * Stage C (Q-167): transparent animated-water ripple overlays (4 frames, 16x16, no outline;
+   * `HollowLocation.updateWaterAnimation` redraws each water tile's baked base cell and lays one
+   * frame over it at 4 fps with a per-tile phase offset).
+   */
+  water_anim: {
+    file: 'water_anim.png',
+    cols: 4,
+    rows: 1,
+    generated: true,
+    cells: Object.freeze({
+      water0: { col: 0, row: 0 },
+      water1: { col: 1, row: 0 },
+      water2: { col: 2, row: 0 },
+      water3: { col: 3, row: 0 },
+    }),
+  },
+
+  /**
+   * Stage C (Q-167): interior furniture, station props and overworld landmark cells (outlined
+   * 16x16 sprites keyed by `HollowProp.kind`). `paintProp` tries this sheet first for any prop
+   * kind it carries, then keeps the procedural branch as the fallback.
+   */
+  interiors: {
+    file: 'interiors.png',
+    cols: 8,
+    rows: 4,
+    generated: true,
+    cells: Object.freeze({
+      bed: { col: 0, row: 0 }, table: { col: 1, row: 0 }, counter: { col: 2, row: 0 }, cabinet: { col: 3, row: 0 },
+      bench: { col: 4, row: 0 }, pew: { col: 5, row: 0 }, altar: { col: 6, row: 0 }, stove: { col: 7, row: 0 },
+      furnace: { col: 0, row: 1 }, anvil: { col: 1, row: 1 }, rack: { col: 2, row: 1 }, press: { col: 3, row: 1 },
+      planter: { col: 4, row: 1 }, booth: { col: 5, row: 1 }, jukebox: { col: 6, row: 1 }, board: { col: 7, row: 1 },
+      rope: { col: 0, row: 2 }, window: { col: 1, row: 2 }, millstone: { col: 2, row: 2 }, sacks: { col: 3, row: 2 },
+      ladder: { col: 4, row: 2 }, waterwheel: { col: 5, row: 2 }, signpost: { col: 6, row: 2 }, lamp: { col: 7, row: 2 },
+      flower: { col: 0, row: 3 }, moonBloom: { col: 1, row: 3 }, fence: { col: 2, row: 3 }, log: { col: 3, row: 3 },
+      bin: { col: 4, row: 3 },
+    }),
+  },
+
+  /**
+   * Stage C (Q-167): monster animation loops — 4 frames per archetype, one row per archetype in
+   * `MONSTER_ANIM_ARCHETYPES` order (slime, blightCrawler, wispLure, hollowed, deepDweller).
+   */
+  monster_anim: {
+    file: 'monster_anim.png',
+    cols: 4,
+    rows: 5,
+    generated: true,
+    cells: Object.freeze(
+      Object.fromEntries(MONSTER_ANIM_ARCHETYPES.flatMap((arch, row) =>
+        Array.from({ length: MONSTER_ANIM_FRAME_COUNT }, (_, frame) => [`${arch}${frame}`, { col: frame, row }]))),
+    ),
+  },
+
+  /**
+   * Stage C (Q-167): the four townsfolk's 4-direction walk strips (16 columns = 4 NPCs x 4 frames,
+   * 4 rows = directions in `FARMER_WALK_DIRS` order). `npcWalkFrame` is the selector.
+   */
+  npc_walk: {
+    file: 'npc_walk.png',
+    cols: 16,
+    rows: 4,
+    generated: true,
+    cells: Object.freeze(npcWalkCells()),
+  },
+
+  /**
    * Stage C (Q-167): the overworld's scenery trees and stumps. A 32x32 cell grid (the canopy
    * overhangs the tile upward; `paintProp` anchors the frame bottom at the tile bottom, dx = -8,
    * dy = -16 art px), with the stump a 16x16 frame in its own grid slot. `tree0..tree2` match
@@ -274,11 +424,6 @@ export function spriteFrame(sheetName, cellName) {
   };
 }
 
-/** The farmer_walk row names in `FACING` order (0 up, 1 right, 2 down, 3 left — Character.js). */
-export const FARMER_WALK_DIRS = Object.freeze(['up', 'right', 'down', 'left']);
-
-/** The number of walk frames per direction in `farmer_walk.png` (`[stepL, idle, stepR, idle]`). */
-export const FARMER_WALK_FRAME_COUNT = 4;
 
 /** The FACING value the selector falls back to when handed something that is not 0..3. */
 const FARMER_WALK_FALLBACK_DIR = 2; // FACING.DOWN
@@ -307,4 +452,50 @@ export function farmerWalkFrame(facingDirection, moving, walkPhase) {
     frameIndex = Math.floor((wrapped / TAU) * FARMER_WALK_FRAME_COUNT) % FARMER_WALK_FRAME_COUNT;
   }
   return spriteFrame('farmer_walk', `${FARMER_WALK_DIRS[facing]}${frameIndex}`);
+}
+
+/**
+ * Q-167: the pure townsfolk walk-cycle selector — `(npcId, facingDirection, moving, walkPhase)` ->
+ * the `npc_walk` frame (same direction guard and `[stepL, idle, stepR, idle]` mapping as
+ * `farmerWalkFrame`), or `null` for an unknown portrait (the painter then keeps the Stage B
+ * portrait cell). No gameplay state is read or mutated.
+ * @param {string} npcId one of {@link NPC_WALK_IDS}
+ * @param {number} facingDirection 0..3 (FACING: 0 up, 1 right, 2 down, 3 left)
+ * @param {boolean} moving
+ * @param {number} walkPhase radians
+ * @returns {{ sheet: string, sx: number, sy: number, sw: number, sh: number } | null}
+ */
+export function npcWalkFrame(npcId, facingDirection, moving, walkPhase) {
+  const npcIndex = NPC_WALK_IDS.indexOf(npcId);
+  if (npcIndex === -1) return null;
+  const facing = Number.isInteger(facingDirection) && facingDirection >= 0 && facingDirection < FARMER_WALK_DIRS.length
+    ? facingDirection
+    : FARMER_WALK_FALLBACK_DIR;
+  let frameIndex = 1;
+  if (moving === true && typeof walkPhase === 'number' && Number.isFinite(walkPhase)) {
+    const TAU = Math.PI * 2;
+    const wrapped = ((walkPhase % TAU) + TAU) % TAU;
+    frameIndex = Math.floor((wrapped / TAU) * NPC_WALK_FRAME_COUNT) % NPC_WALK_FRAME_COUNT;
+  }
+  return spriteFrame('npc_walk', `${npcId}_${FARMER_WALK_DIRS[facing]}${frameIndex}`);
+}
+
+/**
+ * Q-167: the pure monster animation selector — `(archetype, timeSeconds)` -> a `monster_anim`
+ * frame. Each archetype loops its 4 cells at its own fps (`MONSTER_ANIM_FPS`); an unknown or
+ * missing archetype uses the slime row (matching the Stage B `monsters_items` fallback), and a
+ * non-finite time reads as 0. Negative times wrap deterministically. The painter passes
+ * `monster.animTime` (the shell's real-time drift) plus a per-monster offset so a pack of
+ * identical monsters does not animate in lockstep.
+ * @param {string|undefined} archetype
+ * @param {number} timeSeconds
+ * @returns {{ sheet: string, sx: number, sy: number, sw: number, sh: number } | null}
+ */
+export function monsterAnimFrame(archetype, timeSeconds) {
+  const name = MONSTER_ANIM_ARCHETYPES.includes(archetype) ? archetype : 'slime';
+  const fps = MONSTER_ANIM_FPS[name] ?? 4;
+  const time = typeof timeSeconds === 'number' && Number.isFinite(timeSeconds) ? timeSeconds : 0;
+  const steps = Math.floor(time * fps);
+  const frame = ((steps % MONSTER_ANIM_FRAME_COUNT) + MONSTER_ANIM_FRAME_COUNT) % MONSTER_ANIM_FRAME_COUNT;
+  return spriteFrame('monster_anim', `${name}${frame}`);
 }

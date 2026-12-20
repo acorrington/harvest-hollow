@@ -128,6 +128,25 @@ export function commuteAt(npc, minute) {
   const progress = (minute - active.start) / (active.end - active.start); // 0..1
   const d = active.to === 'errand' ? progress * total : (1 - progress) * total;
   const p = pointAlongRoute(route, d);
+  // Q-167: the walk facing (FACING: 0 up, 1 right, 2 down, 3 left) from the route's local
+  // direction — sampled a hair ahead/behind so corners face the new leg the moment the walker
+  // turns. A zero-length route falls back to its last segment; a stationary point faces down.
+  const ahead = pointAlongRoute(route, Math.min(total, d + 0.05));
+  const behind = pointAlongRoute(route, Math.max(0, d - 0.05));
+  // `d` grows along the route on the noon walk and shrinks on the evening walk home, so the
+  // motion direction (what the walker faces) is the d-derivative times the travel sign.
+  const travelSign = active.to === 'errand' ? 1 : -1;
+  let dx = (ahead.x - behind.x) * travelSign;
+  let dy = (ahead.y - behind.y) * travelSign;
+  if (Math.abs(dx) < 1e-9 && Math.abs(dy) < 1e-9) {
+    const a = route[route.length - 2];
+    const b = route[route.length - 1];
+    dx = (b[0] - a[0]) * travelSign;
+    dy = (b[1] - a[1]) * travelSign;
+  }
+  const facing = Math.abs(dx) < 1e-9 && Math.abs(dy) < 1e-9
+    ? 2
+    : Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 1 : 3) : (dy > 0 ? 2 : 0);
   return {
     location: OVERWORLD_KEY,
     state: 'commute',
@@ -135,6 +154,7 @@ export function commuteAt(npc, minute) {
     tile: { x: Math.round(p.x), y: Math.round(p.y) },
     fx: p.x,
     fy: p.y,
+    facing,
   };
 }
 

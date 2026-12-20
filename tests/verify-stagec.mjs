@@ -19,14 +19,24 @@ import {
   SPRITE_SHEETS,
   FARMER_WALK_DIRS,
   FARMER_WALK_FRAME_COUNT,
+  GROUND_EDGE_BITS,
+  WATER_ANIM_FRAME_COUNT,
+  MONSTER_ANIM_ARCHETYPES,
+  MONSTER_ANIM_FRAME_COUNT,
+  NPC_WALK_IDS,
+  NPC_WALK_FRAME_COUNT,
   farmerWalkFrame,
+  monsterAnimFrame,
+  npcWalkFrame,
   spriteFrame,
   spriteSheetSize,
 } from '../games/harvest-hollow/ruleset/spriteLayout.js';
 import { generatedSheetNames } from '../scripts/generate-stageb-assets.mjs';
-import { paintPlayerArt, paintProp } from '../games/harvest-hollow/render/painters.js';
+import { paintMonsterArt, paintNpcArt, paintPlayerArt, paintProp } from '../games/harvest-hollow/render/painters.js';
 import { HollowLocation } from '../games/harvest-hollow/world/hollowWorld.js';
-import { ART_TILE, TILE_TYPE } from '../games/harvest-hollow/constants.js';
+import { ART_TILE, SIM_TILE, TILE_TYPE } from '../games/harvest-hollow/constants.js';
+import { TOWNSFOLK } from '../js/npcs/townsfolkData.js';
+import { commuteAt } from '../js/npcs/NpcRoutine.js';
 
 const results = [];
 function check(name, fn) {
@@ -73,12 +83,19 @@ function makeMockCtx() {
 // ---------------------------------------------------------------------------
 
 check('Stage C layout: variable cells, the foliage + farmer_walk sheets, and committed PNG sizes', () => {
-  for (const name of ['foliage', 'farmer_walk']) {
+  for (const name of ['foliage', 'farmer_walk', 'ground_edges', 'water_anim', 'interiors', 'monster_anim', 'npc_walk']) {
     assert.ok(SPRITE_SHEET_NAMES.includes(name), `${name} sheet present`);
   }
+  assert.deepEqual(spriteSheetSize('interiors'), { width: 128, height: 64 }, '8 x 4 16px furniture cells');
+  assert.deepEqual(spriteSheetSize('monster_anim'), { width: 64, height: 80 }, '4 frames x 5 archetype rows');
+  assert.deepEqual(spriteSheetSize('npc_walk'), { width: 256, height: 64 }, '16 columns (4 NPCs x 4 frames) x 4 rows');
   assert.deepEqual(spriteSheetSize('foliage'), { width: 128, height: 32 }, '4 x 32px cells');
   assert.deepEqual(spriteSheetSize('farmer_walk'), { width: 64, height: 64 }, '4 x 4 16px cells');
-  assert.deepEqual(spriteSheetSize('terrain'), { width: 128, height: 64 }, 'terrain grew rows 2-3 for the ground cells');
+  assert.deepEqual(spriteSheetSize('ground_edges'), { width: 192, height: 64 }, '3 blocks x 4x4 mask cells');
+  assert.deepEqual(spriteSheetSize('water_anim'), { width: 64, height: 16 }, '4 ripple frames');
+  assert.deepEqual(spriteSheetSize('terrain'), { width: 128, height: 80 }, 'terrain grew rows 2-4 for ground + building tiles');
+  assert.equal(WATER_ANIM_FRAME_COUNT, 4);
+  assert.deepEqual({ ...GROUND_EDGE_BITS }, { N: 1, E: 2, S: 4, W: 8 });
 
   for (const name of SPRITE_SHEET_NAMES) {
     const sheet = SPRITE_SHEETS[name];
@@ -120,6 +137,77 @@ check('Stage C layout: variable cells, the foliage + farmer_walk sheets, and com
   }
   assert.deepEqual(spriteFrame('terrain', 'waterB'), { sheet: 'terrain', sx: 0, sy: 48, sw: 16, sh: 16 });
   assert.deepEqual(spriteFrame('terrain', 'waterC'), { sheet: 'terrain', sx: 16, sy: 48, sw: 16, sh: 16 });
+  // Row 4: interior/exterior building tiles.
+  for (const [cell, col] of [
+    ['floorA', 0], ['floorB', 1], ['wallInt', 2], ['doorIn', 3],
+    ['wallExt', 4], ['roofExt', 5], ['doorExt', 6], ['windowPane', 7],
+  ]) {
+    assert.deepEqual(
+      spriteFrame('terrain', cell),
+      { sheet: 'terrain', sx: col * 16, sy: 64, sw: 16, sh: 16 },
+      `terrain/${cell}`,
+    );
+  }
+  // interiors.png: the 24 furniture / station / landmark prop cells.
+  const interiorCells = [
+    ['bed', 0, 0], ['table', 1, 0], ['counter', 2, 0], ['cabinet', 3, 0],
+    ['bench', 4, 0], ['pew', 5, 0], ['altar', 6, 0], ['stove', 7, 0],
+    ['furnace', 0, 1], ['anvil', 1, 1], ['rack', 2, 1], ['press', 3, 1],
+    ['planter', 4, 1], ['booth', 5, 1], ['jukebox', 6, 1], ['board', 7, 1],
+    ['rope', 0, 2], ['window', 1, 2], ['millstone', 2, 2], ['sacks', 3, 2],
+    ['ladder', 4, 2], ['waterwheel', 5, 2], ['signpost', 6, 2], ['lamp', 7, 2],
+    ['flower', 0, 3], ['moonBloom', 1, 3], ['fence', 2, 3], ['log', 3, 3], ['bin', 4, 3],
+  ];
+  assert.equal(Object.keys(SPRITE_SHEETS.interiors.cells).length, interiorCells.length);
+  for (const [cell, col, row] of interiorCells) {
+    assert.deepEqual(
+      spriteFrame('interiors', cell),
+      { sheet: 'interiors', sx: col * 16, sy: row * 16, sw: 16, sh: 16 },
+      `interiors/${cell}`,
+    );
+  }
+  // Ground-edge mask blocks: path cols 0-3, soil cols 4-7, water cols 8-11; 4x4 mask grid per block.
+  for (let mask = 0; mask < 16; mask++) {
+    const colInBlock = mask % 4;
+    const row = Math.floor(mask / 4);
+    for (const [material, colBase] of [['path', 0], ['soil', 4], ['water', 8]]) {
+      assert.deepEqual(
+        spriteFrame('ground_edges', `${material}${mask}`),
+        { sheet: 'ground_edges', sx: (colBase + colInBlock) * 16, sy: row * 16, sw: 16, sh: 16 },
+        `ground_edges/${material}${mask}`,
+      );
+    }
+  }
+  // Animated water ripple overlay frames.
+  for (let frame = 0; frame < WATER_ANIM_FRAME_COUNT; frame++) {
+    assert.deepEqual(
+      spriteFrame('water_anim', `water${frame}`),
+      { sheet: 'water_anim', sx: frame * 16, sy: 0, sw: 16, sh: 16 },
+      `water_anim/water${frame}`,
+    );
+  }
+  // Monster loop cells: 4 frames per archetype row.
+  MONSTER_ANIM_ARCHETYPES.forEach((arch, row) => {
+    for (let frame = 0; frame < MONSTER_ANIM_FRAME_COUNT; frame++) {
+      assert.deepEqual(
+        spriteFrame('monster_anim', `${arch}${frame}`),
+        { sheet: 'monster_anim', sx: frame * 16, sy: row * 16, sw: 16, sh: 16 },
+        `monster_anim/${arch}${frame}`,
+      );
+    }
+  });
+  // Townsfolk walk cells: 4 NPC column blocks x 4 direction rows x 4 frames.
+  NPC_WALK_IDS.forEach((npcId, npcIndex) => {
+    FARMER_WALK_DIRS.forEach((dirName, row) => {
+      for (let frame = 0; frame < NPC_WALK_FRAME_COUNT; frame++) {
+        assert.deepEqual(
+          spriteFrame('npc_walk', `${npcId}_${dirName}${frame}`),
+          { sheet: 'npc_walk', sx: (npcIndex * NPC_WALK_FRAME_COUNT + frame) * 16, sy: row * 16, sw: 16, sh: 16 },
+          `npc_walk/${npcId}_${dirName}${frame}`,
+        );
+      }
+    });
+  });
   // Stage B cells keep their coordinates/sizes (row 0/1 untouched by the row-2 growth).
   assert.deepEqual(spriteFrame('terrain', 'grass'), { sheet: 'terrain', sx: 0, sy: 0, sw: 16, sh: 16 });
   assert.deepEqual(spriteFrame('terrain', 'elevatorLit'), { sheet: 'terrain', sx: 96, sy: 16, sw: 16, sh: 16 });
@@ -176,7 +264,7 @@ check('Stage C farmerWalkFrame: 4 dirs x 4 frames, idle/passing fallback, invali
   assert.equal(farmerWalkFrame(3, true, NaN).sy, 3 * 16, 'an invalid phase still keeps a valid facing');
 });
 
-check('Stage C ground bake: open-air tiles draw terrain row-2 cells, rebake keeps them, fallback is procedural', () => {
+check('Stage C ground bake: autotile masks, rebake keeps atlases, fallback is procedural', () => {
   const created = [];
   const makeCanvas = () => {
     const ctx = makeMockCtx();
@@ -192,14 +280,17 @@ check('Stage C ground bake: open-air tiles draw terrain row-2 cells, rebake keep
     },
   };
   try {
+    const terrainImg = { tag: 'terrain' };
+    const edgesImg = { tag: 'ground_edges' };
+    const animImg = { tag: 'water_anim' };
+    const atlases = { terrain: terrainImg, ground_edges: edgesImg, water_anim: animImg };
     const loc = new HollowLocation({
       key: 'StageCTest', name: 'Stage C test', width: 4, height: 1, isOutdoors: true, fill: TILE_TYPE.GRASS, seed: 123,
     });
     loc.setTile(TILE_TYPE.PATH, 1, 0);
     loc.setTile(TILE_TYPE.WATER, 2, 0);
     loc.setTile(TILE_TYPE.SOIL, 3, 0);
-    const terrainImg = { tag: 'terrain' };
-    loc.bakeTerrain({ terrain: terrainImg });
+    loc.bakeTerrain(atlases);
     const canvas = created[0];
     assert.equal(canvas.width, 4 * ART_TILE);
     assert.equal(canvas.height, ART_TILE);
@@ -207,7 +298,6 @@ check('Stage C ground bake: open-air tiles draw terrain row-2 cells, rebake keep
     assert.equal(ctx.imageSmoothingEnabled, false, 'the bake disables smoothing for crisp tiles');
     assert.equal(ctx.draws.length, 4, 'one sprite tile per open-air cell');
     for (const d of ctx.draws) {
-      assert.equal(d.image, terrainImg, 'draws from the terrain sheet');
       assert.equal(d.sw, SPRITE_FRAME);
       assert.equal(d.sh, SPRITE_FRAME);
       assert.equal(d.dw, SPRITE_FRAME);
@@ -215,20 +305,36 @@ check('Stage C ground bake: open-air tiles draw terrain row-2 cells, rebake keep
       assert.equal(d.dy, 0);
       assert.equal(d.dx % ART_TILE, 0);
     }
-    assert.equal(ctx.draws[0].sy, 2 * SPRITE_FRAME, 'grass comes from terrain row 2');
+    // Tile 0 (grass): a terrain row-2 grass variant.
+    assert.equal(ctx.draws[0].image, terrainImg);
+    assert.equal(ctx.draws[0].sy, 2 * SPRITE_FRAME);
     assert.ok([0, 16, 32].includes(ctx.draws[0].sx), 'grass draws grassA/B/C');
-    assert.equal(ctx.draws[1].sy, 2 * SPRITE_FRAME, 'path comes from terrain row 2');
-    assert.ok([48, 64].includes(ctx.draws[1].sx), 'path draws pathA/B');
-    const water = ctx.draws[2];
-    assert.ok(
-      (water.sy === 2 * SPRITE_FRAME && water.sx === 80) || (water.sy === 3 * SPRITE_FRAME && [0, 16].includes(water.sx)),
-      'water draws waterA (row 2) or waterB/waterC (row 3)',
-    );
-    assert.equal(ctx.draws[3].sy, 2 * SPRITE_FRAME, 'soil comes from terrain row 2');
+    // Tile 1 (path): its west neighbour is grass → mask 8 → ground_edges/path8 (col 0, row 2).
+    assert.equal(ctx.draws[1].image, edgesImg, 'path bordering grass draws a ground_edges cell');
+    assert.equal(ctx.draws[1].sx, 0);
+    assert.equal(ctx.draws[1].sy, 2 * SPRITE_FRAME);
+    // Tile 2 (water): west path + east soil are both banks → mask 2|8 = 10 → water10 (col 10, row 2).
+    assert.equal(ctx.draws[2].image, edgesImg, 'water bordering land draws a shoreline cell');
+    assert.equal(ctx.draws[2].sx, (8 + (10 % 4)) * SPRITE_FRAME);
+    assert.equal(ctx.draws[2].sy, Math.floor(10 / 4) * SPRITE_FRAME);
+    // Tile 3 (soil): only neighbour is water (not grass) → mask 0 → a terrain soilA/B variant.
+    assert.equal(ctx.draws[3].image, terrainImg);
+    assert.equal(ctx.draws[3].sy, 2 * SPRITE_FRAME);
     assert.ok([96, 112].includes(ctx.draws[3].sx), 'soil draws soilA/B');
+    // The water tile is recorded for the ripple animation with its baked frame + phase offset.
+    assert.equal(loc._waterTiles.length, 1);
+    const wt = loc._waterTiles[0];
+    assert.deepEqual(
+      { x: wt.x, y: wt.y, frame: wt.frame, offset: wt.offset },
+      {
+        x: 2 * ART_TILE, y: 0, offset: (2 * 7 + 0 * 13) & 3,
+        frame: { sheet: 'ground_edges', sx: 160, sy: 32, sw: 16, sh: 16 },
+      },
+    );
     // Rebaking with no argument reuses the remembered bundle (highway / beacon flips call it bare).
     loc.bakeTerrain();
     assert.equal(created[1]._ctx.draws.length, 4, 'an arg-less rebake keeps the sprite ground');
+    assert.equal(loc._waterTiles.length, 1, 'and rebuilds the same water tile list');
     // A missing sheet falls back to the procedural fills (fillRect, no drawImage).
     const fallback = new HollowLocation({
       key: 'StageCFallback', name: 'Stage C fallback', width: 4, height: 1, isOutdoors: true, fill: TILE_TYPE.GRASS, seed: 123,
@@ -236,22 +342,236 @@ check('Stage C ground bake: open-air tiles draw terrain row-2 cells, rebake keep
     fallback.setTile(TILE_TYPE.PATH, 1, 0);
     fallback.setTile(TILE_TYPE.WATER, 2, 0);
     fallback.setTile(TILE_TYPE.SOIL, 3, 0);
-    fallback.bakeTerrain({ terrain: null });
+    fallback.bakeTerrain({ terrain: null, ground_edges: null, water_anim: null });
     assert.equal(created[2]._ctx.draws.length, 0, 'a null sheet → no sprite draws');
     assert.ok(created[2]._ctx.rects.length > 4, 'a null sheet → procedural fillRect ground');
-    // A missing water cell only falls back for that tile (per-tile fallback, not all-or-nothing).
+    assert.equal(fallback._waterTiles.length, 0, 'no sprite water tiles → nothing to animate');
+    // Per-tile fallback: terrain loads but ground_edges does not → the water edge tile falls back
+    // to procedural fill while the grass tile still draws.
     const partial = new HollowLocation({
       key: 'StageCPartial', name: 'Stage C partial', width: 2, height: 1, isOutdoors: true, fill: TILE_TYPE.GRASS, seed: 123,
     });
     partial.setTile(TILE_TYPE.WATER, 1, 0);
     partial.bakeTerrain({ terrain: terrainImg });
-    assert.equal(created[3]._ctx.draws.length, 2, 'stub sheet draws both cells (waterA exists in layout)');
+    assert.equal(created[3]._ctx.draws.length, 1, 'grass draws; the water edge falls back without ground_edges');
+    assert.ok(created[3]._ctx.rects.length > 0, 'the water tile got its procedural fillRect');
+    assert.equal(partial._waterTiles.length, 0, 'a procedurally-fallback water tile is not animated');
     // Without a DOM the bake stays a Node-safe no-op that still remembers the bundle.
     delete globalThis.document;
     const nodeLoc = new HollowLocation({ key: 'StageCNode', name: 'Node', width: 2, height: 2, fill: TILE_TYPE.GRASS });
-    assert.equal(nodeLoc.bakeTerrain({ terrain: terrainImg }), nodeLoc);
+    assert.equal(nodeLoc.bakeTerrain(atlases), nodeLoc);
     assert.equal(nodeLoc.terrainCanvas, undefined, 'no DOM → no terrain canvas');
     assert.equal(nodeLoc._atlases?.terrain, terrainImg, 'the bundle is remembered even under Node');
+    assert.equal(nodeLoc.updateWaterAnimation(0), false, 'no canvas → no water animation');
+  } finally {
+    if (savedDocument === undefined) delete globalThis.document;
+    else globalThis.document = savedDocument;
+  }
+});
+
+check('Stage C autotile + animated water: neighbour masks pick edges and updateWaterAnimation cycles ripple overlays', () => {
+  const created = [];
+  const makeCanvas = () => {
+    const ctx = makeMockCtx();
+    const canvas = { width: 0, height: 0, _ctx: ctx, getContext: () => ctx };
+    created.push(canvas);
+    return canvas;
+  };
+  const savedDocument = globalThis.document;
+  globalThis.document = { createElement: () => makeCanvas() };
+  try {
+    const terrainImg = { tag: 'terrain' };
+    const edgesImg = { tag: 'ground_edges' };
+    const animImg = { tag: 'water_anim' };
+    const atlases = { terrain: terrainImg, ground_edges: edgesImg, water_anim: animImg };
+
+    // --- path masks: a 3-tile strip with grass above and below ---
+    const pathLoc = new HollowLocation({
+      key: 'StageCPath', name: 'Path masks', width: 5, height: 3, isOutdoors: true, fill: TILE_TYPE.GRASS, seed: 7,
+    });
+    pathLoc.setTile(TILE_TYPE.PATH, 1, 1);
+    pathLoc.setTile(TILE_TYPE.PATH, 2, 1);
+    pathLoc.setTile(TILE_TYPE.PATH, 3, 1);
+    pathLoc.bakeTerrain(atlases);
+    const pctx = created[0]._ctx;
+    const pathDraw = (tx) => pctx.draws.find((d) => d.dx === tx * ART_TILE && d.dy === ART_TILE);
+    // (1,1): N grass (1) + S grass (4) + W grass (8) = 13
+    assert.deepEqual(
+      { image: pathDraw(1).image, sx: pathDraw(1).sx, sy: pathDraw(1).sy },
+      { image: edgesImg, sx: (13 % 4) * 16, sy: Math.floor(13 / 4) * 16 },
+      'left end of the path gets N+S+W fringe (mask 13)',
+    );
+    // (2,1): N grass (1) + S grass (4) = 5 (both east/west are path)
+    assert.deepEqual(
+      { image: pathDraw(2).image, sx: pathDraw(2).sx, sy: pathDraw(2).sy },
+      { image: edgesImg, sx: (5 % 4) * 16, sy: Math.floor(5 / 4) * 16 },
+      'middle path tile gets N+S fringe (mask 5)',
+    );
+    // (3,1): N (1) + E grass (2) + S (4) = 7
+    assert.deepEqual(
+      { image: pathDraw(3).image, sx: pathDraw(3).sx, sy: pathDraw(3).sy },
+      { image: edgesImg, sx: (7 % 4) * 16, sy: Math.floor(7 / 4) * 16 },
+      'right end of the path gets N+E+S fringe (mask 7)',
+    );
+
+    // --- soil masks: a 3x3 field with grass around the centre ---
+    const soilLoc = new HollowLocation({
+      key: 'StageCSoil', name: 'Soil masks', width: 3, height: 3, isOutdoors: true, fill: TILE_TYPE.GRASS, seed: 11,
+    });
+    soilLoc.setTile(TILE_TYPE.SOIL, 1, 1);
+    soilLoc.bakeTerrain(atlases);
+    const soilDraw = created[1]._ctx.draws.find((d) => d.dx === ART_TILE && d.dy === ART_TILE);
+    assert.deepEqual(
+      { image: soilDraw.image, sx: soilDraw.sx, sy: soilDraw.sy },
+      { image: edgesImg, sx: (4 + (15 % 4)) * 16, sy: Math.floor(15 / 4) * 16 },
+      'a lone soil tile borders grass on all four sides (mask 15)',
+    );
+
+    // --- water masks + animation: a 2-tile pond row surrounded by grass ---
+    const waterLoc = new HollowLocation({
+      key: 'StageCWater', name: 'Water masks', width: 4, height: 3, isOutdoors: true, fill: TILE_TYPE.GRASS, seed: 3,
+    });
+    waterLoc.setTile(TILE_TYPE.WATER, 1, 1);
+    waterLoc.setTile(TILE_TYPE.WATER, 2, 1);
+    waterLoc.bakeTerrain(atlases);
+    const wctx = created[2]._ctx;
+    const waterDraw = (tx) => wctx.draws.find((d) => d.dx === tx * ART_TILE && d.dy === ART_TILE);
+    // (1,1): N (1) + S (4) + W (8) = 13 (east is water)
+    assert.deepEqual(
+      { image: waterDraw(1).image, sx: waterDraw(1).sx, sy: waterDraw(1).sy },
+      { image: edgesImg, sx: (8 + (13 % 4)) * 16, sy: Math.floor(13 / 4) * 16 },
+      'west pond tile gets N+S+W shoreline (mask 13)',
+    );
+    // (2,1): N (1) + E (2) + S (4) = 7 (west is water)
+    assert.deepEqual(
+      { image: waterDraw(2).image, sx: waterDraw(2).sx, sy: waterDraw(2).sy },
+      { image: edgesImg, sx: (8 + (7 % 4)) * 16, sy: Math.floor(7 / 4) * 16 },
+      'east pond tile gets N+E+S shoreline (mask 7)',
+    );
+    assert.equal(waterLoc._waterTiles.length, 2, 'both water tiles are recorded for animation');
+    const [w0, w1] = waterLoc._waterTiles;
+    assert.deepEqual({ x: w0.x, y: w0.y, offset: w0.offset }, { x: 16, y: 16, offset: (1 * 7 + 1 * 13) & 3 });
+    assert.deepEqual({ x: w1.x, y: w1.y, offset: w1.offset }, { x: 32, y: 16, offset: (2 * 7 + 1 * 13) & 3 });
+
+    // Ripple animation: at tick 0 each tile redraws its base shoreline cell then a water_anim frame.
+    wctx.draws.length = 0;
+    assert.equal(waterLoc.updateWaterAnimation(0), true, 'first frame paints');
+    assert.equal(wctx.draws.length, 4, 'two draws per water tile (base + ripple)');
+    assert.deepEqual(
+      wctx.draws.map((d) => ({ image: d.image, sx: d.sx, sy: d.sy, dx: d.dx, dy: d.dy })),
+      [
+        { image: edgesImg, sx: (8 + (13 % 4)) * 16, sy: Math.floor(13 / 4) * 16, dx: 16, dy: 16 },
+        { image: animImg, sx: ((0 + w0.offset) % 4) * 16, sy: 0, dx: 16, dy: 16 },
+        { image: edgesImg, sx: (8 + (7 % 4)) * 16, sy: Math.floor(7 / 4) * 16, dx: 32, dy: 16 },
+        { image: animImg, sx: ((0 + w1.offset) % 4) * 16, sy: 0, dx: 32, dy: 16 },
+      ],
+    );
+    assert.equal(wctx.imageSmoothingEnabled, false, 'animation keeps nearest-neighbour sampling');
+    assert.equal(waterLoc.updateWaterAnimation(0.1), false, 'same 4 fps tick → no repaint');
+    assert.equal(wctx.draws.length, 4);
+    assert.equal(waterLoc.updateWaterAnimation(0.3), true, 'next tick repaints');
+    assert.equal(wctx.draws.length, 8);
+    assert.equal(wctx.draws[5].sx, ((1 + w0.offset) % 4) * 16, 'tile 0 ripple advances one frame');
+    assert.equal(wctx.draws[7].sx, ((1 + w1.offset) % 4) * 16, 'tile 1 ripple advances one frame');
+    // No water_anim sheet → no animation; no water → no-op.
+    waterLoc._atlases = { terrain: terrainImg, ground_edges: edgesImg };
+    assert.equal(waterLoc.updateWaterAnimation(0.7), false, 'no water_anim sheet → no ripple overlay');
+    const dry = new HollowLocation({ key: 'StageCDry', name: 'Dry', width: 2, height: 2, fill: TILE_TYPE.GRASS });
+    dry.bakeTerrain(atlases);
+    assert.equal(dry._waterTiles.length, 0);
+    assert.equal(dry.updateWaterAnimation(0), false, 'no water tiles → no-op');
+  } finally {
+    if (savedDocument === undefined) delete globalThis.document;
+    else globalThis.document = savedDocument;
+  }
+});
+
+check('Stage C buildings & interiors: painted tiles, facade windows and furniture sprites with fallbacks', () => {
+  const created = [];
+  const makeCanvas = () => {
+    const ctx = makeMockCtx();
+    const canvas = { width: 0, height: 0, _ctx: ctx, getContext: () => ctx };
+    created.push(canvas);
+    return canvas;
+  };
+  const savedDocument = globalThis.document;
+  globalThis.document = { createElement: () => makeCanvas() };
+  try {
+    const terrainImg = { tag: 'terrain' };
+    const atlases = { terrain: terrainImg };
+
+    // Interior: floorboards, panelled wall, interior door.
+    const inside = new HollowLocation({
+      key: 'StageCInside', name: 'Inside', width: 3, height: 2, isOutdoors: false, fill: TILE_TYPE.FLOOR, seed: 5,
+    });
+    inside.setTile(TILE_TYPE.WALL, 2, 0);
+    inside.setTile(TILE_TYPE.DOOR, 2, 1);
+    inside.bakeTerrain(atlases);
+    const ictx = created[0]._ctx;
+    const at = (ctx, tx, ty) => ctx.draws.find((d) => d.dx === tx * ART_TILE && d.dy === ty * ART_TILE);
+    // (0,0) floorA (col 0), (1,0) floorB (col 1), (2,0) wallInt (col 2), (2,1) doorIn (col 3): row 4.
+    assert.deepEqual([at(ictx, 0, 0).sx, at(ictx, 0, 0).sy], [0, 64], 'interior floor draws floorA');
+    assert.deepEqual([at(ictx, 1, 0).sx, at(ictx, 1, 0).sy], [16, 64], 'interior floor alternates floorB');
+    assert.deepEqual([at(ictx, 2, 0).sx, at(ictx, 2, 0).sy], [32, 64], 'interior wall draws wallInt');
+    assert.deepEqual([at(ictx, 2, 1).sx, at(ictx, 2, 1).sy], [48, 64], 'interior door draws doorIn');
+    assert.ok(ictx.draws.every((d) => d.image === terrainImg));
+
+    // Outdoors: footprint roof row (y0), facade walls, exterior door, and a daytime window pane
+    // stamped over the wall at a litWindows rect after the tile pass.
+    const outside = new HollowLocation({
+      key: 'StageCOutside', name: 'Outside', width: 4, height: 4, isOutdoors: true, fill: TILE_TYPE.GRASS, seed: 5,
+    });
+    outside.footprints.push({ x0: 1, y0: 1, x1: 2, y1: 2, doorX: 2, doorY: 2 });
+    outside.setTile(TILE_TYPE.WALL, 1, 1);
+    outside.setTile(TILE_TYPE.WALL, 2, 1);
+    outside.setTile(TILE_TYPE.WALL, 1, 2);
+    outside.setTile(TILE_TYPE.DOOR, 2, 2);
+    outside.litWindows.push({ x: 1, y: 2, w: 1, h: 1 });
+    outside.bakeTerrain(atlases);
+    const octx = created[1]._ctx;
+    assert.deepEqual([at(octx, 1, 1).sx, at(octx, 1, 1).sy], [80, 64], 'footprint top row draws roofExt');
+    assert.deepEqual([at(octx, 2, 1).sx, at(octx, 2, 1).sy], [80, 64], 'whole roof row is roofExt');
+    const wallDraws = octx.draws.filter((d) => d.dx === ART_TILE && d.dy === 32);
+    assert.deepEqual(wallDraws.map((d) => [d.sx, d.sy]), [[64, 64], [112, 64]], 'wallExt then the windowPane overlay at the litWindow rect');
+    assert.deepEqual([at(octx, 2, 2).sx, at(octx, 2, 2).sy], [96, 64], 'outdoor door draws doorExt');
+    // No lit window over a non-wall tile: a rect on grass is ignored.
+    const noWin = new HollowLocation({
+      key: 'StageCNoWin', name: 'No win', width: 2, height: 2, isOutdoors: true, fill: TILE_TYPE.GRASS, seed: 5,
+    });
+    noWin.litWindows.push({ x: 0, y: 0, w: 1, h: 1 });
+    noWin.bakeTerrain(atlases);
+    assert.equal(created[2]._ctx.draws.some((d) => d.sx === 112 && d.sy === 64), false, 'windowPane only stamps over WALL tiles');
+    // Missing terrain sheet → procedural tiles still paint (fillRect, no sprites).
+    const fallbackWall = new HollowLocation({
+      key: 'StageCFallbackWall', name: 'Fallback', width: 2, height: 2, isOutdoors: false, fill: TILE_TYPE.FLOOR, seed: 5,
+    });
+    fallbackWall.setTile(TILE_TYPE.WALL, 1, 0);
+    fallbackWall.bakeTerrain({ terrain: null });
+    assert.equal(created[3]._ctx.draws.length, 0, 'null sheet → no tile sprites');
+    assert.ok(created[3]._ctx.rects.length > 4, 'null sheet → procedural tiles');
+
+    // Furniture sprites: paintProp draws the interiors cell for a carried kind; the kind's own
+    // branch stays the fallback when the sheet is missing.
+    const interiors = { tag: 'interiors' };
+    const propAtlases = { interiors };
+    for (const [kind, col, row] of [['bed', 0, 0], ['stove', 7, 0], ['planter', 4, 1], ['millstone', 2, 2], ['lamp', 7, 2]]) {
+      const pc = makeMockCtx();
+      paintProp(pc, { kind, tx: 1, ty: 1, variant: 0, solid: true }, propAtlases);
+      assert.equal(pc.draws.length, 1, `${kind} draws one sprite`);
+      assert.deepEqual(
+        { image: pc.draws[0].image, sx: pc.draws[0].sx, sy: pc.draws[0].sy, sw: pc.draws[0].sw, sh: pc.draws[0].sh, dx: pc.draws[0].dx, dy: pc.draws[0].dy },
+        { image: interiors, sx: col * 16, sy: row * 16, sw: 16, sh: 16, dx: 0, dy: 0 },
+        `${kind} uses its interiors cell`,
+      );
+    }
+    const fb = makeMockCtx();
+    paintProp(fb, { kind: 'stove', tx: 0, ty: 0, variant: 0, solid: true }, null);
+    assert.equal(fb.draws.length, 0, 'no bundle → no sprite');
+    assert.ok(fb.rects.length >= 4, 'the procedural stove still paints');
+    // Kinds not in the interiors sheet keep their dedicated paths (tree continues to foliage).
+    const treeCtx = makeMockCtx();
+    paintProp(treeCtx, { kind: 'tree', tx: 0, ty: 0, variant: 0, solid: true }, { foliage: { tag: 'foliage' }, interiors });
+    assert.equal(treeCtx.draws[0].image.tag, 'foliage', 'tree stays on the foliage sheet');
   } finally {
     if (savedDocument === undefined) delete globalThis.document;
     else globalThis.document = savedDocument;
@@ -345,6 +665,101 @@ check('Stage C farmer walk: paintPlayerArt picks facing/frame cells, drops the b
   paintPlayerArt(pc, farmer(2, 0, false), null);
   assert.equal(pc.draws.length, 0);
   assert.ok(pc.rects.length >= 5, 'procedural farmer body painted');
+});
+
+check('Stage C animated actors: monster loops and townsfolk walk frames draw with Stage B and procedural fallbacks', () => {
+  // --- selector helpers ---
+  MONSTER_ANIM_ARCHETYPES.forEach((arch, row) => {
+    assert.deepEqual(monsterAnimFrame(arch, 0), { sheet: 'monster_anim', sx: 0, sy: row * 16, sw: 16, sh: 16 });
+    assert.equal(monsterAnimFrame(arch, -1).sheet, 'monster_anim', 'negative time stays on the sheet');
+  });
+  // slime 5 fps: 0.2s → frame 1, 0.4s → 2, 0.6s → 3, 0.8s → 0.
+  assert.deepEqual([0.2, 0.4, 0.6, 0.8].map((t) => monsterAnimFrame('slime', t).sx / 16), [1, 2, 3, 0]);
+  // hollowed 2.5 fps: 0.4s → frame 1 (row 3).
+  assert.deepEqual(monsterAnimFrame('hollowed', 0.4), { sheet: 'monster_anim', sx: 16, sy: 48, sw: 16, sh: 16 });
+  assert.equal(monsterAnimFrame('ghost', 0).sy, 0, 'unknown archetype → slime row');
+  assert.equal(monsterAnimFrame('slime', NaN).sx, 0, 'NaN time → frame 0');
+  assert.equal(monsterAnimFrame('slime', Infinity).sx, 0, 'Infinity time → frame 0');
+  assert.equal(monsterAnimFrame('slime', -0.2).sx, 48, 'negative time wraps to the last frame');
+  // Townsfolk walk: clara is NPC index 1 → columns 4..7; facing right row 1.
+  assert.deepEqual(npcWalkFrame('clara', 1, true, 0), { sheet: 'npc_walk', sx: 64, sy: 16, sw: 16, sh: 16 });
+  assert.deepEqual(
+    npcWalkFrame('clara', 2, false, 0),
+    { sheet: 'npc_walk', sx: 80, sy: 32, sw: 16, sh: 16 },
+    'idle down is frame 1 of row 2',
+  );
+  assert.equal(npcWalkFrame('marge', 3, true, Math.PI + 0.05).sx, (3 * 4 + 2) * 16, 'marge left stepR');
+  assert.equal(npcWalkFrame('gideon', 99, true, NaN).sy, 2 * 16, 'bad facing → down; NaN phase → idle');
+  assert.equal(npcWalkFrame('stranger', 2, false, 0), null, 'unknown portrait → null fallback signal');
+
+  // --- draw branches with stub atlases ---
+  const animImg = { tag: 'monster_anim' };
+  const itemsImg = { tag: 'monsters_items' };
+  const walkImg = { tag: 'npc_walk' };
+  const npcImg = { tag: 'characters_npcs' };
+  const monster = {
+    isMonster: true, archetype: 'hollowed', position: { x: 0, y: 0 }, tileSize: SIM_TILE,
+    health: 8, maxHealth: 10, animTime: 0.4,
+  };
+  const mc = makeMockCtx();
+  paintMonsterArt(mc, monster, { monster_anim: animImg, monsters_items: itemsImg });
+  assert.equal(mc.draws.length, 1, 'monster draws one anim cell');
+  assert.deepEqual(
+    { image: mc.draws[0].image, sx: mc.draws[0].sx, sy: mc.draws[0].sy, sw: mc.draws[0].sw, sh: mc.draws[0].sh, dx: mc.draws[0].dx, dy: mc.draws[0].dy },
+    { image: animImg, sx: 16, sy: 48, sw: 16, sh: 16, dx: -8, dy: -18 },
+  );
+  assert.ok(mc.rects.length >= 2, 'health bar + telegraph still paint');
+  // Missing monster_anim sheet → the Stage B cell (hollowed = col 3, row 0).
+  const mb = makeMockCtx();
+  paintMonsterArt(mb, monster, { monsters_items: itemsImg });
+  assert.deepEqual(
+    { image: mb.draws[0].image, sx: mb.draws[0].sx, sy: mb.draws[0].sy },
+    { image: itemsImg, sx: 48, sy: 0 },
+  );
+  const mp = makeMockCtx();
+  paintMonsterArt(mp, monster, null);
+  assert.equal(mp.draws.length, 0);
+  assert.ok(mp.rects.length >= 4, 'procedural monster body painted');
+
+  // NPC draw: clara walking right, then idle down, then Stage B fallback, then procedural.
+  const npc = {
+    isNpc: true, portrait: 'clara', name: 'Clara', position: { x: 0, y: 0 }, tileSize: SIM_TILE,
+    facingDirection: 1, isMoving: true, walkPhase: 0, nearby: false,
+  };
+  const nc = makeMockCtx();
+  paintNpcArt(nc, npc, { npc_walk: walkImg, characters_npcs: npcImg });
+  assert.equal(nc.draws.length, 1);
+  assert.deepEqual(
+    { image: nc.draws[0].image, sx: nc.draws[0].sx, sy: nc.draws[0].sy, sw: nc.draws[0].sw, sh: nc.draws[0].sh, dx: nc.draws[0].dx, dy: nc.draws[0].dy },
+    { image: walkImg, sx: 64, sy: 16, sw: 16, sh: 16, dx: -8, dy: -18 },
+  );
+  const ni = makeMockCtx();
+  paintNpcArt(ni, { ...npc, facingDirection: 2, isMoving: false, walkPhase: 0 }, { npc_walk: walkImg, characters_npcs: npcImg });
+  assert.deepEqual({ image: ni.draws[0].image, sx: ni.draws[0].sx, sy: ni.draws[0].sy }, { image: walkImg, sx: 80, sy: 32 });
+  const nf = makeMockCtx();
+  paintNpcArt(nf, npc, { characters_npcs: npcImg });
+  assert.deepEqual(
+    { image: nf.draws[0].image, sx: nf.draws[0].sx, sy: nf.draws[0].sy },
+    { image: npcImg, sx: 32, sy: 0 },
+    'no npc_walk → clara Stage B cell (col 2)',
+  );
+  const np = makeMockCtx();
+  paintNpcArt(np, npc, null);
+  assert.equal(np.draws.length, 0);
+  assert.ok(np.rects.length >= 5, 'procedural villager painted');
+
+  // Commute facing: noon and evening walkers face their direction of travel.
+  assert.equal(commuteAt(TOWNSFOLK.clara, 706).facing, 2, 'leaving the Apothecary landing heading down');
+  assert.equal(commuteAt(TOWNSFOLK.clara, 720).facing, 3, 'along the loop lane heading left');
+  assert.equal(commuteAt(TOWNSFOLK.clara, 1051).facing, 1, 'evening walker heads right back along the lane');
+  assert.equal(commuteAt(TOWNSFOLK.clara, 1079).facing, 0, 'climbing the last leg up to the landing');
+  for (const id of NPC_WALK_IDS) {
+    const walk = commuteAt(TOWNSFOLK[id], 720);
+    assert.ok(
+      walk && Number.isInteger(walk.facing) && walk.facing >= 0 && walk.facing <= 3,
+      `${id} noon facing is a FACING value`,
+    );
+  }
 });
 
 // ---------------------------------------------------------------------------

@@ -384,6 +384,15 @@ class HollowLocation extends GameLocation {
      * @type {Record<string, HTMLImageElement | null> | null}
      */
     this._atlases = null;
+    /**
+     * Q-167: the water tiles the last bake drew from sprites — `{ x, y, frame, offset }` in art px
+     * (`frame` is the baked base/shoreline cell redrawn under each ripple overlay, `offset` the
+     * per-tile animation phase 0..3). Empty without atlases or water.
+     * @type {Array<{ x: number, y: number, frame: object, offset: number }>}
+     */
+    this._waterTiles = [];
+    /** The last animation tick `updateWaterAnimation` painted (null after a bake). */
+    this._waterAnimTick = null;
   }
 
   /** @param {number} tx @param {number} ty @returns {number} grid index */
@@ -394,6 +403,19 @@ class HollowLocation extends GameLocation {
   /** @param {number} tx @param {number} ty @returns {boolean} */
   inBounds(tx, ty) {
     return tx >= 0 && ty >= 0 && tx < this.width && ty < this.height;
+  }
+
+  /**
+   * Q-167: the building footprint containing a tile (the `building()` registrar's rect), or null.
+   * Used by the terrain bake to tell a building's roof row / facade walls from the perimeter ring.
+   * @param {number} tx @param {number} ty
+   * @returns {{ x0: number, y0: number, x1: number, y1: number, doorX: number, doorY: number } | null}
+   */
+  footprintAt(tx, ty) {
+    for (const fp of this.footprints) {
+      if (tx >= fp.x0 && tx <= fp.x1 && ty >= fp.y0 && ty <= fp.y1) return fp;
+    }
+    return null;
   }
 
   /** @param {number} tx @param {number} ty @returns {number} the TILE_TYPE at the cell */
@@ -673,11 +695,26 @@ class HollowLocation extends GameLocation {
     ctx.imageSmoothingEnabled = false; // crisp nearest-neighbour ground cells (1 art px = 1 canvas px)
     const random = makeRandom(this.seed ^ 0x9e3779b9);
     const groundAtlases = this._atlases;
-    /** Tries one terrain-sheet ground cell at (x, y); false keeps the procedural fill for that tile. */
-    const drawGround = (cellName, x, y) => {
-      const frame = spriteFrame('terrain', cellName);
-      return frame != null && drawSpriteFrame(ctx, frame, groundAtlases, x, y);
+    /** Tries one layout frame at (x, y); false keeps the procedural fill for that tile. */
+    const drawFrame = (frame, x, y) => frame != null && drawSpriteFrame(ctx, frame, groundAtlases, x, y);
+    /** Tries one terrain-sheet ground cell at (x, y). */
+    const drawGround = (cellName, x, y) => drawFrame(spriteFrame('terrain', cellName), x, y);
+    // Q-167 autotile helpers: neighbour type + the 4-bit edge mask (1 N, 2 E, 4 S, 8 W) for a side
+    // whose neighbour satisfies `test`, and the ground_edges cell for that material + mask.
+    const neighborType = (tx, ty) => (this.inBounds(tx, ty) ? this.tiles[this.index(tx, ty)] : -1);
+    const edgeBits = (tx, ty, test) => {
+      let mask = 0;
+      if (test(neighborType(tx, ty - 1))) mask |= 1;
+      if (test(neighborType(tx + 1, ty))) mask |= 2;
+      if (test(neighborType(tx, ty + 1))) mask |= 4;
+      if (test(neighborType(tx - 1, ty))) mask |= 8;
+      return mask;
     };
+    const isGrassGround = (t) => t === TILE_TYPE.GRASS || t === TILE_TYPE.MIST;
+    const isWaterBank = (t) =>
+      t === TILE_TYPE.GRASS || t === TILE_TYPE.MIST || t === TILE_TYPE.PATH || t === TILE_TYPE.SOIL || t === TILE_TYPE.SAND;
+    const edgeFrame = (material, mask) => spriteFrame('ground_edges', `${material}${mask}`);
+    const waterTiles = [];
 
     ctx.fillStyle = COLORS.grass[0];
     ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -690,8 +727,13 @@ class HollowLocation extends GameLocation {
 
         switch (type) {
           case TILE_TYPE.PATH: {
-            // Q-167: seamless Stage C path tiles (two seeded variants); procedural fallback below.
-            if (drawGround(random() < 0.5 ? 'pathA' : 'pathB', x, y)) break;
+            // Q-167: seamless Stage C path tiles, autotiled: a grass lip on every side that borders
+            // grass/mist (ground_edges/path<mask>), else a seeded pathA/B variant; procedural fallback.
+            const pathMask = edgeBits(tx, ty, isGrassGround);
+            const pathFrame = pathMask !== 0
+              ? edgeFrame('path', pathMask)
+              : spriteFrame('terrain', random() < 0.5 ? 'pathA' : 'pathB');
+            if (drawFrame(pathFrame, x, y)) break;
             ctx.fillStyle = COLORS.path;
             ctx.fillRect(x, y, ART_TILE, ART_TILE);
             ctx.fillStyle = COLORS.pathSpeck;
@@ -701,11 +743,22 @@ class HollowLocation extends GameLocation {
             break;
           }
           case TILE_TYPE.WATER: {
-            // Q-167: the seamless water cells (three ripple phases picked per tile, static in this
-            // slice; animated water is deferred).
-            const waterRoll = random();
-            const waterCell = waterRoll < 0.34 ? 'waterA' : waterRoll < 0.67 ? 'waterB' : 'waterC';
-            if (drawGround(waterCell, x, y)) break;
+            // Q-167: seamless water cells, autotiled: a shallow shoreline on every side that borders
+            // land (ground_edges/water<mask>), else one of three seeded ripple phases. A drawn tile
+            // is recorded for `updateWaterAnimation`, which redraws this exact base frame under the
+            // moving ripple overlay so the shoreline is never erased.
+            const waterMask = edgeBits(tx, ty, isWaterBank);
+            let waterFrame;
+            if (waterMask !== 0) {
+              waterFrame = edgeFrame('water', waterMask);
+            } else {
+              const waterRoll = random();
+              waterFrame = spriteFrame('terrain', waterRoll < 0.34 ? 'waterA' : waterRoll < 0.67 ? 'waterB' : 'waterC');
+            }
+            if (drawFrame(waterFrame, x, y)) {
+              waterTiles.push({ x, y, frame: waterFrame, offset: (tx * 7 + ty * 13) & 3 });
+              break;
+            }
             ctx.fillStyle = COLORS.water;
             ctx.fillRect(x, y, ART_TILE, ART_TILE);
             ctx.fillStyle = COLORS.waterShallow;
@@ -716,7 +769,12 @@ class HollowLocation extends GameLocation {
           }
           case TILE_TYPE.SOIL: {
             // The tilled field: soil with furrow rows, so the field reads as worked ground at a glance.
-            if (drawGround(random() < 0.5 ? 'soilB' : 'soilA', x, y)) break;
+            // Q-167: autotiled — a grass lip where the field borders grass/mist.
+            const soilMask = edgeBits(tx, ty, isGrassGround);
+            const soilFrame = soilMask !== 0
+              ? edgeFrame('soil', soilMask)
+              : spriteFrame('terrain', random() < 0.5 ? 'soilB' : 'soilA');
+            if (drawFrame(soilFrame, x, y)) break;
             ctx.fillStyle = COLORS.soil;
             ctx.fillRect(x, y, ART_TILE, ART_TILE);
             ctx.fillStyle = COLORS.watered;
@@ -726,6 +784,8 @@ class HollowLocation extends GameLocation {
             break;
           }
           case TILE_TYPE.FLOOR: {
+            // Q-167: painted interior floorboards (two staggered phases); procedural fallback.
+            if (drawGround((tx + ty) & 1 ? 'floorB' : 'floorA', x, y)) break;
             // Interior boards: two tones in alternating rows, with a seam line per board.
             ctx.fillStyle = (tx + ty) % 2 === 0 ? COLORS.floor : COLORS.floorHi;
             ctx.fillRect(x, y, ART_TILE, ART_TILE);
@@ -734,6 +794,17 @@ class HollowLocation extends GameLocation {
             break;
           }
           case TILE_TYPE.WALL: {
+            // Q-167: painted walls — outdoors a building's top footprint row is roof shingles and
+            // the rest is clapboard facade (`wallExt`; the perimeter ring reads as the same timber);
+            // indoors it is the panelled `wallInt`. Procedural plank fallback below.
+            let wallCell;
+            if (this.isOutdoors) {
+              const fp = this.footprintAt(tx, ty);
+              wallCell = fp != null && ty === fp.y0 ? 'roofExt' : 'wallExt';
+            } else {
+              wallCell = 'wallInt';
+            }
+            if (drawGround(wallCell, x, y)) break;
             // The solid stub: plank wall with a lit top edge, so the ring reads as built, not void.
             ctx.fillStyle = COLORS.wall;
             ctx.fillRect(x, y, ART_TILE, ART_TILE);
@@ -743,6 +814,8 @@ class HollowLocation extends GameLocation {
             break;
           }
           case TILE_TYPE.DOOR: {
+            // Q-167: painted door cell — weathered `doorExt` outdoors, panelled `doorIn` indoors.
+            if (drawGround(this.isOutdoors ? 'doorExt' : 'doorIn', x, y)) break;
             // A walkable opening in the wall: dark doorway inside a lit frame.
             ctx.fillStyle = COLORS.doorFrame;
             ctx.fillRect(x, y, ART_TILE, ART_TILE);
@@ -789,8 +862,61 @@ class HollowLocation extends GameLocation {
       }
     }
 
+    // Q-167 Stage C: daytime window panes over the outdoor building walls — one `windowPane` cell
+    // per `litWindows` tile rect (the same rects the night light layer washes amber), drawn after
+    // the tile loop so they sit on the baked facade.
+    if (this.isOutdoors && Array.isArray(this.litWindows) && groundAtlases != null) {
+      const paneFrame = spriteFrame('terrain', 'windowPane');
+      for (const w of this.litWindows) {
+        for (let wy = w.y; wy < w.y + w.h; wy++) {
+          for (let wx = w.x; wx < w.x + w.w; wx++) {
+            if (!this.inBounds(wx, wy)) continue;
+            if (this.tiles[this.index(wx, wy)] !== TILE_TYPE.WALL) continue;
+            drawFrame(paneFrame, wx * ART_TILE, wy * ART_TILE);
+          }
+        }
+      }
+    }
+
     this.terrainCanvas = canvas;
+    // Q-167: remember the sprite water tiles for the ripple animation (empty without atlases/water).
+    this._waterTiles = waterTiles;
+    this._waterAnimTick = null;
     return this;
+  }
+
+  /**
+   * Q-167: one animation step for the sprite-drawn water. Every water tile's baked base/shoreline
+   * frame is redrawn, then a transparent `water_anim` ripple frame laid over it; the frame advances
+   * at 4 fps with a per-tile phase `offset`, so a pond shimmers without repeating in lockstep. Cheap
+   * enough for the whole pond at 4 Hz; a no-op (false) without a terrain canvas, atlases, a loaded
+   * water_anim sheet, water tiles, or when the tick has not changed. Returns true when it painted.
+   * @param {number} elapsedSeconds the engine clock (frozen while paused)
+   * @returns {boolean}
+   */
+  updateWaterAnimation(elapsedSeconds) {
+    const canvas = this.terrainCanvas;
+    const atlases = this._atlases;
+    const tiles = this._waterTiles;
+    if (
+      canvas == null || atlases == null || atlases.water_anim == null ||
+      !Array.isArray(tiles) || tiles.length === 0
+    ) {
+      return false;
+    }
+    const time = typeof elapsedSeconds === 'number' && Number.isFinite(elapsedSeconds) ? elapsedSeconds : 0;
+    const tick = Math.floor(time * 4); // 4 fps ripple cycle
+    if (tick === this._waterAnimTick) return false;
+    const ctx = canvas.getContext('2d');
+    if (ctx == null) return false;
+    this._waterAnimTick = tick;
+    ctx.imageSmoothingEnabled = false;
+    for (const tile of tiles) {
+      drawSpriteFrame(ctx, tile.frame, atlases, tile.x, tile.y);
+      const frame = spriteFrame('water_anim', `water${((tick + tile.offset) % 4 + 4) % 4}`);
+      if (frame != null) drawSpriteFrame(ctx, frame, atlases, tile.x, tile.y);
+    }
+    return true;
   }
 }
 
@@ -978,12 +1104,14 @@ function buildDeepWoodsLayout({ woodsLit = false } = {}) {
     loc.setTile(TILE_TYPE.PATH, tx, ty);
   }
 
-  // The two Moon-Bloom clearings: open grass with blooms that only open after dark.
+  // The two Moon-Bloom clearings: open grass with blooms that only open after dark. The harvestable
+  // Moon-Bloom (one per clearing) is its own prop kind so it draws the pale silver bloom sprite,
+  // distinct from the two golden wildflower tufts that frame it (decoration, Q-167 follow-up).
   const clearings = [[9, 11, 14, 15], [33, 25, 38, 29]];
   for (const [x0, y0, x1, y1] of clearings) {
-    for (const [tx, ty] of [[x0 + 1, y0 + 1], [x1 - 1, y1 - 1], [x0 + 2, y1 - 2]]) {
-      loc.addProp({ kind: 'flower', tx, ty, solid: false });
-    }
+    loc.addProp({ kind: 'moonBloom', tx: x0 + 1, ty: y0 + 1, solid: false });
+    loc.addProp({ kind: 'flower', tx: x1 - 1, ty: y1 - 1, solid: false });
+    loc.addProp({ kind: 'flower', tx: x0 + 2, ty: y1 - 2, solid: false });
     loc.addInteractable(x0 + 1, y0 + 1, {
       kind: 'moonBloom',
       message: 'Moon-Bloom. It only opens after dark.',
