@@ -38,7 +38,9 @@ import {
   greenhouseAdvanceDay, greenhouseHarvest, greenhousePlant, greenhousePlotState, millQuote,
   sanitizeStations,
 } from '../js/world/hollowStations.js';
-import { HOLLOW_STATIONS_SAVE_VERSION, migrateV6ToV7 } from '../js/world/saveMigration.js';
+import {
+  HOLLOW_SCENERY_SAVE_VERSION, HOLLOW_STATIONS_SAVE_VERSION, migrateV6ToV7, migrateV7ToV8,
+} from '../js/world/saveMigration.js';
 import { migrateV5ToV6 } from '../js/world/overworldMigration.js';
 import { DIRT_STATE, HoeDirt } from '../js/terrain/HoeDirt.js';
 import { applyLitGrowth, coveredByRepelLight, dirtGrowsTonight, dirtStillGrows, litGrowthKeys } from '../js/crops/litGrowth.js';
@@ -748,7 +750,7 @@ function hostSession(locations, farmer = null) {
 }
 
 check('save v7: migrateV6ToV7 is pure, idempotent, adds a fresh stations bag, and leaves the v5 -> v6 step at 6', () => {
-  assert.equal(SAVE_GAME_VERSION, 7);
+  assert.equal(SAVE_GAME_VERSION, 8); // Q-166 bumped the schema to 8; this step still produces v7
   assert.equal(HOLLOW_STATIONS_SAVE_VERSION, 7);
   const v6 = {
     game: SAVE_GAME_TAG, version: 6,
@@ -795,7 +797,7 @@ check('save v7: the stations bag round-trips through the serializer, and a v6 pa
   stations.churchReads = 4;
   stations.cabinCacheClaimed = true;
   const payload = session.exportSnapshot();
-  assert.equal(payload.version, 7);
+  assert.equal(payload.version, 8);
   assert.deepEqual(payload.state.stations, {
     discovered: ['crashSite', 'town', 'clinic'],
     greenhouse: [null, { seed: '968', growth: 4 }, null, null],
@@ -811,6 +813,127 @@ check('save v7: the stations bag round-trips through the serializer, and a v6 pa
   target.state.stations.discovered = ['stale'];
   target.importSnapshot(v6);
   assert.deepEqual(target.state.stations, createStationsState(), 'a v6 load resets stations to a fresh bag');
+});
+
+check('save v8: migrateV7ToV8 is pure, idempotent, adds the scenery list to an Overworld block, and leaves the earlier steps at 6 and 7', () => {
+  assert.equal(HOLLOW_SCENERY_SAVE_VERSION, 8);
+  const v7 = {
+    game: SAVE_GAME_TAG, version: 7,
+    state: { daysPlayed: 5, stations: createStationsState() },
+    locations: { Overworld: { terrainFeatures: [{ __type: 'dirt', tx: 14, ty: 24, state: 0 }] } },
+  };
+  const before = JSON.stringify(v7);
+  const v8 = migrateV7ToV8(v7);
+  assert.equal(JSON.stringify(v7), before, 'migrateV7ToV8 must not mutate its input');
+  assert.notEqual(v8, v7);
+  assert.equal(v8.version, 8);
+  assert.deepEqual(v8.locations.Overworld.scenery, []);
+  assert.deepEqual(v8.locations.Overworld.terrainFeatures, v7.locations.Overworld.terrainFeatures, 'existing terrain features survive');
+  assert.deepEqual(v8.state.stations, createStationsState());
+  assert.equal(migrateV7ToV8(v8), v8, 'idempotent: a v8 payload comes back as the same object');
+  assert.equal(migrateV7ToV8(null), null);
+  assert.equal(migrateV7ToV8('x'), 'x');
+  // A carried scenery list is kept as-is, not wiped.
+  const carried = migrateV7ToV8({ version: 7, locations: { Overworld: { scenery: [{ kind: 'tree', tx: 8, ty: 14, removed: true }] } } });
+  assert.equal(carried.locations.Overworld.scenery.length, 1);
+  assert.equal(carried.locations.Overworld.scenery[0].tx, 8);
+  // A v7 payload with no Overworld block (a migrated v5 save) does not get one synthesized.
+  const noOwn = migrateV7ToV8({ version: 7, state: {}, locations: {} });
+  assert.equal('Overworld' in noOwn.locations, false);
+  // The chain: v5 -> v6 (6) -> v7 (7) -> v8 (8).
+  const v5 = {
+    game: SAVE_GAME_TAG, version: 5,
+    state: { location: { key: 'Homestead', tx: 24, ty: 11, x: 24 * 64, y: 11 * 64 } },
+    farmer: { position: { x: 24 * 64, y: 11 * 64 } },
+  };
+  const s6 = migrateV5ToV6(v5);
+  const s7 = migrateV6ToV7(s6);
+  const s8 = migrateV7ToV8(s7);
+  assert.equal(s6.version, 6);
+  assert.equal(s7.version, 7);
+  assert.equal(s8.version, 8);
+  assert.deepEqual(s8.state.stations, createStationsState());
+  assert.equal('Overworld' in (s8.locations ?? {}), false, 'a migrated v5 save still has no Overworld block at v8');
+});
+
+check('save v8: chopped trees, stumps and broken rocks round-trip through the serializer; a v7 payload loads pristine', () => {
+  const built = buildHollowWorld();
+  const overworld = built.locations.get(OVERWORLD_KEY);
+  const axe = { toolType: 'Axe', upgradeLevel: 0, lastUser: null };
+  const makeSession = () => hostSession(buildHollowWorld().locations, new Farmer({ tileSize: 64, stamina: 100, collides: () => false }));
+  const session = hostSession(built.locations, new Farmer({ tileSize: 64, stamina: 100, collides: () => false }));
+  // 1. Fell the Homestead tree at (8,14) into a 5-health stump (10 stone-axe hits); fell and chop
+  //    the woods tree at (48,10) (15 hits) and remove it the way Axe's object arm does.
+  const stumpTree = overworld.getObjectAt(8, 14);
+  for (let i = 0; i < 10; i++) stumpTree.performToolAction(axe);
+  assert.equal(stumpTree.stump, true);
+  assert.equal(stumpTree.health, 5);
+  const goneTree = overworld.getObjectAt(48, 10);
+  for (let i = 0; i < 15; i++) goneTree.performToolAction(axe);
+  overworld.removeObjectAt(48, 10);
+  assert.equal(overworld.getObjectAt(48, 10), null);
+  // 2. Damage the tree at (10,34) to 4 health and the rock at (27,2) to 2; break the rock at (81,14).
+  const hurtTree = overworld.getObjectAt(10, 34);
+  for (let i = 0; i < 6; i++) hurtTree.performToolAction(axe);
+  assert.equal(hurtTree.health, 4);
+  const hurtRock = overworld.getObjectAt(27, 2);
+  hurtRock.minutesUntilReady = 2;
+  const goneRock = overworld.getObjectAt(81, 14);
+  overworld.removeObjectAt(81, 14);
+  assert.equal(overworld.getObjectAt(81, 14), null);
+  assert.equal(goneRock.kind, 'rock');
+
+  const payload = session.exportSnapshot();
+  assert.equal(payload.version, 8);
+  const scenery = payload.locations.Overworld.scenery;
+  assert.ok(Array.isArray(scenery), 'v8 payloads carry locations.Overworld.scenery');
+  const at = (tx, ty) => scenery.find((s) => s.tx === tx && s.ty === ty);
+  assert.deepEqual(at(8, 14), { kind: 'tree', tx: 8, ty: 14, variant: 0, solid: true, removed: false, health: 5, stump: true });
+  assert.deepEqual(at(10, 34), { kind: 'tree', tx: 10, ty: 34, variant: 2, solid: true, removed: false, health: 4, stump: false });
+  assert.deepEqual(at(27, 2), { kind: 'rock', tx: 27, ty: 2, variant: 0, solid: true, removed: false, health: 2 });
+  assert.deepEqual(at(48, 10), { kind: 'tree', tx: 48, ty: 10, variant: 1, solid: true, removed: true });
+  assert.deepEqual(at(81, 14), { kind: 'rock', tx: 81, ty: 14, variant: 0, solid: true, removed: true });
+  assert.equal(at(46, 35), undefined, 'pristine trees are not saved');
+  assert.equal(at(79, 88), undefined, 'the locked Fallen Tree is not saved');
+  assert.equal(scenery.length, 5);
+
+  // 3. Load into a fresh world that has its own live changes: (46,35) chopped and (8,14) stumped.
+  const target = makeSession();
+  const tow = target.locations.get(OVERWORLD_KEY);
+  tow.removeObjectAt(46, 35);
+  const liveStump = tow.getObjectAt(8, 14);
+  for (let i = 0; i < 10; i++) liveStump.performToolAction(axe);
+  target.importSnapshot(JSON.parse(JSON.stringify(payload)));
+  assert.equal(tow.getObjectAt(48, 10), null, 'the saved chopped tree stays removed after load');
+  assert.equal(tow.getObjectAt(81, 14), null, 'the saved broken rock stays removed after load');
+  assert.equal(tow.getObjectAt(46, 35)?.kind, 'tree', 'a live-only removal is reverted (prop re-added) by the load');
+  assert.equal(tow.getObjectAt(46, 35)?.health, 10, 'the reverted tree is pristine');
+  assert.equal(tow.getObjectAt(8, 14)?.stump, true);
+  assert.equal(tow.getObjectAt(8, 14)?.health, 5);
+  assert.equal(tow.getObjectAt(10, 34)?.health, 4);
+  assert.equal(tow.getObjectAt(10, 34)?.stump, false);
+  assert.equal(tow.getObjectAt(27, 2)?.minutesUntilReady, 2);
+  assert.equal(tow.getObjectAt(27, 2)?.isBreakableStone(), true);
+  // Re-exporting keeps the same removals (the load records what it removed for the next save).
+  const again = target.exportSnapshot();
+  assert.equal(again.locations.Overworld.scenery.length, 5);
+  assert.ok(again.locations.Overworld.scenery.some((s) => s.tx === 48 && s.ty === 10 && s.removed === true));
+  assert.ok(again.locations.Overworld.scenery.some((s) => s.tx === 81 && s.ty === 14 && s.removed === true));
+
+  // 4. A v7 payload has no scenery list: the load resets the live world to pristine.
+  const v7 = JSON.parse(JSON.stringify(payload));
+  v7.version = 7;
+  delete v7.locations.Overworld.scenery;
+  target.importSnapshot(v7);
+  assert.ok(tow.getObjectAt(48, 10) != null, 'a v7 load restores the chopped tree');
+  assert.equal(tow.getObjectAt(48, 10)?.stump, false);
+  assert.equal(tow.getObjectAt(48, 10)?.health, 10);
+  assert.equal(tow.getObjectAt(81, 14)?.kind, 'rock', 'a v7 load restores the broken rock');
+  assert.equal(tow.getObjectAt(81, 14)?.minutesUntilReady, 4);
+  assert.equal(tow.getObjectAt(8, 14)?.stump, false);
+  assert.equal(tow.getObjectAt(8, 14)?.health, 10, 'a v7 load resets a live stump to a full tree');
+  assert.equal(tow.getObjectAt(27, 2)?.minutesUntilReady, 4);
+  assert.deepEqual(target.exportSnapshot().locations.Overworld.scenery, [], 'a pristine overworld saves an empty scenery list');
 });
 
 // ---------------------------------------------------------------------------

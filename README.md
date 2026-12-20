@@ -56,7 +56,7 @@ ES modules need an HTTP origin, so `npm start` runs a 60-line static server
 (`scripts/serve.mjs`) — no install step, no bundler.
 
 ```bash
-npm test           # 1,161 headless checks across 25 verification suites
+npm test           # 1,163 headless checks across 25 verification suites
 npm run audit      # architecture + port-fidelity audit (145 files, 0 errors)
 ```
 
@@ -86,6 +86,7 @@ Three layers, with boundaries enforced by `npm run audit`:
 | Hotfix | HUD hover readout reads terrain features by nominal tag — no more `isWatered` crash on grass/tree tiles |
 | M7 | Playable Everywhere: field-of-view policy in tiles, pinch-to-zoom, responsive title/HUD, settings (volume, mute, reduce motion, text size, reset zoom) |
 | M8 | Closer camera & Fromville-inspired unified 120×96 overworld (one `Overworld` location replacing Homestead/Crossroads/DeepWoods, NW→SE highway + Loop Warp, Mine Entrance Arch, landmarks, the east-woods Old Mill & millpond with its own lamp and lake trail, every building with a door enterable — 12 interiors, light culling, region-aware night raids), save format v6 with v5→v6 migration |
+| Q-166 | Overworld tool verbs & scenery persistence: the axe fells scenery trees to stumps (wood/sap debris) and the pickaxe breaks scenery rocks (stone/coal debris); the fog-bound Crash Site Fallen Tree and closed firebreak refuse the axe until Beacon #3; chopped/damaged scenery persists in save format v8 (`locations.Overworld.scenery`, explicit v5→v6→v7→v8 migrations) |
 | M9 | The Hollow Wakes: Vance's diegetic road map & discovery (Tab / touch MAP) + signposts; a gameplay verb for each of the seven new interiors (Greenhouse beds, Old Mill recipes, Colony House hearth, Clinic cot, Church ledger, cabin cache & outpost bunk); Wick-Reed & Ember-Beet crops; lit-field growth bonus; Days 2–5 beacon leads; threat telegraphs, low-stamina warning, mine tiers & pacing invariants; townsfolk stops, commute walks and the 17:30 eve bell; save format v7 (`state.stations`) with a v6→v7 migration |
 
 Each milestone is gated by an independent review pass (plan review, then diff review) before

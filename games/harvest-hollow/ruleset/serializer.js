@@ -100,7 +100,8 @@ import { migrateV5ToV6 } from '../../../js/world/overworldMigration.js';
 // Milestone 9 (v7): the Hollow's station state bag (discovered map markers, greenhouse beds,
 // station latches, church ledger cursor, cabin cache) and the v6 -> v7 migration.
 import { sanitizeStations } from '../../../js/world/hollowStations.js';
-import { migrateV6ToV7 } from '../../../js/world/saveMigration.js';
+// Q-166 (v8): the v7 -> v8 overworld-scenery migration rides the same module.
+import { migrateV6ToV7, migrateV7ToV8 } from '../../../js/world/saveMigration.js';
 
 /** Payload format tag — `validate` rejects anything else. */
 export const SAVE_GAME_TAG = 'harvest-hollow';
@@ -144,8 +145,13 @@ export const SAVE_GAME_TAG = 'harvest-hollow';
  * v7: Milestone 9's stations bump — one new state key, `state.stations` (discovered map markers,
  * the Greenhouse's four beds, the per-day Clinic / Colony House latches, the Church ledger cursor,
  * the first cabin's cache). {@link migrateV6ToV7} (js/world/saveMigration.js) stamps version 7 and
- * fills a fresh stations bag when missing; pre-v7 payloads otherwise load unchanged. */
-export const SAVE_GAME_VERSION = 7;
+ * fills a fresh stations bag when missing; pre-v7 payloads otherwise load unchanged.
+ * v8: Q-166's overworld-scenery bump - `locations.Overworld` gains `scenery`, the list of
+ * tree/rock props the player felled, chopped, broke or left as stumps/damaged (only non-default
+ * state is stored; see `HollowLocation#serializeSceneryChanges` / `#applySceneryChanges`).
+ * {@link migrateV7ToV8} (js/world/saveMigration.js) stamps version 8 and gives an existing
+ * Overworld block an empty list; pre-v8 payloads load with a pristine overworld. */
+export const SAVE_GAME_VERSION = 8;
 /** The four forge-upgradeable hotbar slots — mirrors ShopOverlay.js L48 `UPGRADE_SLOTS`. The
  * serializer is a headless leaf module, so the list is duplicated rather than imported from
  * render/; the forge queue can only ever hold one of these (a corrupt slot queues nothing). */
@@ -787,11 +793,14 @@ function serialize(session) {
       // Milestone 8 (v6): the unified overworld's worked soil and crops (planted in the Homestead
       // field inside 'Overworld'). The overworld's props/terrain tiles are rebuilt deterministically
       // at boot, so only the DYNAMIC terrain features (HoeDirt/crops, cut features) ride the save.
+      // Q-166 (v8): `scenery` is the non-default tree/rock prop state (chopped trees, stumps,
+      // damaged/broken rocks) so removals survive a reload; an untouched world saves [].
       Overworld: session.locations.has(OVERWORLD_KEY)
         ? {
             terrainFeatures: [...(session.locations.get(OVERWORLD_KEY).terrainFeatures?.values() ?? [])]
               .map(serializeTerrainFeature)
               .filter((spec) => spec != null),
+            scenery: session.locations.get(OVERWORLD_KEY).serializeSceneryChanges?.() ?? [],
           }
         : null,
     },
@@ -847,9 +856,11 @@ function deserialize(session, payload) {
   const originalVersion = payload.version;
   // Milestone 9: the chain is explicit and one step per version (never run the v5 translator on a
   // payload that is already v6): < 6 translates legacy zones onto 'Overworld', < 7 adds stations.
+  // Q-166: < 8 adds the overworld's empty `scenery` list to an existing Overworld block.
   if (Number.isInteger(originalVersion)) {
     if (originalVersion < 6) payload = migrateV5ToV6(payload);
     if (originalVersion < 7) payload = migrateV6ToV7(payload);
+    if (originalVersion < 8) payload = migrateV7ToV8(payload);
   }
   const state = session.state;
   const savedState = payload.state ?? {};
@@ -1121,6 +1132,15 @@ function deserialize(session, payload) {
     overworld.terrainFeatures.clear();
     for (const spec of savedOverworld.terrainFeatures) {
       deserializeTerrainFeature(spec, overworld);
+    }
+  }
+  // Q-166 (save v8): reconcile the overworld's breakable tree/rock scenery with the save. A v8
+  // payload lists only non-default scenery; a v6/v7 payload (migrated to scenery: []) or any
+  // payload with an Overworld block but no scenery list loads a pristine forest. A migrated v5
+  // payload has no Overworld block, so the live scenery is left alone like its terrain features.
+  if (overworld != null && savedOverworld != null && typeof savedOverworld === 'object') {
+    if (Array.isArray(savedOverworld.scenery) || Array.isArray(savedOverworld.terrainFeatures)) {
+      overworld.applySceneryChanges?.(Array.isArray(savedOverworld.scenery) ? savedOverworld.scenery : []);
     }
   }
 

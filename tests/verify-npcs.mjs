@@ -388,7 +388,7 @@ check('createStardewState seeds four townsfolk flags and a fresh errand bag', ()
 });
 
 check('the serializer round-trips npcs and errands through a farmer-less session', () => {
-  assert.equal(SAVE_GAME_VERSION, 7, 'the save schema must be at v7 (M9: stations bag)');
+  assert.equal(SAVE_GAME_VERSION, 8, 'the save schema must be at v8 (M9: stations bag; Q-166: overworld scenery)');
   assert.equal(SAVE_GAME_TAG, 'harvest-hollow');
 
   const source = new GameSession({ ruleset: stardewDemoRuleset });

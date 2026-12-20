@@ -51,10 +51,12 @@
  * moment a relight (or a reset / load) lands.
  *
  * Persistence note: the Farm world, the Mine, the unified overworld's dynamic terrain features
- * (`locations.Overworld.terrainFeatures`, v6) and the placed lights are restored from a save
- * (serializer.js); the overworld's static layout is deterministic and rebuilt at boot, and a v5
- * save's legacy zone coordinates are migrated onto the overworld by origin offsets
- * (`js/world/overworldMigration.js`).
+ * (`locations.Overworld.terrainFeatures`, v6), its breakable tree/rock scenery
+ * (`locations.Overworld.scenery`, Q-166 / v8 - only the non-default state, reconciled against
+ * the builder's `sceneryBaseline` by `HollowLocation#applySceneryChanges`) and the placed lights
+ * are restored from a save (serializer.js); the overworld's static layout is deterministic and
+ * rebuilt at boot, and a v5 save's legacy zone coordinates are migrated onto the overworld by
+ * origin offsets (`js/world/overworldMigration.js`).
  */
 import { GameLocation, LAYER } from '../../../js/locations/GameLocation.js';
 import { FACING } from '../../../js/characters/Character.js';
@@ -352,6 +354,24 @@ class HollowLocation extends GameLocation {
      * @type {Array<object>}
      */
     this.farmers = this.characters;
+
+    /**
+     * Q-166 (save v8): breakable scenery props the PLAYER removed this session, keyed `tx,ty`, as
+     * `{ kind, tx, ty, variant, solid }` (the baseline spec needed to re-add one when a later load
+     * reverts the removal). The fog-bound Fallen Tree and closed firebreak are never tracked - the
+     * highway state, not the player, owns them.
+     * @type {Map<string, { kind: string, tx: number, ty: number, variant: number, solid: boolean }>}
+     */
+    this.removedScenery = new Map();
+    /**
+     * Q-166 (save v8): the pristine tree/rock layout the overworld builder planted, set once at
+     * the end of `buildOverworld`. {@link HollowLocation#applySceneryChanges} reconciles a loaded
+     * save against this baseline: reset to pristine, then lay the save's damage/removal over it.
+     * @type {Array<{ kind: string, tx: number, ty: number, variant: number, solid: boolean, locked: boolean }>}
+     */
+    this.sceneryBaseline = [];
+    /** Guard so the load-time reconciliation's own removals are not re-tracked as player edits. */
+    this._applyingScenery = false;
   }
 
   /** @param {number} tx @param {number} ty @returns {number} grid index */
@@ -440,6 +460,128 @@ class HollowLocation extends GameLocation {
     prop.location = this; // the tool seams read the location here for debris / removal (Q-166)
     this.placeObject(prop);
     return prop;
+  }
+
+  /**
+   * Q-166 (save v8): override of `GameLocation.removeObjectAt` that remembers a breakable scenery
+   * prop removed by the player (Axe on a stump / Pickaxe on a rock both call this) so the save can
+   * keep it gone. Locked (fog-bound) props and the load-time reconciliation's own removals are not
+   * tracked; everything else delegates to the base map delete.
+   * @param {number} tx @param {number} ty
+   * @returns {object|null} the object that was there
+   */
+  removeObjectAt(tx, ty) {
+    const removed = super.removeObjectAt(tx, ty);
+    if (
+      removed != null && !this._applyingScenery &&
+      (removed.kind === 'tree' || removed.kind === 'rock') && removed.locked !== true
+    ) {
+      this.removedScenery.set(`${tx},${ty}`, {
+        kind: removed.kind, tx, ty, variant: removed.variant ?? 0, solid: removed.solid === true,
+      });
+    }
+    return removed;
+  }
+
+  /**
+   * Q-166 (save v8): the save's `locations.Overworld.scenery` block - only the NON-default scenery
+   * state: every present breakable tree/rock that is a stump or damaged (`removed: false`, with
+   * `health` and, for trees, `stump`), plus every breakable prop this session removed
+   * (`removed: true`, with the baseline spec so a later load can re-add it). Locked props and
+   * pristine ones are omitted, so an untouched world saves an empty list.
+   * @returns {Array<{ kind: string, tx: number, ty: number, variant: number, solid: boolean, removed: boolean, health?: number, stump?: boolean }>}
+   */
+  serializeSceneryChanges() {
+    const list = [];
+    for (const prop of this.objects.values()) {
+      if (prop == null || prop.locked === true) continue;
+      if (prop.kind === 'tree' && (prop.stump === true || !(prop.health >= prop.maxHealth))) {
+        list.push({
+          kind: 'tree', tx: prop.tx, ty: prop.ty, variant: prop.variant ?? 0, solid: prop.solid === true,
+          removed: false, health: prop.health, stump: prop.stump === true,
+        });
+      } else if (prop.kind === 'rock' && prop.minutesUntilReady < ROCK_PROP_HEALTH) {
+        list.push({
+          kind: 'rock', tx: prop.tx, ty: prop.ty, variant: prop.variant ?? 0, solid: prop.solid === true,
+          removed: false, health: prop.minutesUntilReady,
+        });
+      }
+    }
+    for (const rec of this.removedScenery.values()) {
+      list.push({
+        kind: rec.kind, tx: rec.tx, ty: rec.ty, variant: rec.variant ?? 0, solid: rec.solid === true, removed: true,
+      });
+    }
+    return list;
+  }
+
+  /**
+   * Q-166 (save v8): reconcile the live overworld's breakable scenery with a saved `scenery` list
+   * (called by the serializer's `deserialize`, and safe to call directly). Walks the builder's
+   * pristine {@link HollowLocation#sceneryBaseline}: every tile the save does not name is reset to
+   * pristine (full-health tree, no stump; full rock) and re-added when a live session had removed
+   * it; a saved stump/damage is laid back over the reset; a saved removal comes off the map and is
+   * recorded in `removedScenery` so the next save keeps it gone. An empty/missing list is a
+   * pristine overworld. Idempotent.
+   * @param {Array<object>} [specs=[]] the saved `locations.Overworld.scenery` list
+   */
+  applySceneryChanges(specs = []) {
+    const saved = new Map();
+    for (const spec of Array.isArray(specs) ? specs : []) {
+      if (spec == null || typeof spec !== 'object') continue;
+      if (spec.kind !== 'tree' && spec.kind !== 'rock') continue;
+      const tx = spec.tx | 0;
+      const ty = spec.ty | 0;
+      if (!this.inBounds(tx, ty)) continue;
+      saved.set(`${tx},${ty}`, spec);
+    }
+    this._applyingScenery = true;
+    try {
+      for (const base of this.sceneryBaseline) {
+        const key = `${base.tx},${base.ty}`;
+        const spec = saved.get(key);
+        if (spec != null && spec.removed === true) {
+          const cur = this.getObjectAt(base.tx, base.ty);
+          if (cur != null && (cur.kind === 'tree' || cur.kind === 'rock')) this.removeObjectAt(base.tx, base.ty);
+          this.removedScenery.set(key, {
+            kind: base.kind, tx: base.tx, ty: base.ty, variant: base.variant ?? 0, solid: base.solid === true,
+          });
+          continue;
+        }
+        let prop = this.getObjectAt(base.tx, base.ty);
+        if (prop == null || (prop.kind !== 'tree' && prop.kind !== 'rock')) {
+          prop = this.addProp({
+            kind: base.kind, tx: base.tx, ty: base.ty, variant: base.variant ?? 0,
+            solid: base.solid === true, locked: base.locked === true,
+          });
+        }
+        // Reset to the builder's pristine state first, then lay the saved state over it. (The
+        // saved state is applied even when the baseline prop is fog-bound at boot: an open-highway
+        // world unlocks the firebreak flanks before the player can chop them, and the saved
+        // highway flip runs after this reconciliation.)
+        if (prop.kind === 'tree') {
+          prop.health = prop.maxHealth;
+          prop.stump = false;
+          prop.felled = false;
+          prop.shakeTimer = 0;
+          if (spec != null && spec.removed !== true) {
+            const health = Number(spec.health);
+            if (Number.isFinite(health) && health > 0) prop.health = Math.min(health, prop.maxHealth);
+            prop.stump = spec.stump === true;
+          }
+        } else if (prop.kind === 'rock') {
+          prop.minutesUntilReady = ROCK_PROP_HEALTH;
+          prop.shakeTimer = 0;
+          if (spec != null && spec.removed !== true) {
+            const health = Number(spec.health);
+            if (Number.isFinite(health) && health > 0) prop.minutesUntilReady = Math.min(health, ROCK_PROP_HEALTH);
+          }
+        }
+        this.removedScenery.delete(key);
+      }
+    } finally {
+      this._applyingScenery = false;
+    }
   }
 
   /**
@@ -1360,6 +1502,15 @@ export function buildOverworld({ highwayOpen = false, woodsLit = false } = {}) {
   //    (the scatter never plants next to a road, so these flanks are placed here).
   scatterForest(loc);
   sealCrashSiteFlanks(loc, highwayOpen);
+
+  // Q-166 (save v8): the pristine tree/rock layout is the baseline `applySceneryChanges`
+  // reconciles loaded saves against. Taken last, so it includes the Fallen Tree (closed builds)
+  // and the firebreak flanks.
+  loc.sceneryBaseline = [...loc.objects.values()]
+    .filter((p) => p != null && (p.kind === 'tree' || p.kind === 'rock'))
+    .map((p) => ({
+      kind: p.kind, tx: p.tx, ty: p.ty, variant: p.variant ?? 0, solid: p.solid === true, locked: p.locked === true,
+    }));
 
   return loc;
 }

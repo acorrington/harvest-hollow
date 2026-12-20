@@ -779,7 +779,7 @@ function legacyV5Payload({ locationKey, tx, ty, px, py, placedLights }) {
 
 check('Section 6: migrateV5ToV6 translates Homestead / Crossroads / DeepWoods coordinates by the origins', () => {
   assert.equal(OVERWORLD_SAVE_VERSION, 6);
-  assert.equal(SAVE_GAME_VERSION, 7); // M9 bumped the schema to 7; the v5 -> v6 step still stamps 6
+  assert.equal(SAVE_GAME_VERSION, 8); // M9 bumped to 7, Q-166 to 8; the v5 -> v6 step still stamps 6
   const cases = [
     { key: 'Homestead', origin: OVERWORLD_ORIGINS.homestead, tx: 24, ty: 11 },
     { key: 'Crossroads', origin: OVERWORLD_ORIGINS.crossroads, tx: 39, ty: 16 },
@@ -912,7 +912,7 @@ check('Section 6: v6 persists the overworld soil field (crops) and a v5 load nev
   assert.equal(dirt.plant(SEED_FOR_TOOL.seeds), true, 'the turnip seed takes in the autumn field');
   const session = hostSession(new Map([[OVERWORLD_KEY, built], ['Mine', stardewDemoRuleset.factories.createMine()]]), null);
   const payload = session.exportSnapshot();
-  assert.equal(payload.version, 7); // M9 bumped the schema to 7; the v6 terrainFeatures block still rides
+  assert.equal(payload.version, 8); // M9 bumped to 7, Q-166 to 8; the v6 terrainFeatures block still rides
   assert.ok(Array.isArray(payload.locations.Overworld?.terrainFeatures), 'v6+ payloads carry locations.Overworld.terrainFeatures');
   const dirtSpec = payload.locations.Overworld.terrainFeatures.find((s) => s?.__type === 'dirt');
   assert.ok(dirtSpec, 'the planted HoeDirt spec rides the save');
