@@ -56,8 +56,9 @@ ES modules need an HTTP origin, so `npm start` runs a 60-line static server
 (`scripts/serve.mjs`) — no install step, no bundler.
 
 ```bash
-npm test           # 1,163 headless checks across 25 verification suites
-npm run audit      # architecture + port-fidelity audit (145 files, 0 errors)
+npm test           # 1,168 headless checks across 26 verification suites
+npm run audit      # architecture + port-fidelity audit (146 files, 0 errors)
+npm run assets     # regenerate the generated sprite sheets (skips hand-authored ones)
 ```
 
 ## Architecture
@@ -70,7 +71,7 @@ Three layers, with boundaries enforced by `npm run audit`:
 | [`js/`](js/) | Characters, locations, crops, terrain features, items, inventory, combat, persistence | Strictly **headless**: no DOM, canvas, or Web Audio. Runs under Node for the test suites. |
 | [`games/harvest-hollow/`](games/harvest-hollow/) | Shell, rendering, HUD, DOM overlays, touch controls, audio manager | The only place game content and presentation live. |
 
-- `tests/` holds the headless verification suites; `npm test` runs all 25.
+- `tests/` holds the headless verification suites; `npm test` runs all 26.
 - `docs/quirks.md` is the port's bug/quirks catalog: every deliberately preserved C# quirk
   is numbered (`Q-###`), cited by source line, and pinned by a test.
 - Type tests are answered **nominally** (rule 4): `feature.isHoeDirt`, `feature.isTree`,
@@ -86,6 +87,7 @@ Three layers, with boundaries enforced by `npm run audit`:
 | Hotfix | HUD hover readout reads terrain features by nominal tag — no more `isWatered` crash on grass/tree tiles |
 | M7 | Playable Everywhere: field-of-view policy in tiles, pinch-to-zoom, responsive title/HUD, settings (volume, mute, reduce motion, text size, reset zoom) |
 | M8 | Closer camera & Fromville-inspired unified 120×96 overworld (one `Overworld` location replacing Homestead/Crossroads/DeepWoods, NW→SE highway + Loop Warp, Mine Entrance Arch, landmarks, the east-woods Old Mill & millpond with its own lamp and lake trail, every building with a door enterable — 12 interiors, light culling, region-aware night raids), save format v6 with v5→v6 migration |
+| Stage C-1 | Art pass vertical slice: variable-cell sprite layout (`cellW`/`cellH` + per-cell `w`/`h`, `generated` flag), open-air ground baked from seamless sprite tiles (grass variants, path, water ripple phases, soil), 32x32 foliage tree variants + stump sprites, and the 4-direction farmer walk cycle (`farmer_walk.png`, `farmerWalkFrame`); visual-only, with per-tile procedural fallbacks |
 | Q-166 | Overworld tool verbs & scenery persistence: the axe fells scenery trees to stumps (wood/sap debris) and the pickaxe breaks scenery rocks (stone/coal debris); the fog-bound Crash Site Fallen Tree and closed firebreak refuse the axe until Beacon #3; chopped/damaged scenery persists in save format v8 (`locations.Overworld.scenery`, explicit v5→v6→v7→v8 migrations) |
 | M9 | The Hollow Wakes: Vance's diegetic road map & discovery (Tab / touch MAP) + signposts; a gameplay verb for each of the seven new interiors (Greenhouse beds, Old Mill recipes, Colony House hearth, Clinic cot, Church ledger, cabin cache & outpost bunk); Wick-Reed & Ember-Beet crops; lit-field growth bonus; Days 2–5 beacon leads; threat telegraphs, low-stamina warning, mine tiers & pacing invariants; townsfolk stops, commute walks and the 17:30 eve bell; save format v7 (`state.stations`) with a v6→v7 migration |
 

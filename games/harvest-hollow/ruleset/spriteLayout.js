@@ -1,18 +1,26 @@
 /**
- * spriteLayout.js — Milestone 6's Stage B sprite-sheet layout: the ONE table that names every sheet,
- * every 16x16 cell on it, and where each cell sits. Pure data, Node-importable (the same discipline as
+ * spriteLayout.js — the Stage B/C sprite-sheet layout: the ONE table that names every sheet,
+ * every cell on it, and where each cell sits. Pure data, Node-importable (the same discipline as
  * `themeRegistry.js`), and the single source of truth BOTH consumers read:
  *
  *   - `scripts/generate-stageb-assets.mjs` walks this table to paint each cell into the right rect of
  *     each committed PNG (`games/harvest-hollow/assets/`), so the generator can never drift from the
- *     layout the game reads.
+ *     layout the game reads. A sheet with `generated: false` is hand-authored and is skipped by the
+ *     generator (never clobbered), so a sheet can be swapped for an Aseprite export 1-for-1.
  *   - `themeRegistry.js` resolves its `sprite:` fields through {@link spriteFrame}, so a descriptor's
  *     frame coordinates are derived here — never hand-copied numbers.
  *
  * The base grid is 16x16 (`SPRITE_FRAME`, matching `main.js`'s `ART_TILE`); sheets are `cols` x `rows`
- * of those cells, row-major: cell (col, row) sits at pixel `sx = col * 16`, `sy = row * 16`. The four
- * sheets the spec names, and nothing else: `terrain.png`, `props_buildings.png`, `characters_npcs.png`,
- * `monsters_items.png`.
+ * of cells, row-major. A sheet may declare `cellW`/`cellH` (default 16: the Stage C foliage sheet is a
+ * 32x32 grid) and a cell may override its own `w`/`h` (art px; the foliage stump is a 16x16 frame in
+ * its sheet's 32x32 grid slot). Cell (col, row) sits at pixel `sx = col * cellW`, `sy = row * cellH`;
+ * sheet pixel dimensions are derived from the grid, never stored.
+ *
+ * The Stage B sheets (Milestone 6): `terrain.png`, `props_buildings.png`, `characters_npcs.png`,
+ * `monsters_items.png`. The Stage C vertical-slice sheets (Q-167): `foliage.png` (32x32 scenery tree
+ * variants 0-2 + 16x16 stump) and `farmer_walk.png` (4 directions x 4 walk frames, 16x16 each); the
+ * terrain sheet's rows 2-3 carry the open-air ground tiles (and two extra water ripple phases) the
+ * overworld bake consumes.
  *
  * A cell nobody draws yet is simply absent from its sheet's `cells` — the registry falls back to the
  * Stage A procedural stub for exactly that case (and `drawEntity` falls back when the sheet itself
@@ -50,7 +58,8 @@ export const SPRITE_SHEETS = Object.freeze({
   terrain: {
     file: 'terrain.png',
     cols: 8,
-    rows: 2,
+    rows: 4,
+    generated: true,
     cells: Object.freeze({
       // Row 0 — the ground vocabulary.
       grass: { col: 0, row: 0 },
@@ -69,6 +78,20 @@ export const SPRITE_SHEETS = Object.freeze({
       coalCart: { col: 4, row: 1 },
       coalCartOpen: { col: 5, row: 1 },
       elevatorLit: { col: 6, row: 1 },
+      // Row 2 — Stage C (Q-167): seamless open-air ground tiles consumed by HollowLocation.bakeTerrain
+      // (three seeded grass variants matching the procedural tone split, two path fills, water, two
+      // soil fills). Seamless: no per-tile dark border, edge tones harmonised across the row.
+      grassA: { col: 0, row: 2 },
+      grassB: { col: 1, row: 2 },
+      grassC: { col: 2, row: 2 },
+      pathA: { col: 3, row: 2 },
+      pathB: { col: 4, row: 2 },
+      waterA: { col: 5, row: 2 },
+      soilA: { col: 6, row: 2 },
+      soilB: { col: 7, row: 2 },
+      // Row 3 — two more water ripple phases, so a pond does not repeat one tile in a hard grid.
+      waterB: { col: 0, row: 3 },
+      waterC: { col: 1, row: 3 },
     }),
   },
 
@@ -81,6 +104,7 @@ export const SPRITE_SHEETS = Object.freeze({
     file: 'props_buildings.png',
     cols: 8,
     rows: 2,
+    generated: true,
     cells: Object.freeze({
       boulder: { col: 0, row: 0 },
       stone: { col: 1, row: 0 },
@@ -109,6 +133,7 @@ export const SPRITE_SHEETS = Object.freeze({
     file: 'characters_npcs.png',
     cols: 8,
     rows: 1,
+    generated: true,
     cells: Object.freeze({
       farmer: { col: 0, row: 0 },
       gideon: { col: 1, row: 0 },
@@ -128,6 +153,7 @@ export const SPRITE_SHEETS = Object.freeze({
     file: 'monsters_items.png',
     cols: 8,
     rows: 4,
+    generated: true,
     cells: Object.freeze({
       // Row 0 — the monster silhouettes, keyed by `paintMonsterArt`'s archetype switch.
       slime: { col: 0, row: 0 },
@@ -162,6 +188,45 @@ export const SPRITE_SHEETS = Object.freeze({
       turnip: { col: 6, row: 3 },
     }),
   },
+
+  /**
+   * Stage C (Q-167): the overworld's scenery trees and stumps. A 32x32 cell grid (the canopy
+   * overhangs the tile upward; `paintProp` anchors the frame bottom at the tile bottom, dx = -8,
+   * dy = -16 art px), with the stump a 16x16 frame in its own grid slot. `tree0..tree2` match
+   * `HollowProp.variant` 0..2.
+   */
+  foliage: {
+    file: 'foliage.png',
+    cols: 4,
+    rows: 1,
+    cellW: 32,
+    cellH: 32,
+    generated: true,
+    cells: Object.freeze({
+      tree0: { col: 0, row: 0 },
+      tree1: { col: 1, row: 0 },
+      tree2: { col: 2, row: 0 },
+      stump: { col: 3, row: 0, w: 16, h: 16 },
+    }),
+  },
+
+  /**
+   * Stage C (Q-167): the farmer's 4-direction walk cycle. Rows are directions in `FACING` order
+   * (0 up, 1 right, 2 down, 3 left); columns are the 4 walk frames in `[stepL, idle, stepR, idle]`
+   * order (so the idle/passing frames are columns 1 and 3). `farmerWalkFrame` is the one selector.
+   */
+  farmer_walk: {
+    file: 'farmer_walk.png',
+    cols: 4,
+    rows: 4,
+    generated: true,
+    cells: Object.freeze({
+      up0: { col: 0, row: 0 }, up1: { col: 1, row: 0 }, up2: { col: 2, row: 0 }, up3: { col: 3, row: 0 },
+      right0: { col: 0, row: 1 }, right1: { col: 1, row: 1 }, right2: { col: 2, row: 1 }, right3: { col: 3, row: 1 },
+      down0: { col: 0, row: 2 }, down1: { col: 1, row: 2 }, down2: { col: 2, row: 2 }, down3: { col: 3, row: 2 },
+      left0: { col: 0, row: 3 }, left1: { col: 1, row: 3 }, left2: { col: 2, row: 3 }, left3: { col: 3, row: 3 },
+    }),
+  },
 });
 
 /**
@@ -172,19 +237,24 @@ export const SPRITE_SHEET_NAMES = Object.freeze(Object.keys(SPRITE_SHEETS));
 
 /**
  * The pixel dimensions of one sheet, derived from its grid (never stored, so the committed PNGs and
- * this table can never disagree — `tests/verify-milestone6.mjs` pins the files against these).
+ * this table can never disagree — `tests/verify-milestone6.mjs` and `tests/verify-stagec.mjs` pin the
+ * files against these). A sheet's grid cell defaults to {@link SPRITE_FRAME}; `cellW`/`cellH` widen
+ * it (the 32x32 foliage sheet).
  * @param {string} sheetName @returns {{ width: number, height: number }}
  */
 export function spriteSheetSize(sheetName) {
   const sheet = SPRITE_SHEETS[sheetName];
   if (!sheet) return null;
-  return { width: sheet.cols * SPRITE_FRAME, height: sheet.rows * SPRITE_FRAME };
+  const cellW = sheet.cellW ?? SPRITE_FRAME;
+  const cellH = sheet.cellH ?? SPRITE_FRAME;
+  return { width: sheet.cols * cellW, height: sheet.rows * cellH };
 }
 
 /**
  * Resolve one cell into the frame object the renderer consumes. The frame is the cell's pixel rect on
- * its sheet — `{ sheet, sx, sy, sw, sh }` with `sw`/`sh` = {@link SPRITE_FRAME}. Unknown sheet or cell
- * answers `null`, which is exactly the registry's "no sprite, draw the Stage A stub" signal.
+ * its sheet — `{ sheet, sx, sy, sw, sh }`; `sw`/`sh` come from the cell's optional `w`/`h` (art px),
+ * defaulting to the sheet's grid cell (`cellW`/`cellH`, default {@link SPRITE_FRAME}). Unknown sheet
+ * or cell answers `null`, which is exactly the registry's "no sprite, draw the Stage A stub" signal.
  * @param {string} sheetName @param {string} cellName
  * @returns {{ sheet: string, sx: number, sy: number, sw: number, sh: number } | null}
  */
@@ -193,11 +263,48 @@ export function spriteFrame(sheetName, cellName) {
   if (!sheet) return null;
   const cell = sheet.cells[cellName];
   if (!cell) return null;
+  const cellW = sheet.cellW ?? SPRITE_FRAME;
+  const cellH = sheet.cellH ?? SPRITE_FRAME;
   return {
     sheet: sheetName,
-    sx: cell.col * SPRITE_FRAME,
-    sy: cell.row * SPRITE_FRAME,
-    sw: SPRITE_FRAME,
-    sh: SPRITE_FRAME,
+    sx: cell.col * cellW,
+    sy: cell.row * cellH,
+    sw: cell.w ?? cellW,
+    sh: cell.h ?? cellH,
   };
+}
+
+/** The farmer_walk row names in `FACING` order (0 up, 1 right, 2 down, 3 left — Character.js). */
+export const FARMER_WALK_DIRS = Object.freeze(['up', 'right', 'down', 'left']);
+
+/** The number of walk frames per direction in `farmer_walk.png` (`[stepL, idle, stepR, idle]`). */
+export const FARMER_WALK_FRAME_COUNT = 4;
+
+/** The FACING value the selector falls back to when handed something that is not 0..3. */
+const FARMER_WALK_FALLBACK_DIR = 2; // FACING.DOWN
+
+/**
+ * Q-167: the pure farmer walk-cycle selector — `(facingDirection, moving, walkPhase)` -> the
+ * `farmer_walk` frame to draw, or `null` if the layout has no such cell. The four frames are ordered
+ * `[stepL, idle, stepR, idle]`: an idle farmer (or a non-finite `walkPhase`) draws the direction's
+ * standing frame (column 1); a moving farmer maps the `Player.walkPhase` radians through one full
+ * 2*PI step cycle across the four columns (`floor(((phase % 2PI) / 2PI) * 4)`), so a tap-move shows a
+ * step immediately. Out-of-range / non-integer / non-finite facing values fall back to down, so a
+ * corrupt save or a test rig can never index past the sheet. No gameplay state is read or mutated.
+ * @param {number} facingDirection 0..3 (FACING: 0 up, 1 right, 2 down, 3 left)
+ * @param {boolean} moving
+ * @param {number} walkPhase radians (`Player.walkPhase`)
+ * @returns {{ sheet: string, sx: number, sy: number, sw: number, sh: number } | null}
+ */
+export function farmerWalkFrame(facingDirection, moving, walkPhase) {
+  const facing = Number.isInteger(facingDirection) && facingDirection >= 0 && facingDirection < FARMER_WALK_DIRS.length
+    ? facingDirection
+    : FARMER_WALK_FALLBACK_DIR;
+  let frameIndex = 1; // idle / passing frame
+  if (moving === true && typeof walkPhase === 'number' && Number.isFinite(walkPhase)) {
+    const TAU = Math.PI * 2;
+    const wrapped = ((walkPhase % TAU) + TAU) % TAU;
+    frameIndex = Math.floor((wrapped / TAU) * FARMER_WALK_FRAME_COUNT) % FARMER_WALK_FRAME_COUNT;
+  }
+  return spriteFrame('farmer_walk', `${FARMER_WALK_DIRS[facing]}${frameIndex}`);
 }

@@ -219,18 +219,28 @@ function readPngIhdr(sheet) {
 }
 
 check('Section 2: every layout cell sits inside its sheet bounds', () => {
-  assert.equal(SPRITE_SHEET_NAMES.length, 4);
+  // Q-167: Stage C adds two sheets (foliage + farmer_walk); the four Stage B sheets stay put.
+  assert.equal(SPRITE_SHEET_NAMES.length, 6);
+  for (const stageB of ['terrain', 'props_buildings', 'characters_npcs', 'monsters_items']) {
+    assert.ok(SPRITE_SHEET_NAMES.includes(stageB), `Stage B sheet ${stageB} must stay in the layout`);
+  }
   for (const name of SPRITE_SHEET_NAMES) {
+    const sheet = SPRITE_SHEETS[name];
     const { width, height } = spriteSheetSize(name);
-    const cells = Object.keys(SPRITE_SHEETS[name].cells);
+    const cellW = sheet.cellW ?? SPRITE_FRAME;
+    const cellH = sheet.cellH ?? SPRITE_FRAME;
+    const cells = Object.keys(sheet.cells);
     assert.ok(cells.length > 0, `${name} paints at least one cell`);
-    for (const cell of cells) {
-      const frame = spriteFrame(name, cell);
-      assert.ok(frame, `${name}/${cell} resolves`);
-      assert.equal(frame.sw, SPRITE_FRAME, `${name}/${cell} is 16 wide`);
-      assert.equal(frame.sh, SPRITE_FRAME, `${name}/${cell} is 16 tall`);
-      assert.ok(frame.sx >= 0 && frame.sx + frame.sw <= width, `${name}/${cell} x within the sheet`);
-      assert.ok(frame.sy >= 0 && frame.sy + frame.sh <= height, `${name}/${cell} y within the sheet`);
+    for (const cellName of cells) {
+      const cell = sheet.cells[cellName];
+      const frame = spriteFrame(name, cellName);
+      assert.ok(frame, `${name}/${cellName} resolves`);
+      // Stage B cells are 16x16; a Stage C cell may be larger (32x32 foliage trees) or declare its
+      // own w/h (the 16x16 stump in the 32x32 grid).
+      assert.equal(frame.sw, cell.w ?? cellW, `${name}/${cellName} width`);
+      assert.equal(frame.sh, cell.h ?? cellH, `${name}/${cellName} height`);
+      assert.ok(frame.sx >= 0 && frame.sx + frame.sw <= width, `${name}/${cellName} x within the sheet`);
+      assert.ok(frame.sy >= 0 && frame.sy + frame.sh <= height, `${name}/${cellName} y within the sheet`);
     }
   }
   // Unknown sheet or cell answers null — the fallback signal, never a throw.
@@ -238,7 +248,7 @@ check('Section 2: every layout cell sits inside its sheet bounds', () => {
   assert.equal(spriteFrame('terrain', 'not_a_cell'), null);
 });
 
-check('Section 2: the four committed PNGs match the layout table dimensions', () => {
+check('Section 2: every committed sheet PNG matches the layout table dimensions', () => {
   for (const name of SPRITE_SHEET_NAMES) {
     const { width, height } = spriteSheetSize(name);
     const ihdr = readPngIhdr(name);

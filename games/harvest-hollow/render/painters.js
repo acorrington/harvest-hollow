@@ -21,7 +21,7 @@ import { FACING_VECTOR } from '../world/Player.js';
 // rect straight from the layout table (no registry coupling — the painters name their own cells),
 // and `drawSpriteFrame` paints it nearest-neighbour, answering false when the sheet is missing so
 // the procedural stub below keeps running. Both are Node-safe; `atlases` defaults to null.
-import { spriteFrame } from '../ruleset/spriteLayout.js';
+import { farmerWalkFrame, spriteFrame } from '../ruleset/spriteLayout.js';
 import { drawSpriteFrame } from './spriteArt.js';
 
 /**
@@ -56,7 +56,8 @@ function paintToolSwing(ctx, farmer, dir, top) {
  */
 function paintPlayerArt(ctx, farmer, atlases = null) {
   const feet = farmer.feetPoint();
-  const bob = farmer.isMoving() ? Math.round(Math.sin(farmer.walkPhase) * 1.5) : 0;
+  const moving = farmer.isMoving() === true;
+  const bob = moving ? Math.round(Math.sin(farmer.walkPhase) * 1.5) : 0;
   const dir = FACING_VECTOR[farmer.facingDirection];
 
   // SIM -> ART wrapper: origin at the rounded feet anchor, then `PIXEL_ZOOM` up. Everything below is
@@ -70,8 +71,19 @@ function paintPlayerArt(ctx, farmer, atlases = null) {
   ctx.fillStyle = 'rgba(0,0,0,0.28)';
   ctx.fillRect(x - 6, y - 2, 12, 3);
 
-  // Stage B: the cell's bottom sits on the feet (y = 0) and the bob lifts it with the body, so the
-  // sprite's top edge — the swing's anchor — is `y - 16 + bob`.
+  // Stage C (Q-167): the 4-direction walk sheet. `farmerWalkFrame` maps facing + walkPhase onto
+  // `[stepL, idle, stepR, idle]` (idle draws the facing's standing frame). The drawn frames carry
+  // the gait themselves, so the old sine bob is NOT applied here (it bobbed one leg down and the
+  // other up, which read as a limp over a walk cycle); the swing anchors on the 16-px cell top.
+  const walkFrame = farmerWalkFrame(farmer.facingDirection, moving, farmer.walkPhase);
+  if (walkFrame && drawSpriteFrame(ctx, walkFrame, atlases, x - 8, y - 16)) {
+    paintToolSwing(ctx, farmer, dir, y - 16);
+    ctx.restore();
+    return;
+  }
+
+  // Stage B fallback: the single 16x16 farmer cell, still with the old walk bob. The cell's bottom
+  // sits on the feet (y = 0); the bob lifts it with the body, so the swing anchors at `y - 16 + bob`.
   const sprite = spriteFrame('characters_npcs', 'farmer');
   if (sprite && drawSpriteFrame(ctx, sprite, atlases, x - 8, y - 16 + bob)) {
     paintToolSwing(ctx, farmer, dir, y - 16 + bob);
@@ -361,9 +373,9 @@ function paintNpcArt(ctx, npc, atlases = null) {
 
 /**
  * @param {CanvasRenderingContext2D} ctx @param {FarmProp} prop
- * @param {Record<string, HTMLImageElement | null> | null} [atlases=null] the Stage B bundle — the
- *   rock / beacon / ghostCap kinds draw their painted cells when it carries the sheet; the tree and
- *   the weed stub keep their procedural art (the sheet paints no cell for them)
+ * @param {Record<string, HTMLImageElement | null> | null} [atlases=null] the Stage B/C bundle — the
+ *   rock / beacon / ghostCap kinds draw their painted cells, and the Q-167 `foliage` sheet supplies
+ *   the 32x32 tree variants + 16x16 stump; anything missing keeps the procedural art below
  */
 function paintProp(ctx, prop, atlases = null) {
   ctx.save();
@@ -377,26 +389,38 @@ function paintProp(ctx, prop, atlases = null) {
 
   if (prop.kind === 'tree') {
     if (prop.stump === true) {
-      // Q-166: a felled scenery tree's stump - a short trunk with a pale cut face.
+      // Q-166/Q-167: a felled scenery tree's stump - a short trunk with a pale cut face. Stage C
+      // draws the painted 16x16 `foliage/stump` cell over the shadow; the procedural stub stays.
       ctx.fillStyle = 'rgba(0,0,0,0.22)';
       ctx.fillRect(x - 1, y + 12, 18, 4);
-      ctx.fillStyle = COLORS.trunk;
-      ctx.fillRect(x + 5 + jitter, y + 5, 7, 10);
-      ctx.fillStyle = COLORS.canopy[prop.variant];
-      ctx.fillRect(x + 6 + jitter, y + 4, 5, 3);
-      ctx.fillStyle = 'rgba(255,255,255,0.12)';
-      ctx.fillRect(x + 6 + jitter, y + 4, 5, 1);
+      const stumpSprite = spriteFrame('foliage', 'stump');
+      if (!stumpSprite || !drawSpriteFrame(ctx, stumpSprite, atlases, x + jitter, y)) {
+        ctx.fillStyle = COLORS.trunk;
+        ctx.fillRect(x + 5 + jitter, y + 5, 7, 10);
+        ctx.fillStyle = COLORS.canopy[prop.variant];
+        ctx.fillRect(x + 6 + jitter, y + 4, 5, 3);
+        ctx.fillStyle = 'rgba(255,255,255,0.12)';
+        ctx.fillRect(x + 6 + jitter, y + 4, 5, 1);
+      }
     } else {
       ctx.fillStyle = 'rgba(0,0,0,0.22)';
       ctx.fillRect(x - 3, y + 12, 22, 5);
-      ctx.fillStyle = COLORS.trunk;
-      ctx.fillRect(x + 6 + jitter, y - 6, 4, 20);
-      ctx.fillStyle = COLORS.canopy[prop.variant];
-      ctx.fillRect(x - 2 + jitter, y - 22, 20, 18);
-      ctx.fillStyle = COLORS.canopy[(prop.variant + 1) % 3];
-      ctx.fillRect(x + 1 + jitter, y - 26, 14, 8);
-      ctx.fillStyle = 'rgba(255,255,255,0.08)';
-      ctx.fillRect(x - 2 + jitter, y - 22, 20, 2);
+      // Stage C (Q-167): the 32x32 `foliage/tree0..2` cells match `prop.variant` 0..2. The frame is
+      // 2 tiles wide/tall in art px, anchored bottom-centre on the tile (dx = -8, dy = -16) so the
+      // trunk base rests where the procedural tree's did and the canopy overhangs upward. The
+      // prop's collision box and `sortDepth` are unchanged.
+      const variant = ((Math.trunc(prop.variant ?? 0) % 3) + 3) % 3;
+      const treeSprite = spriteFrame('foliage', `tree${variant}`);
+      if (!treeSprite || !drawSpriteFrame(ctx, treeSprite, atlases, x - 8 + jitter, y - 16)) {
+        ctx.fillStyle = COLORS.trunk;
+        ctx.fillRect(x + 6 + jitter, y - 6, 4, 20);
+        ctx.fillStyle = COLORS.canopy[prop.variant];
+        ctx.fillRect(x - 2 + jitter, y - 22, 20, 18);
+        ctx.fillStyle = COLORS.canopy[(prop.variant + 1) % 3];
+        ctx.fillRect(x + 1 + jitter, y - 26, 14, 8);
+        ctx.fillStyle = 'rgba(255,255,255,0.08)';
+        ctx.fillRect(x - 2 + jitter, y - 22, 20, 2);
+      }
     }
   } else if (prop.kind === 'rock') {
     ctx.fillStyle = 'rgba(0,0,0,0.2)';

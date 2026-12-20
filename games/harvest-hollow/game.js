@@ -305,7 +305,9 @@ export function registerGame(engine, options = {}) {
   // bake is browser-only (`bakeTerrain` is guarded on `document` inside, the `stubMap.js` contract),
   // so the headless suites build the graph without painting a single tile.
   const hollow = buildHollowWorld();
-  for (const loc of hollow.locations.values()) loc.bakeTerrain();
+  // Q-167: pass the preloaded sprite bundle so the open-air ground bakes from the Stage C tiles
+  // (the location remembers it for the arg-less rebakes; null keeps the procedural fills).
+  for (const loc of hollow.locations.values()) loc.bakeTerrain(atlases);
 
   // Phase 15: the persistence layer. One versioned SaveManager for this namespace, backed by
   // `localStorage` when it is usable (write-probed; private mode falls back to the in-memory

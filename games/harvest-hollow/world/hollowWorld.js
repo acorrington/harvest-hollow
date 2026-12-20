@@ -74,6 +74,11 @@ import {
 // Milestone 9: the five carved signposts at the valley's forks (tile + direction line, one table).
 import { SIGNPOSTS } from '../../../js/world/hollowMap.js';
 import { DEBRIS_RESOURCE } from '../../../js/debris/Debris.js';
+// Stage C (Q-167): the Stage B/C sprite layout + nearest-neighbour frame blitter, used by the
+// overworld ground bake. Both are Node-safe; without a DOM (or with no atlas bundle) the bake
+// falls back to the procedural fills cell by cell.
+import { spriteFrame } from '../ruleset/spriteLayout.js';
+import { drawSpriteFrame } from '../render/spriteArt.js';
 
 /** Hit points a scenery tree prop needs before it falls (mature `Tree.STARTING_HEALTH`, Tree.js L81). */
 export const TREE_PROP_HEALTH = 10;
@@ -372,6 +377,13 @@ class HollowLocation extends GameLocation {
     this.sceneryBaseline = [];
     /** Guard so the load-time reconciliation's own removals are not re-tracked as player edits. */
     this._applyingScenery = false;
+    /**
+     * Q-167 (Stage C): the sprite-atlas bundle the terrain bake draws its ground tiles from. Stored
+     * on the location so the arg-less `bakeTerrain()` rebakes (highway / beacon flips) keep the
+     * painted ground; null (Node, tests, a failed load) leaves the procedural fills in charge.
+     * @type {Record<string, HTMLImageElement | null> | null}
+     */
+    this._atlases = null;
   }
 
   /** @param {number} tx @param {number} ty @returns {number} grid index */
@@ -640,15 +652,32 @@ class HollowLocation extends GameLocation {
    * farm's `renderTerrain` (FarmWorld.js L759) with the zone vocabulary. Guarded on `document`:
    * under Node (the headless suites, the module graph proof) this is a no-op and the location stays
    * paint-free, exactly like `stubMap.js`. The shell calls it once per zone after boot.
+   *
+   * Stage C (Q-167): with a sprite-atlas bundle (passed here, or remembered from an earlier call —
+   * `this._atlases`), the open-air ground cells — GRASS (3 seeded variants), PATH (2), WATER, SOIL
+   * (2), and the grass under MIST — draw the seamless `terrain.png` row-2 tiles 1:1 in art px with
+   * nearest-neighbour sampling; any missing sheet/cell falls back to the procedural fill for that
+   * tile, so the no-atlas Node/tests path is pixel-identical to Stage B. Interiors (FLOOR / WALL /
+   * DOOR) and `FarmWorld.renderTerrain` stay procedural in this slice.
+   * @param {Record<string, HTMLImageElement | null> | null} [atlases=null] the sprite bundle
    * @returns {HollowLocation} this
    */
-  bakeTerrain() {
+  bakeTerrain(atlases = null) {
+    // Remember the bundle so arg-less rebakes (applyHighwayState, beacon relight) keep the ground art.
+    if (atlases != null) this._atlases = atlases;
     if (typeof document === 'undefined') return this;
     const canvas = document.createElement('canvas');
     canvas.width = this.width * ART_TILE;
     canvas.height = this.height * ART_TILE;
     const ctx = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d'));
+    ctx.imageSmoothingEnabled = false; // crisp nearest-neighbour ground cells (1 art px = 1 canvas px)
     const random = makeRandom(this.seed ^ 0x9e3779b9);
+    const groundAtlases = this._atlases;
+    /** Tries one terrain-sheet ground cell at (x, y); false keeps the procedural fill for that tile. */
+    const drawGround = (cellName, x, y) => {
+      const frame = spriteFrame('terrain', cellName);
+      return frame != null && drawSpriteFrame(ctx, frame, groundAtlases, x, y);
+    };
 
     ctx.fillStyle = COLORS.grass[0];
     ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -661,6 +690,8 @@ class HollowLocation extends GameLocation {
 
         switch (type) {
           case TILE_TYPE.PATH: {
+            // Q-167: seamless Stage C path tiles (two seeded variants); procedural fallback below.
+            if (drawGround(random() < 0.5 ? 'pathA' : 'pathB', x, y)) break;
             ctx.fillStyle = COLORS.path;
             ctx.fillRect(x, y, ART_TILE, ART_TILE);
             ctx.fillStyle = COLORS.pathSpeck;
@@ -670,6 +701,11 @@ class HollowLocation extends GameLocation {
             break;
           }
           case TILE_TYPE.WATER: {
+            // Q-167: the seamless water cells (three ripple phases picked per tile, static in this
+            // slice; animated water is deferred).
+            const waterRoll = random();
+            const waterCell = waterRoll < 0.34 ? 'waterA' : waterRoll < 0.67 ? 'waterB' : 'waterC';
+            if (drawGround(waterCell, x, y)) break;
             ctx.fillStyle = COLORS.water;
             ctx.fillRect(x, y, ART_TILE, ART_TILE);
             ctx.fillStyle = COLORS.waterShallow;
@@ -680,6 +716,7 @@ class HollowLocation extends GameLocation {
           }
           case TILE_TYPE.SOIL: {
             // The tilled field: soil with furrow rows, so the field reads as worked ground at a glance.
+            if (drawGround(random() < 0.5 ? 'soilB' : 'soilA', x, y)) break;
             ctx.fillStyle = COLORS.soil;
             ctx.fillRect(x, y, ART_TILE, ART_TILE);
             ctx.fillStyle = COLORS.watered;
@@ -717,6 +754,15 @@ class HollowLocation extends GameLocation {
             // Fog over whatever ground is beneath: the highway roadblock and the glade read as
             // weather, not stone — walkable (the warp table owns the exit), but you cannot see through.
             const tone = random();
+            const mistGrass = tone < 0.34 ? 'grassA' : tone < 0.72 ? 'grassB' : 'grassC';
+            if (drawGround(mistGrass, x, y)) {
+              // Painted grass under the fog wash (the overlay stays procedural).
+              ctx.globalAlpha = 0.55;
+              ctx.fillStyle = COLORS.mist;
+              ctx.fillRect(x, y, ART_TILE, ART_TILE);
+              ctx.globalAlpha = 1;
+              break;
+            }
             ctx.fillStyle = COLORS.grass[tone < 0.34 ? 0 : tone < 0.72 ? 1 : 2];
             ctx.fillRect(x, y, ART_TILE, ART_TILE);
             ctx.globalAlpha = 0.55;
@@ -726,8 +772,11 @@ class HollowLocation extends GameLocation {
             break;
           }
           default: {
-            // Grass: three tones plus flecks, so a big zone does not look like one flat quad.
+            // Grass: three seeded tones plus flecks, so a big zone does not look like one flat quad.
+            // Q-167: the painted grassA/B/C cells replace the flat fills when the terrain sheet loads.
             const tone = random();
+            const grassCell = tone < 0.34 ? 'grassA' : tone < 0.72 ? 'grassB' : 'grassC';
+            if (drawGround(grassCell, x, y)) break;
             ctx.fillStyle = COLORS.grass[tone < 0.34 ? 0 : tone < 0.72 ? 1 : 2];
             ctx.fillRect(x, y, ART_TILE, ART_TILE);
             if (tone > 0.86) {

@@ -1,9 +1,14 @@
 #!/usr/bin/env node
 /**
- * generate-stageb-assets.mjs — Milestone 6's Stage B sprite-sheet generator: the zero-dependency
- * build step that paints the four committed 16x16 sheets into `games/harvest-hollow/assets/`.
+ * generate-stageb-assets.mjs — the Stage B/C sprite-sheet generator: the zero-dependency build step
+ * that paints the committed sheets into `games/harvest-hollow/assets/`.
  *
  *   node scripts/generate-stageb-assets.mjs     (or: npm run assets)
+ *
+ * Stage B (Milestone 6): the four 16x16-cell sheets (terrain, props_buildings, characters_npcs,
+ * monsters_items). Stage C (Q-167): terrain row 2's seamless ground tiles, the 32x32 foliage trees +
+ * 16x16 stump, and the 4x4 farmer_walk strip. Sheets marked `generated: false` in the layout table
+ * are hand-authored and skipped, so a re-run never clobbers them.
  *
  * Zero dependencies by contract (the repo's own rule): the PNG encoder below is hand-rolled over
  * `node:zlib`'s `deflateSync` — signature, IHDR, IDAT (filter-0 scanlines), IEND, CRC32 per chunk —
@@ -193,22 +198,24 @@ class PixelCanvas {
   }
 
   /**
-   * The cell proxy a frame painter receives: `px`/`rect` in local 0..15 cell coordinates, clipped to
-   * the cell, plus `rand` (the seeded PRNG) for speckle.
+   * The cell proxy a frame painter receives: `px`/`rect` in local cell coordinates, clipped to the
+   * cell's `w`x`h` (art px — 16x16 for the Stage B cells, 32x32 for the Stage C foliage trees),
+   * plus `rand` (the seeded PRNG) for speckle.
    * @param {number} ox cell origin x @param {number} oy cell origin y
+   * @param {number} [w=SPRITE_FRAME] cell width in art px @param {number} [h=SPRITE_FRAME] height
    */
-  cell(ox, oy) {
+  cell(ox, oy, w = SPRITE_FRAME, h = SPRITE_FRAME) {
     const canvas = this;
     return {
       rand: mulberry32(hashString(`${ox},${oy}`)),
       px(x, y, color) {
-        if (x < 0 || y < 0 || x >= SPRITE_FRAME || y >= SPRITE_FRAME) return;
+        if (x < 0 || y < 0 || x >= w || y >= h) return;
         canvas.px(ox + x, oy + y, color);
       },
-      rect(x, y, w, h, color) {
-        for (let dy = 0; dy < h; dy++) {
-          for (let dx = 0; dx < w; dx++) {
-            if (x + dx < 0 || y + dy < 0 || x + dx >= SPRITE_FRAME || y + dy >= SPRITE_FRAME) continue;
+      rect(x, y, rw, rh, color) {
+        for (let dy = 0; dy < rh; dy++) {
+          for (let dx = 0; dx < rw; dx++) {
+            if (x + dx < 0 || y + dy < 0 || x + dx >= w || y + dy >= h) continue;
             canvas.px(ox + x + dx, oy + y + dy, color);
           }
         }
@@ -216,8 +223,8 @@ class PixelCanvas {
       /** Speckle `count` random pixels of `colors` across the cell (deterministic via `rand`). */
       speckle(count, colors) {
         for (let i = 0; i < count; i++) {
-          const x = Math.floor(this.rand() * SPRITE_FRAME);
-          const y = Math.floor(this.rand() * SPRITE_FRAME);
+          const x = Math.floor(this.rand() * w);
+          const y = Math.floor(this.rand() * h);
           this.px(x, y, colors[Math.floor(this.rand() * colors.length)]);
         }
       },
@@ -227,22 +234,22 @@ class PixelCanvas {
   /**
    * Bake the spec's outline into one sprite cell: every opaque pixel with a transparent 4-neighbour
    * becomes `#1b1d29`. Full-bleed tiles never call this — they paint their own edge shading.
+   * Neighbour checks are clamped to THIS cell's `w`x`h` (anything outside counts as void), so a
+   * neighbouring sprite's opaque pixels can never "protect" this sprite's edge pixels across a
+   * shared sheet border.
    * @param {number} ox @param {number} oy
+   * @param {number} [w=SPRITE_FRAME] @param {number} [h=SPRITE_FRAME]
    */
-  outlineSilhouette(ox, oy) {
-    // Gate-2 nit 4: neighbour checks are clamped to THIS cell — anything outside the 16x16
-    // counts as void, so a neighbouring sprite's opaque pixels can never "protect" this
-    // sprite's edge pixels across a shared sheet border (two full-width sprites side by side
-    // used to omit outline pixels on the shared edge).
+  outlineSilhouette(ox, oy, w = SPRITE_FRAME, h = SPRITE_FRAME) {
     const opaque = (x, y) =>
       x >= ox &&
       y >= oy &&
-      x < ox + SPRITE_FRAME &&
-      y < oy + SPRITE_FRAME &&
+      x < ox + w &&
+      y < oy + h &&
       this.rgba[(y * this.width + x) * 4 + 3] > 0;
     const edges = [];
-    for (let y = 0; y < SPRITE_FRAME; y++) {
-      for (let x = 0; x < SPRITE_FRAME; x++) {
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
         if (!opaque(ox + x, oy + y)) continue;
         const touchesVoid =
           !opaque(ox + x - 1, oy + y) ||
@@ -289,8 +296,9 @@ function ladderTile(g, rail) {
 }
 
 /**
- * The frame painters. Each receives the cell proxy (`px`/`rect`/`speckle` in local 0..15) and paints
- * one 16x16 cell. Colours cite `COLORS` (`constants.js` L329+), the registry descriptors, and
+ * The frame painters. Each receives the cell proxy (`px`/`rect`/`speckle` in local cell coordinates
+ * clipped to the cell's `w`x`h` — 16x16 by default, 32x32 for the Stage C foliage trees) and paints
+ * one cell. Colours cite `COLORS` (`constants.js` L329+), the registry descriptors, and
  * `painters.js`'s palettes.
  * @type {Record<string, (g: ReturnType<PixelCanvas['cell']>) => void>}
  */
@@ -389,6 +397,20 @@ const FRAME_PAINTERS = {
     g.rect(4, 4, 8, 8, '#d8b544');
     g.rect(4, 4, 8, 1, '#fff0b0');
   },
+
+  // --- terrain.png: Stage C ground tiles (row 2, Q-167) ----------------------------------------
+  // Seamless full-bleed tiles for HollowLocation.bakeTerrain: no per-tile dark border, edge tones
+  // harmonised with the procedural COLORS.grass / path / water / soil fills they replace.
+  'terrain/grassA': (g) => groundGrass(g, 0),
+  'terrain/grassB': (g) => groundGrass(g, 1),
+  'terrain/grassC': (g) => groundGrass(g, 2),
+  'terrain/pathA': (g) => groundPath(g, 0),
+  'terrain/pathB': (g) => groundPath(g, 1),
+  'terrain/waterA': (g) => groundWater(g, 0),
+  'terrain/soilA': (g) => groundSoil(g, 0),
+  'terrain/soilB': (g) => groundSoil(g, 1),
+  'terrain/waterB': (g) => groundWater(g, 1),
+  'terrain/waterC': (g) => groundWater(g, 2),
 
   // --- props_buildings.png (row 0) ----------------------------------------------------------
   'props_buildings/boulder': (g) => {
@@ -620,7 +642,340 @@ const FRAME_PAINTERS = {
     g.rect(6, 3, 1, 3, '#3f8f34');
     g.rect(9, 3, 1, 3, '#3f8f34');
   },
+
+  // --- foliage.png (Stage C, Q-167): 32x32 scenery tree variants + a 16x16 stump ---------------
+  // Variants match `HollowProp.variant` 0..2 (broad oak, leafy crown, conical pine); the palette
+  // is COLORS.canopy / COLORS.trunk from constants.js. `paintProp` draws a tree at dx = -8,
+  // dy = -16 art px so the trunk base sits on the tile bottom and the canopy overhangs upward.
+  'foliage/tree0': (g) => foliageTree(g, 0),
+  'foliage/tree1': (g) => foliageTree(g, 1),
+  'foliage/tree2': (g) => foliageTree(g, 2),
+  'foliage/stump': (g) => foliageStump(g),
 };
+
+// --- farmer_walk.png (Stage C, Q-167): 4 directions x 4 frames, [stepL, idle, stepR, idle] --------
+for (let frame = 0; frame < 4; frame++) {
+  FRAME_PAINTERS[`farmer_walk/up${frame}`] = (g) => farmerWalkFigure(g, 'up', frame);
+  FRAME_PAINTERS[`farmer_walk/right${frame}`] = (g) => farmerWalkFigure(g, 'right', frame);
+  FRAME_PAINTERS[`farmer_walk/down${frame}`] = (g) => farmerWalkFigure(g, 'down', frame);
+  FRAME_PAINTERS[`farmer_walk/left${frame}`] = (g) => farmerWalkFigure(g, 'left', frame);
+}
+
+// ---------------------------------------------------------------------------
+// Stage C (Q-167) frame helpers: seamless ground tiles, foliage trees/stump, farmer walk frames
+// ---------------------------------------------------------------------------
+
+/** A seamless full-bleed ground tile: base fill + deterministic speckle, no border. */
+function groundTile(g, base, speckColors, speckCount = 16) {
+  g.rect(0, 0, SPRITE_FRAME, SPRITE_FRAME, base);
+  for (let i = 0; i < speckCount; i++) {
+    const x = Math.floor(g.rand() * SPRITE_FRAME);
+    const y = Math.floor(g.rand() * SPRITE_FRAME);
+    g.px(x, y, speckColors[Math.floor(g.rand() * speckColors.length)]);
+  }
+}
+
+/** Grass ground variants (0..2): the three `COLORS.grass` tones + low-contrast blades/flecks. */
+function groundGrass(g, variant) {
+  const bases = [COLORS.grass[0], COLORS.grass[1], COLORS.grass[2]];
+  const speckSets = [
+    ['#426f34', '#548f3f', '#41693a'],
+    ['#457738', '#5d9648', '#4a7d3a'],
+    ['#365e2c', '#4a7e3b', '#32602b'],
+  ];
+  groundTile(g, bases[variant], speckSets[variant], 14);
+  // A few small blade clusters, kept clear of the edges so tiles blend without a visible grid.
+  const blades = [
+    [[3, 4], [10, 8], [13, 11]],
+    [[5, 10], [11, 4], [7, 6]],
+    [[4, 6], [12, 9], [8, 3]],
+  ][variant];
+  for (const [bx, by] of blades) {
+    g.px(bx, by, COLORS.grassFleck);
+    g.px(bx, by + 1, speckSets[variant][1]);
+  }
+}
+
+/** Path ground variants (0..1): `COLORS.path` fill with pebbles and worn patches. */
+function groundPath(g, variant) {
+  groundTile(g, COLORS.path, [COLORS.pathSpeck, '#77603f', '#94795a'], 18);
+  if (variant === 0) {
+    g.rect(4, 4, 2, 1, COLORS.pathSpeck);
+    g.rect(10, 10, 2, 1, '#77603f');
+    g.rect(11, 5, 1, 2, COLORS.pathSpeck);
+  } else {
+    g.rect(6, 9, 2, 1, COLORS.pathSpeck);
+    g.rect(3, 12, 2, 1, '#77603f');
+    g.px(12, 4, COLORS.pathSpeck);
+  }
+}
+
+/** Water ground tiles (variants 0..2): `COLORS.water` fill with ripple lines at different phases. */
+function groundWater(g, variant = 0) {
+  g.rect(0, 0, SPRITE_FRAME, SPRITE_FRAME, COLORS.water);
+  for (let i = 0; i < 10; i++) {
+    const x = Math.floor(g.rand() * SPRITE_FRAME);
+    const y = Math.floor(g.rand() * SPRITE_FRAME);
+    g.px(x, y, i % 2 === 0 ? '#2c659a' : '#3573ae');
+  }
+  if (variant === 0) {
+    g.rect(2, 4, 5, 1, COLORS.waterShallow);
+    g.rect(9, 9, 5, 1, COLORS.waterShallow);
+    g.rect(4, 13, 4, 1, '#27598a');
+    g.rect(11, 3, 3, 1, '#27598a');
+  } else if (variant === 1) {
+    g.rect(7, 2, 5, 1, COLORS.waterShallow);
+    g.rect(2, 10, 6, 1, COLORS.waterShallow);
+    g.rect(10, 12, 3, 1, '#27598a');
+    g.rect(12, 6, 2, 1, '#27598a');
+  } else {
+    g.rect(4, 7, 6, 1, COLORS.waterShallow);
+    g.rect(10, 4, 3, 1, '#27598a');
+    g.rect(1, 13, 4, 1, '#27598a');
+    g.px(12, 9, COLORS.waterShallow);
+  }
+}
+
+/** Soil ground variants (0..1): `COLORS.soil` with two broad low-contrast furrows per tile + clods. */
+function groundSoil(g, variant) {
+  groundTile(g, COLORS.soil, ['#634427', '#73512f'], 10);
+  // Two furrows per tile, 8 px apart, with staggered ridge highlights: reads as worked earth at a
+  // field's scale without the dense corduroy of a line every 4 px.
+  for (const row of [3, 11]) {
+    g.rect(0, row, SPRITE_FRAME, 1, '#593b24');
+    if (variant === 0) g.rect(2, row - 1, 5, 1, '#755230');
+    else g.rect(9, row - 1, 5, 1, '#755230');
+  }
+  if (variant === 0) {
+    g.rect(10, 7, 4, 1, '#7a5634');
+    g.px(6, 5, '#7f5a36');
+    g.px(13, 14, '#5c3f25');
+  } else {
+    g.rect(3, 7, 4, 1, '#7a5634');
+    g.px(11, 6, '#7f5a36');
+    g.px(4, 14, '#5c3f25');
+  }
+}
+
+/** The three 32x32 foliage tree variants, anchored so the trunk base meets the frame bottom. */
+function foliageTree(g, variant) {
+  const trunk = COLORS.trunk;
+  const trunkDark = '#452b18';
+  const trunkLight = '#6f4a2c';
+  // Trunk + root flare (shared by all three; the canopies cover the upper trunk).
+  g.rect(13, 18, 6, 12, trunk);
+  g.rect(11, 28, 10, 4, trunk);
+  g.rect(13, 30, 6, 2, trunk);
+  g.rect(18, 20, 1, 9, trunkDark);
+  g.rect(14, 22, 1, 8, trunkLight);
+  g.px(12, 30, trunkLight);
+  if (variant === 2) {
+    // Conical pine: stacked tiers + a low skirt in the darkest canopy tone.
+    const base = COLORS.canopy[2];
+    const light = '#33672f';
+    const hi = '#407d39';
+    const dark = '#1f411d';
+    const tiers = [
+      [1, 6, [[15, 16], [14, 17], [13, 18], [12, 19], [11, 20], [10, 21]]],
+      [7, 12, [[12, 19], [11, 20], [10, 21], [9, 22], [8, 23], [7, 24]]],
+      [13, 19, [[9, 22], [8, 23], [7, 24], [6, 25], [5, 26], [4, 27], [3, 28]]],
+      [20, 23, [[6, 25], [5, 26], [4, 27], [5, 26]]],
+    ];
+    for (const [y0, y1, spans] of tiers) {
+      for (let i = 0; i < spans.length; i++) {
+        const y = y0 + i;
+        if (y > y1) break;
+        const [x0, x1] = spans[i];
+        g.rect(x0, y, x1 - x0 + 1, 1, base);
+      }
+    }
+    // Lit edges, dark underside lines on each tier's last row, sparse branch pixels.
+    for (const [y0, y1, spans] of tiers) {
+      const last = Math.min(spans.length - 1, y1 - y0);
+      for (let i = 0; i <= last; i++) {
+        const y = y0 + i;
+        const [x0, x1] = spans[i];
+        if (i === last) g.rect(x0 + 1, y, x1 - x0 - 1, 1, dark);
+        if ((x0 + y) % 3 === 0) g.px(x0 + 1, y, light);
+        if ((x1 + y) % 4 === 0) g.px(x1 - 1, y, light);
+      }
+    }
+    g.rect(13, 3, 3, 1, hi);
+    g.rect(11, 9, 3, 1, hi);
+    g.rect(9, 15, 3, 1, hi);
+    g.rect(7, 21, 3, 1, light);
+    g.px(14, 2, hi);
+    g.px(12, 8, hi);
+    g.px(10, 14, hi);
+    return;
+  }
+  // Broadleaf variants 0 (round oak) and 1 (taller leafy crown) share a layered-blob canopy.
+  const pal = variant === 0
+    ? { main: COLORS.canopy[0], light: '#3d7a35', hi: '#4c9242', dark: '#254b21' }
+    : { main: COLORS.canopy[1], light: '#468539', hi: '#58a04a', dark: '#2b5424' };
+  const tiers = variant === 0
+    ? [
+        [2, 3, 10, 21],
+        [4, 4, 7, 24],
+        [5, 5, 5, 26],
+        [6, 9, 3, 28],
+        [10, 12, 2, 29],
+        [13, 14, 3, 28],
+        [15, 16, 5, 26],
+        [17, 17, 8, 23],
+        [18, 19, 11, 20],
+      ]
+    : [
+        [0, 1, 11, 20],
+        [2, 3, 8, 23],
+        [4, 4, 6, 25],
+        [5, 8, 4, 27],
+        [9, 12, 3, 28],
+        [13, 15, 4, 27],
+        [16, 17, 6, 25],
+        [18, 18, 9, 22],
+        [19, 20, 12, 19],
+      ];
+  for (const [y0, y1, x0, x1] of tiers) g.rect(x0, y0, x1 - x0 + 1, y1 - y0 + 1, pal.main);
+  // Dark underside (bottom tiers) + a few dark leaf gaps deterministic per cell.
+  for (const [y0, y1, x0, x1] of tiers.slice(-3)) g.rect(x0 + 1, y1, x1 - x0 - 1, 1, pal.dark);
+  for (let i = 0; i < 10; i++) {
+    const t = tiers[2 + (i % 5)];
+    const y = t[0] + Math.floor(g.rand() * (t[1] - t[0] + 1));
+    const x = t[2] + 1 + Math.floor(g.rand() * (t[3] - t[2] - 2));
+    g.px(x, y, i % 3 === 0 ? pal.light : pal.dark);
+  }
+  // Lit upper-left clusters + a few bright leaf pixels.
+  g.rect(8, 5, 5, 2, pal.light);
+  g.rect(6, 7, 4, 2, pal.light);
+  g.rect(7, 4, 3, 1, pal.hi);
+  g.rect(11, 10, 4, 2, pal.hi);
+  g.rect(5, 9, 3, 1, pal.hi);
+  g.rect(17, 8, 3, 1, pal.light);
+  g.rect(15, 13, 3, 2, pal.light);
+  g.rect(20, 11, 2, 2, pal.hi);
+  g.rect(11, 15, 3, 1, pal.light);
+  g.px(9, 4, '#6bb35a');
+  g.px(12, 9, '#6bb35a');
+  g.px(21, 9, pal.hi);
+  if (variant === 1) {
+    g.rect(6, 13, 3, 2, pal.light);
+    g.rect(14, 5, 3, 1, pal.light);
+    g.px(8, 12, '#6bb35a');
+  }
+}
+
+/** The 16x16 stump (in a 32x32 grid slot): short trunk, flared roots, pale fresh-cut top. */
+function foliageStump(g) {
+  const trunk = COLORS.trunk;
+  g.rect(4, 6, 8, 9, trunk);
+  g.rect(3, 13, 10, 2, trunk);
+  g.rect(9, 7, 2, 8, '#452b18');
+  g.rect(4, 5, 8, 1, '#e0be86');
+  g.rect(4, 6, 8, 2, '#c9a26a');
+  g.rect(6, 6, 4, 1, '#a8824e');
+  g.px(5, 10, '#6f4a2c');
+  g.px(5, 13, '#6f4a2c');
+  g.px(11, 14, '#3a2415');
+}
+
+/** Mirror-x wrapper for the left-facing farmer row (the generator mirrors the right painter offline). */
+function mirrorCellX(g) {
+  return {
+    px(x, y, c) { g.px(15 - x, y, c); },
+    rect(x, y, w, h, c) { g.rect(16 - x - w, y, w, h, c); },
+  };
+}
+
+/**
+ * One 16x16 farmer walk frame. `frame` is the walk-cycle column: 0 stepL, 1 idle, 2 stepR, 3 idle.
+ * Down/up are front/back views; right/left are profiles (the left painter wraps mirrorCellX). Palette
+ * is the same `COLORS.player*` set as `farmerFigure`, so the Stage B `farmer` cell and the walk
+ * sheet read as one character.
+ */
+function farmerWalkFigure(g, dir, frame) {
+  if (dir === 'left') {
+    farmerWalkFigure(mirrorCellX(g), 'right', frame);
+    return;
+  }
+  const pal = {
+    shirt: COLORS.playerShirt, shirtShade: '#335d99', pants: COLORS.playerPants, pantsShade: '#263048',
+    skin: COLORS.playerSkin, skinShade: '#c4885f', hat: COLORS.playerHat, hatShade: '#8f4224',
+    boot: '#22262e', eye: '#2b2018', hair: '#5c3a22',
+  };
+  // -1 = the viewer's left leg leads, +1 = the right leg leads, 0 = idle/passing.
+  const step = frame === 0 ? -1 : frame === 2 ? 1 : 0;
+  if (dir === 'right') {
+    // Profile facing right: hat, head, eye, torso + swinging arm, lead/trail legs.
+    g.rect(5, 0, 5, 2, pal.hat);
+    g.rect(3, 2, 11, 2, pal.hat);
+    g.rect(4, 2, 2, 1, pal.hatShade);
+    g.rect(5, 4, 6, 4, pal.skin);
+    g.rect(4, 4, 2, 4, pal.hair);
+    g.rect(9, 5, 2, 2, pal.eye);
+    g.rect(5, 7, 6, 1, pal.skinShade);
+    g.rect(4, 8, 8, 4, pal.shirt);
+    g.rect(4, 8, 1, 4, pal.shirtShade);
+    const armY = step < 0 ? 8 : step > 0 ? 10 : 9;
+    g.rect(6, armY, 3, 2, pal.shirt);
+    g.rect(7, armY + 2, 2, 2, pal.skin);
+    if (step < 0) {
+      g.rect(8, 12, 3, 3, pal.pants);
+      g.rect(9, 15, 3, 1, pal.boot);
+      g.rect(4, 12, 3, 2, pal.pants);
+      g.rect(3, 14, 4, 1, pal.boot);
+    } else if (step > 0) {
+      g.rect(4, 12, 3, 3, pal.pants);
+      g.rect(4, 15, 3, 1, pal.boot);
+      g.rect(9, 12, 3, 2, pal.pants);
+      g.rect(8, 14, 4, 1, pal.boot);
+    } else {
+      g.rect(4, 12, 3, 3, pal.pants);
+      g.rect(4, 15, 3, 1, pal.boot);
+      g.rect(9, 12, 3, 3, pal.pants);
+      g.rect(9, 15, 3, 1, pal.boot);
+    }
+    return;
+  }
+  // Front (down) and back (up) views share the silhouette; face vs hair line differentiates them.
+  g.rect(4, 0, 8, 2, pal.hat);
+  g.rect(2, 2, 12, 2, pal.hat);
+  g.rect(4, 2, 8, 1, pal.hatShade);
+  g.rect(4, 4, 8, 4, pal.skin);
+  if (dir === 'down') {
+    g.rect(5, 5, 2, 2, pal.eye);
+    g.rect(9, 5, 2, 2, pal.eye);
+  } else {
+    g.rect(4, 6, 8, 2, pal.hair);
+  }
+  g.rect(3, 8, 10, 4, pal.shirt);
+  g.rect(3, 8, 2, 4, pal.shirtShade);
+  // Arms: 2px at each side, swinging opposite the legs.
+  const swing = step > 0 ? 1 : step < 0 ? -1 : 0;
+  g.rect(1, 9 + swing, 2, 3, pal.shirt);
+  g.rect(1, 11 + swing, 2, 1, pal.skin);
+  g.rect(13, 9 - swing, 2, 3, pal.shirt);
+  g.rect(13, 11 - swing, 2, 1, pal.skin);
+  // Legs + boots.
+  if (step < 0) {
+    g.rect(4, 12, 3, 3, pal.pants);
+    g.rect(4, 15, 4, 1, pal.boot);
+    g.rect(9, 12, 3, 2, pal.pants);
+    g.rect(9, 13, 3, 1, pal.pantsShade);
+    g.rect(9, 14, 3, 1, pal.boot);
+  } else if (step > 0) {
+    g.rect(9, 12, 3, 3, pal.pants);
+    g.rect(8, 15, 4, 1, pal.boot);
+    g.rect(4, 12, 3, 2, pal.pants);
+    g.rect(4, 13, 3, 1, pal.pantsShade);
+    g.rect(4, 14, 3, 1, pal.boot);
+  } else {
+    g.rect(4, 12, 3, 3, pal.pants);
+    g.rect(4, 15, 3, 1, pal.boot);
+    g.rect(9, 12, 3, 3, pal.pants);
+    g.rect(9, 15, 3, 1, pal.boot);
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Composite frame helpers (the painters above call these)
@@ -731,19 +1086,33 @@ function geode(g, shell, band, crystal) {
 }
 
 // ---------------------------------------------------------------------------
-// Main: paint every sheet, write the four committed PNGs
+// Main: paint every generated sheet, write the committed PNGs
 // ---------------------------------------------------------------------------
 
 /** Cells that are full-bleed tiles (they paint their own edge; no silhouette outline). */
 const FULL_BLEED = new Set(['terrain']);
 
 /**
- * Paint one sheet into its RGBA buffer and encode it.
+ * Q-167: the sheets the generator writes — every layout sheet whose `generated` flag is not `false`.
+ * A sheet marked `generated: false` is hand-authored (e.g. an Aseprite export dropped in as a
+ * 1-for-1 replacement) and is never clobbered by a re-run.
+ * @returns {string[]}
+ */
+export function generatedSheetNames() {
+  return SPRITE_SHEET_NAMES.filter((name) => SPRITE_SHEETS[name].generated !== false);
+}
+
+/**
+ * Paint one sheet into its RGBA buffer and encode it. Cells sit on the sheet's `cellW`x`cellH` grid
+ * (default {@link SPRITE_FRAME}) and may override their own `w`/`h` (the 16x16 stump in the 32x32
+ * foliage grid).
  * @param {string} sheetName @returns {{ bytes: Buffer, width: number, height: number, painted: number }}
  */
 function paintSheet(sheetName) {
   const sheet = SPRITE_SHEETS[sheetName];
   const { width, height } = spriteSheetSize(sheetName);
+  const cellW = sheet.cellW ?? SPRITE_FRAME;
+  const cellH = sheet.cellH ?? SPRITE_FRAME;
   const canvas = new PixelCanvas(width, height);
   let painted = 0;
 
@@ -752,10 +1121,12 @@ function paintSheet(sheetName) {
     if (!painter) {
       throw new Error(`generate-stageb-assets: no painter for ${sheetName}/${cellName} — add one to FRAME_PAINTERS.`);
     }
-    const ox = cell.col * SPRITE_FRAME;
-    const oy = cell.row * SPRITE_FRAME;
-    painter(canvas.cell(ox, oy));
-    if (!FULL_BLEED.has(sheetName)) canvas.outlineSilhouette(ox, oy);
+    const ox = cell.col * cellW;
+    const oy = cell.row * cellH;
+    const cw = cell.w ?? cellW;
+    const ch = cell.h ?? cellH;
+    painter(canvas.cell(ox, oy, cw, ch));
+    if (!FULL_BLEED.has(sheetName)) canvas.outlineSilhouette(ox, oy, cw, ch);
     painted++;
   }
 
@@ -764,13 +1135,13 @@ function paintSheet(sheetName) {
 
 function main() {
   mkdirSync(OUT_DIR, { recursive: true });
-  for (const sheetName of SPRITE_SHEET_NAMES) {
+  for (const sheetName of generatedSheetNames()) {
     const { bytes, width, height, painted } = paintSheet(sheetName);
     const file = join(OUT_DIR, SPRITE_SHEETS[sheetName].file);
     writeFileSync(file, bytes);
     console.log(`wrote ${SPRITE_SHEETS[sheetName].file}: ${width}x${height}, ${painted} cells, ${bytes.length} bytes`);
   }
-  console.log(`Stage B sheets written to ${OUT_DIR}`);
+  console.log(`Stage B/C sheets written to ${OUT_DIR}`);
 }
 
 // Run when invoked directly (the tests import `encodePng`/`crc32` without running main).
