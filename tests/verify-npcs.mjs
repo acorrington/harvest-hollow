@@ -307,7 +307,11 @@ check('POOL_PRIORITY is the settled gate order', () => {
     'firstMeeting',
     'beaconReactions',
     'afterBeacon', // M11 (Q-188): two-day afterglow pool sits just below near-beacon reactions
-    'preCurfewWarning',
+    'preCurfewWarning', // M12 (Q-189): the amber-hour warning still beats the state pools
+    'wailerNight', // M12 state commentary (Wailer > rain > harvest > Beacons lit) alternates with daytime
+    'weather',
+    'harvest',
+    'beaconLit',
     'daytimeChatter',
   ]);
 });

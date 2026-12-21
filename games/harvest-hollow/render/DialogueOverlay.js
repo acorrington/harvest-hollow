@@ -319,6 +319,10 @@ export function createDialogueOverlay({ engine, session, onBrowseShop = null, on
    * @param {boolean} [context.nearBeacon] the player is standing near a beacon
    * @param {boolean} [context.afterBeacon] M11: a Beacon was relit in the last two days — the
    *   townsfolk's afterglow pool
+   * @param {number} [context.beaconsLit] M12: how many Beacons are lit (1..3) — the `beaconLit` pool
+   * @param {boolean} [context.wailerNight] M12: a Wailer walked last night
+   * @param {boolean} [context.raining] M12: it is raining
+   * @param {boolean} [context.carryingHarvest] M12: the farmer carries harvested produce
    * @returns {boolean} false when the id names no townsfolk (nothing opens)
    */
   function open(id, context = {}) {
@@ -337,6 +341,10 @@ export function createDialogueOverlay({ engine, session, onBrowseShop = null, on
       met: entry.met === true,
       nearBeacon: context.nearBeacon === true,
       afterBeacon: context.afterBeacon === true,
+      beaconsLit: Number.isInteger(context.beaconsLit) ? context.beaconsLit : 0,
+      wailerNight: context.wailerNight === true,
+      raining: context.raining === true,
+      carryingHarvest: context.carryingHarvest === true,
       rotation: Number.isInteger(entry.rotation) ? entry.rotation : 0,
     });
 

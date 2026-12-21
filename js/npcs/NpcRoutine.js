@@ -221,6 +221,46 @@ export function strollAt(npc, minute) {
 }
 
 /**
+ * M12 (Q-189): the door-to-door stop walks. Each entry in `npc.stopWalks` is a route from the
+ * NPC's work landing to a daytime stop's landing; `to` is the half-open walking window out and
+ * `back` the window home (the route is walked in reverse on the way back). Returns null outside
+ * those windows, so `routineAt` still owns the work/stop anchors.
+ *
+ * @param {object} npc a TOWNSFOLK entry with `stopWalks`
+ * @param {number} minute absolute minute-of-day
+ * @returns {{ location: string, state: 'visit', stopId: string, to: 'stop'|'work', tile: {x:number,y:number}, fx: number, fy: number, facing: number }|null}
+ */
+export function visitAt(npc, minute) {
+  const walks = npc?.stopWalks;
+  if (!Array.isArray(walks)) return null;
+  // Defensive: an interior stop owns its whole [start, end) window even if a future stopWalk
+  // window were authored to overlap it (routineAt must win inside the stop).
+  if (Array.isArray(npc.stops) && npc.stops.some((stop) => minute >= stop.start && minute < stop.end)) return null;
+  for (const walk of walks) {
+    const route = walk?.route;
+    if (!Array.isArray(route) || route.length < 2) continue;
+    const total = routeLength(route);
+    for (const [leg, travelSign] of [[walk.to, 1], [walk.back, -1]]) {
+      if (leg == null || !(minute >= leg.start && minute < leg.end)) continue;
+      const progress = (minute - leg.start) / (leg.end - leg.start);
+      const d = travelSign === 1 ? progress * total : (1 - progress) * total;
+      const p = pointAlongRoute(route, d);
+      return {
+        location: OVERWORLD_KEY,
+        state: 'visit',
+        stopId: walk.id,
+        to: travelSign === 1 ? 'stop' : 'work',
+        tile: { x: Math.round(p.x), y: Math.round(p.y) },
+        fx: p.x,
+        fy: p.y,
+        facing: facingAlongRoute(route, d, travelSign),
+      };
+    }
+  }
+  return null;
+}
+
+/**
  * Is the NPC indoors (and therefore unreachable through their door) at a minute? True from the
  * curfew bell onward — the same instant the town doors lock — which is what the shell checks before
  * it offers a Talk action instead of a Locked-Door Knock.

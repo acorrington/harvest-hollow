@@ -142,8 +142,14 @@ import { WorldDate } from '../../js/calendar/WorldDate.js';
 // reset, `hasPerk`/`perkLights` for the notice board's perks). `doorLockMinute` is the curfew
 // gate's own arithmetic, shared verbatim with commands.js's `WARP_LOCATION` so a locked door and
 // its knock dialogue never disagree.
-import { TOWNSFOLK, TOWNSFOLK_IDS, doorLockMinute } from '../../js/npcs/townsfolkData.js';
-import { routineAt, commuteAt, strollAt } from '../../js/npcs/NpcRoutine.js';
+import {
+  TOWNSFOLK, TOWNSFOLK_IDS, doorLockMinute,
+  ITEM_PARSNIP, ITEM_TURNIP, ITEM_GOLDEN_SQUASH, ITEM_SUN_FLAX, ITEM_AMBER,
+  ITEM_MOON_BLOOM, ITEM_GHOST_CAP, ITEM_WICK_REED, ITEM_EMBER_BEET,
+} from '../../js/npcs/townsfolkData.js';
+import { routineAt, commuteAt, strollAt, visitAt } from '../../js/npcs/NpcRoutine.js';
+// M12 (Living Town, Q-189): the daily ritual windows + the two-person street chats (pure reads).
+import { townRitualAt, ritualLightAt, chatPairAt, TOWN_CHAT_HEAR_RANGE } from '../../js/npcs/townLife.js';
 import { createErrandState, hasPerk, perkLights } from '../../js/errands/ErrandManager.js';
 // Milestone 5: the four headless story/light/spawn/harvest leaves — the Day-1 beat bag and the
 // win/endless pair (`js/progression/hollowProgression.js`), the three Beacon recipes and their
@@ -190,6 +196,13 @@ const MINE_LOBBY_LANDING = { key: 'Mine', x: 14, y: 3, facing: FACING.DOWN };
 // crafting content block cites Torch.cs L31). `KeyG` spends one carried torch to plant a registry
 // light, so the count and the spend read the id from one place.
 const TORCH_ITEM_ID = '(O)93';
+
+// M12 (Q-189): what counts as "carrying harvested produce" for the townsfolk's harvest-reaction
+// pool — every crop's harvested item (seeds and cooked dishes do not count).
+const HARVEST_PRODUCE_IDS = Object.freeze([
+  ITEM_PARSNIP, ITEM_TURNIP, ITEM_GOLDEN_SQUASH, ITEM_SUN_FLAX, ITEM_AMBER,
+  ITEM_MOON_BLOOM, ITEM_GHOST_CAP, ITEM_WICK_REED, ITEM_EMBER_BEET,
+]);
 
 /**
  * @param {import('../../engine/GameEngine.js').GameEngine} engine the started engine
@@ -511,6 +524,10 @@ export function registerGame(engine, options = {}) {
     const minute = world.clock;
     const ptx = player.tilePoint.x;
     const pty = player.tilePoint.y;
+    // First pass: resolve each actor's routine/walk plan for this minute and collect candidate
+    // fractional positions (every actor, walking or not) for the two-person chat scan.
+    const plans = [];
+    const chatPositions = [];
     for (const id of TOWNSFOLK_IDS) {
       const actor = npcActors[id];
       // Milestone 5/8: the win's pending window — Beacon #3 lit and the run not yet endless —
@@ -522,6 +539,7 @@ export function registerGame(engine, options = {}) {
       // Milestone 9: a fractional tile position while the NPC walks its commute (null otherwise).
       let walkX = null;
       let walkY = null;
+      let walkFacing = null;
       if (id === 'vance' && session.state.beacons?.mine === true
         && session.state.progression?.endlessMode !== true) {
         spot = { location: OVERWORLD_KEY, tile: { x: OVERWORLD_LANDMARKS.vanceExit.x, y: OVERWORLD_LANDMARKS.vanceExit.y } };
@@ -539,22 +557,62 @@ export function registerGame(engine, options = {}) {
         // those commutes the long afternoon errand block is not a statue pose — `strollAt` walks
         // repeated closed loops around the NPC's post with pauses at the anchor. Outside the walk
         // windows the routine anchor answers as before.
-        const walk = commuteAt(TOWNSFOLK[id], minute) ?? strollAt(TOWNSFOLK[id], minute);
+        // M12 (Q-189): `visitAt` slots between the afternoon stroll and the routine anchor — Clara
+        // walks to the Greenhouse landing and back, Vance to the Clinic landing and back, instead
+        // of teleporting at the stop boundary.
+        const walk = commuteAt(TOWNSFOLK[id], minute)
+          ?? strollAt(TOWNSFOLK[id], minute)
+          ?? visitAt(TOWNSFOLK[id], minute);
         if (walk != null) {
           spot = { location: walk.location, tile: walk.tile };
           walkX = walk.fx;
           walkY = walk.fy;
-          // Q-167: the walk cycle's facing + phase for the npc_walk sprite frames.
-          actor.facingDirection = Number.isInteger(walk.facing) ? walk.facing : FACING.DOWN;
-          actor.isMoving = true;
-          actor.walkPhase = minute * 3.5;
+          walkFacing = walk.facing;
         } else {
           spot = routineAt(TOWNSFOLK[id], minute);
         }
       }
-      if (walkX == null) {
-        // Stationary townsperson (anchor, stop, or Vance's override): idle facing the camera.
-        actor.facingDirection = FACING.DOWN;
+      plans.push({ id, actor, spot, walkX, walkY, walkFacing });
+      // Only a real, registered location participates in the chat scan.
+      if (session.locations.get(spot.location) != null) {
+        chatPositions.push({
+          id,
+          x: walkX ?? spot.tile.x,
+          y: walkY ?? spot.tile.y,
+          locationKey: spot.location,
+        });
+      }
+    }
+    // M12 (Q-189): two-person street chats. Two townsfolk on the same map within hailing distance
+    // (4.1 tiles) during the middle 8 minutes of each 24-minute cycle turn to face each other as
+    // they pass and trade their pair-specific line; when the farmer is on the same map within
+    // earshot the line surfaces once per window (windowKey includes the day so each day re-arms).
+    // The exchange is a passing bark, not a freeze: the actors keep their walk-cycle positions
+    // (candidates == actor positions), so there is no held-position snap at window end and a
+    // load / clock jump mid-window can never strand anyone at a stale pre-load coordinate.
+    const chat = chatPairAt({
+      positions: chatPositions,
+      minute,
+      day: session.state.daysPlayed ?? 1,
+    });
+    const chatting = new Set(chat?.ids ?? []);
+    for (const plan of plans) {
+      const { id, actor, spot } = plan;
+      const { walkX, walkY } = plan;
+      if (walkX != null) {
+        // Q-167: the walk cycle's facing + phase for the npc_walk sprite frames. A chatting pair
+        // turns its walk-cycle face toward each other while the feet keep their route.
+        actor.facingDirection = chatting.has(id) && Number.isInteger(chat.facing[id])
+          ? chat.facing[id]
+          : Number.isInteger(plan.walkFacing) ? plan.walkFacing : FACING.DOWN;
+        actor.isMoving = true;
+        actor.walkPhase = minute * 3.5;
+      } else {
+        // Stationary townsperson (anchor, stop, or Vance's override): idle, facing the partner
+        // when in a chat or the camera otherwise.
+        actor.facingDirection = chatting.has(id) && Number.isInteger(chat.facing[id])
+          ? chat.facing[id]
+          : FACING.DOWN;
         actor.isMoving = false;
         actor.walkPhase = 0;
       }
@@ -577,9 +635,20 @@ export function registerGame(engine, options = {}) {
       actor.nearby = spot.location === session.activeLocationKey
         && Math.max(Math.abs(ptx - spot.tile.x), Math.abs(pty - spot.tile.y)) <= 3;
     }
+    if (chat != null) {
+      const hearLoc = chat.locationKey ?? OVERWORLD_KEY;
+      const heard = state.screen === 'playing' && !state.sleeping && state.fadeTarget === 0
+        && session.activeLocationKey === hearLoc
+        && Math.hypot(player.tilePoint.x - chat.x, player.tilePoint.y - chat.y) <= TOWN_CHAT_HEAR_RANGE;
+      if (heard && state.townChatKey !== chat.windowKey) {
+        state.townChatKey = chat.windowKey;
+        toast(chat.line);
+      }
+    }
   }
 
-  parkTownsfolk(); // seed the morning anchors once; the `time` system re-parks every tick
+  // M12: the initial `parkTownsfolk()` seed moved below `state` (the chat/ritual reads touch the
+  // shell's runtime state, which is declared after the actor shells).
 
   // Milestone 3+5: the beacon tracker — the proximity answer both the HUD tracker and the dialogue
   // selector's `nearBeacon` context read. Milestone 5 rebased it on `HOLLOW_BEACON_LIGHTS` (the
@@ -777,6 +846,10 @@ export function registerGame(engine, options = {}) {
       beaconVisionOverlay?.close();
       fieldNotesOverlay?.close();
       state.beaconAfterglow = null;
+      // M12 (Q-189): the runtime town-life markers never survive a load.
+      state.wailerLastNight = false;
+      state.townRitualKey = null;
+      state.townChatKey = null;
       // M11 review fix: the runtime-only Long Watch marker never survives a load.
       if (session.state.progression != null) delete session.state.progression.ending;
       // Milestone 5: the zone topology rebuilds IN PLACE off the RESTORED beacon bag — the
@@ -946,7 +1019,18 @@ export function registerGame(engine, options = {}) {
     // the seed is the boot clock (dawn), so the first tick's edge compares dawn -> dawn.
     audioBellRungToday: false,
     audioPrevMinute: DAY_START_MINUTE,
+    // M12 (Q-189): runtime town-life markers — never serialized. `wailerLastNight` is captured from
+    // `wailerSpawnedTonight` at dawn so the townsfolk comment on the scream all the next day;
+    // `townRitualKey` / `townChatKey` latch the last ritual toast and the last overheard chat
+    // window so each fires once (the chat key includes the day, so each day re-arms).
+    wailerLastNight: false,
+    townRitualKey: null,
+    townChatKey: null,
   };
+
+  // M12: seed the morning anchors once (was above, before `state` existed); the `time` system
+  // re-parks every tick and the dawn/reset paths re-park explicitly.
+  parkTownsfolk();
 
   camera.snapTo(player, engine.view);
 
@@ -1176,6 +1260,10 @@ export function registerGame(engine, options = {}) {
     beaconVisionOverlay?.close();
     fieldNotesOverlay?.close();
     state.beaconAfterglow = null;
+    // M12 (Q-189): the runtime town-life markers clear on a return to title too.
+    state.wailerLastNight = false;
+    state.townRitualKey = null;
+    state.townChatKey = null;
     // Milestone 6: the DOM pause menu closes like the rest — its `close()` is the
     // idempotent no-op if it was never up — and the touch strip hides with the card:
     // it owns the play screen, and the title owns this one.
@@ -1348,19 +1436,34 @@ export function registerGame(engine, options = {}) {
   //
   // The notice board's perk hook seeds a completed errand's lights into the registry through the
   // same idempotent seam `rebuildWorldLights` uses — `perkLights` reads the persisted bag (the row
-  // already completed the errand when `onPerk` fires), so the Roadside Lamps streetlamps land
-  // exactly once. The toast counts only NEWLY seeded lamps: a save loaded with the perk already
-  // earned re-seeds nothing (the helper above already seeded them), so the streetlamp line stays
-  // quiet while the `lateNightKitchen` toast — pure flavour, no lamp — always fires.
-  function onPerk(perkId) {
+  // already completed the errand when `onPerk` fires), so every earned lamp lands exactly once.
+  // The toast counts only NEWLY seeded lamps: a save loaded with the errand already earned re-seeds
+  // nothing (the helper above already seeded them), so each branch names the already-burning state.
+  // M12 (Q-189): called for EVERY completion (`perkId` may be null, as for First Light) AFTER the
+  // board's generic done line, so the outcome toast below is the one that stays visible.
+  function onPerk(perkId, errandId = null) {
     const registry = session.state.night.lightRegistry;
     const before = registry.lights.length;
     for (const lamp of perkLights(session.state.errands)) {
       seedStaticLight(registry, lamp.key, lamp.x, lamp.y, lamp.kind, lamp.radius);
     }
     const added = registry.lights.length - before;
-    if (perkId === 'lateNightKitchen') toast("Marge keeps the Diner's door open an hour past the bell.");
-    else if (added > 0) toast('Streetlamps sputter alight — the road to the crossroads holds the dark back.');
+    // M12 (Q-189): every errand leaves a visible lamp and names what changed in the world.
+    if (errandId === 'firstLight') {
+      toast(added > 0
+        ? 'A lantern is hung at the crossroads gate — travellers can see the way in.'
+        : 'The gate lantern is already burning.');
+    } else if (errandId === 'lateNightKitchen' || perkId === 'lateNightKitchen') {
+      toast(added > 0
+        ? "The Diner's doorway lantern stays lit past the bell now."
+        : "Marge keeps the Diner's door open an hour past the bell.");
+    } else if (errandId === 'reinforcedWatch' || perkId === 'reinforcedWatch') {
+      toast(added > 0
+        ? 'A watch-lantern burns on the Watchtower steps; hard nights cost less now.'
+        : 'The watch-lantern is already lit.');
+    } else if (added > 0) {
+      toast('Streetlamps sputter alight — the road to the crossroads holds the dark back.');
+    }
   }
 
   // Milestone 6 (Gate-1 blocker 4): the dialogue card's "Browse shop" button is the touch
@@ -1517,6 +1620,35 @@ export function registerGame(engine, options = {}) {
     if (glow == null) return false;
     const elapsed = (session.state.daysPlayed ?? 1) - glow.day;
     return elapsed >= 0 && elapsed <= 2;
+  }
+
+  /** M12 (Q-189): how many of the three Beacons are lit (0..3) — drives the `beaconLit` pool. */
+  function beaconsLitCount() {
+    const b = session.state.beacons ?? {};
+    return (b.homestead === true ? 1 : 0) + (b.woods === true ? 1 : 0) + (b.mine === true ? 1 : 0);
+  }
+
+  /** M12 (Q-189): is the farmer carrying any harvested produce? — drives the `harvest` pool. */
+  function carryingHarvest() {
+    if (player?.items == null) return false;
+    return HARVEST_PRODUCE_IDS.some((id) => countStacks(player.items, id) > 0);
+  }
+
+  /**
+   * M12 (Q-189): the shared situational context for townsfolk talk and locked-door knocks — the
+   * M11 beacon fields plus the four new state-reactive inputs (Beacons lit, a Wailer last night,
+   * rain, produce carried).
+   */
+  function socialContext(lockedDoor) {
+    return {
+      lockedDoor,
+      nearBeacon: beaconNear(),
+      afterBeacon: beaconAfterglowActive(),
+      beaconsLit: beaconsLitCount(),
+      wailerNight: state.wailerLastNight === true,
+      raining: session.state.isRaining === true,
+      carryingHarvest: carryingHarvest(),
+    };
   }
 
   /** M11: open Field Notes from live play (N hotkey); refuses over a pause, sleep, fade or modal. */
@@ -2833,6 +2965,10 @@ export function registerGame(engine, options = {}) {
         state.lowStaminaTold = false;
         // M11 (Q-188): the runtime two-day Beacon afterglow does not survive a fresh run.
         state.beaconAfterglow = null;
+        // M12 (Q-189): the runtime town-life markers do not survive a fresh run either.
+        state.wailerLastNight = false;
+        state.townRitualKey = null;
+        state.townChatKey = null;
         // Milestone 5: the Beacons go dark again and the Day-1 story bag rolls back to beat 0 —
         // both IN PLACE, so the bag identities the closures and the serializer hold survive the
         // reset. The fresh `foragedToday` empties with the rest (commands.js's ADVANCE_DAY clears
@@ -3098,6 +3234,17 @@ export function registerGame(engine, options = {}) {
         state.audioBellRungToday = bell.bellRungToday;
         state.audioPrevMinute = minute;
         if (bell.rung) audio.cue('curfewBell');
+        // M12 (Q-189): the daily town rituals — Morning Market (7:30-8:30), Diner Lunch Rush
+        // (12:00-13:00) and Evening Rush (17:00-18:00). The window receipt toasts once when it
+        // opens; the temporary ritual lamp rides the night light pass below for the whole window.
+        // Checked BEFORE the eve bell so a clock jump into the rush can never bury the 17:30
+        // fog-night / curfew warning (which is the more actionable line).
+        const ritual = townRitualAt(minute);
+        const ritualKey = ritual?.id ?? null;
+        if (ritualKey !== state.townRitualKey) {
+          state.townRitualKey = ritualKey;
+          if (ritual != null && state.screen === 'playing' && !state.sleeping) toast(ritual.toast);
+        }
         // Milestone 9: the 5:30 eve bell — the town closes up and the townsfolk walk home across
         // [1050, 1080), arriving indoors exactly as the 18:00 curfew locks the doors.
         if (curfewEveEdge({ prevMinute, minute })) {
@@ -4230,11 +4377,7 @@ export function registerGame(engine, options = {}) {
       // touch block re-enables it on every close path (its own key listener, the title's
       // close list, SNAPSHOT_IMPORTED all resume the engine, and `paused` is false after).
       touchControls?.setEnabled(false);
-      dialogueOverlay.open(npc.npcId, {
-        lockedDoor: false,
-        nearBeacon: beaconNear(),
-        afterBeacon: beaconAfterglowActive(),
-      });
+      dialogueOverlay.open(npc.npcId, socialContext(false));
       // Milestone 5: the talk persists `met` during `open`, so the beat cursor's met-halves
       // (beats 1 and 3) check right here — the cursor never skips, a stalled beat waits.
       tryBeats();
@@ -4270,11 +4413,7 @@ export function registerGame(engine, options = {}) {
           const knocker = lockedDoorNpc(warp.key);
           if (knocker != null && dialogueOverlay != null && doorIsLocked(warp.key)) {
             touchControls?.setEnabled(false); // Milestone 6: pointer-transparent card — dim the strip under it, same seam as the talk arm
-            dialogueOverlay.open(knocker, {
-              lockedDoor: true,
-              nearBeacon: beaconNear(),
-              afterBeacon: beaconAfterglowActive(),
-            });
+            dialogueOverlay.open(knocker, socialContext(true));
             tryBeats(); // Milestone 5: the knock persists `met` too — same cursor check as the talk arm
             return true;
           }
@@ -4920,6 +5059,11 @@ export function registerGame(engine, options = {}) {
         // still ahead, and the prev-minute edge starts at the fresh morning minute.
         state.audioBellRungToday = syncBellLatch(world.clock);
         state.audioPrevMinute = world.clock;
+        // M12 (Q-189): capture whether a Wailer walked before `despawnNightThreats` clears the
+        // once-per-night latch below — the townsfolk's `wailerNight` dialogue pool reads it all day.
+        state.wailerLastNight = state.wailerSpawnedTonight === true;
+        state.townRitualKey = null;
+        state.townChatKey = null;
         // Milestone 4 (Q-154): the raid ends at dawn — every outdoor party leaves with the night.
         // The phase re-sync above means the time system's edge never sees night -> day, so this
         // callback is where the despawn lives (KeyR and SNAPSHOT_IMPORTED carry the same call).
@@ -5092,6 +5236,27 @@ export function registerGame(engine, options = {}) {
         }
         ctx.restore();
 
+        // M12 (Q-189): the town-ritual warm halo. All three ritual windows sit in daylight/amber
+        // (before the 18:00 darkness curve begins), so the night `'light'` pass can never paint
+        // them — the glow belongs on the world layer itself, visible at any hour. Visual only:
+        // it never enters the light registry and never feeds a safety/spawn read.
+        const ritualLamp = session.activeLocationKey === OVERWORLD_KEY ? ritualLightAt(world.clock) : null;
+        if (ritualLamp != null) {
+          const c = camera.worldToLogical((ritualLamp.x + 0.5) * SIM_TILE, (ritualLamp.y + 0.5) * SIM_TILE);
+          const radiusPx = ritualLamp.radius * ART_TILE * (0.92 + 0.08 * Math.sin(state.drift * 3 + ritualLamp.x));
+          const glow = ctx.createRadialGradient(c.x, c.y, 0, c.x, c.y, radiusPx);
+          glow.addColorStop(0, 'rgba(255,196,110,0.34)');
+          glow.addColorStop(0.55, 'rgba(255,176,86,0.16)');
+          glow.addColorStop(1, 'rgba(255,176,86,0)');
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.fillStyle = glow;
+          ctx.beginPath();
+          ctx.arc(c.x, c.y, radiusPx, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
         // Hover outline sits above the ground and below the particles: `worldToLogical` places the
         // tile's top-left (shake included, like the world), and the rect is one ART tile.
         if (state.hover.valid) {
@@ -5167,8 +5332,13 @@ export function registerGame(engine, options = {}) {
             : null;
         // M10: crop lights ride the same dynamic-light list as the lantern — a mature Moon-Bloom
         // emits a cool glow at night, a mature Wick-Reed a warm ward, both visible in the dark.
+        // M12 (Q-189): the ritual warm halo is painted on the world layer (all ritual windows are
+        // before the 18:00 darkness curve), so it is deliberately not part of this night pass.
         const cropLights = cropLightsAt(loc);
-        const lightExtras = lanternLight ? [...cropLights, lanternLight] : cropLights;
+        const lightExtras = [
+          ...cropLights,
+          ...(lanternLight != null ? [lanternLight] : []),
+        ];
         const lights = night ? lightsFor(night.lightRegistry, key, lightExtras) : [];
         // Milestone 8: cull the light pass to the active viewport (+2 tiles) — the destination-out
         // punch and the warm glow only paint for lights whose tile-AABB (radius included) touches

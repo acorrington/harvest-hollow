@@ -144,9 +144,10 @@ check('M11 Field Notes model: mystery lines track flames/endings, lead precedenc
   assert.ok(empty.subtitle.startsWith('Day 1 · 0 of 3'));
 });
 
-check('M11 dialogue afterglow: every townsfolk has an afterBeacon pool; afterBeacon sits below near-beacon and first-meeting, above pre-curfew/daytime', () => {
+check('M11 dialogue afterglow: every townsfolk has an afterBeacon pool; afterBeacon sits below near-beacon and first-meeting, above the M12 state pools and pre-curfew/daytime', () => {
   assert.deepEqual([...POOL_PRIORITY], [
-    'lockedDoorKnock', 'firstMeeting', 'beaconReactions', 'afterBeacon', 'preCurfewWarning', 'daytimeChatter',
+    'lockedDoorKnock', 'firstMeeting', 'beaconReactions', 'afterBeacon',
+    'preCurfewWarning', 'wailerNight', 'weather', 'harvest', 'beaconLit', 'daytimeChatter',
   ]);
   for (const id of TOWNSFOLK_IDS) {
     const pool = TOWNSFOLK[id].dialogue.afterBeacon;

@@ -31,7 +31,7 @@ globalThis.devicePixelRatio = 2;
 let currentOwner = null;
 
 function makeCtx(canvas) {
-  const calls = { clearRect: [], fillRect: [], drawImage: [], fillText: [], setTransform: [], strokeRect: [] };
+  const calls = { clearRect: [], fillRect: [], drawImage: [], fillText: [], setTransform: [], strokeRect: [], radialGradients: [] };
   const gradient = { addColorStop() {} };
   return {
     canvas,
@@ -60,7 +60,11 @@ function makeCtx(canvas) {
     fill() {},
     stroke() {},
     strokeRect(...a) { calls.strokeRect.push(a); },
-    createRadialGradient() { return gradient; },
+    createRadialGradient(...a) {
+      const radial = { stops: [], addColorStop(offset, color) { this.stops.push([offset, color]); } };
+      calls.radialGradients.push({ args: a, stops: radial.stops });
+      return radial;
+    },
     createLinearGradient() { return gradient; },
     measureText(text) { return { width: String(text).length * 7 }; },
     setTransform(a, b, c, d, e, f) { calls.setTransform.push([a, b, c, d, e, f]); },
@@ -3412,6 +3416,118 @@ check('M11 Beacon Story: vision and Field Notes overlays are headless-safe null;
     }
     game.showTitle();
     assert.equal(game.state.beaconAfterglow, null, 'returning to title clears the runtime afterglow');
+  } finally {
+    doc.getElementById = savedGetElementById;
+    doc.documentElement = savedDocumentElement;
+  }
+});
+
+check('M12 Living Town: ritual toasts fire on their windows, door-to-door walks park on the Overworld, and a Wailer night carries to dawn', () => {
+  const canvas = makeCanvas({ parentWidth: 2560, parentHeight: 1440 });
+  const savedGetElementById = doc.getElementById;
+  const savedDocumentElement = doc.documentElement;
+  doc.getElementById = (id) => (id === 'game' ? canvas : null);
+  doc.documentElement = { setAttribute() {}, dataset: {} };
+  try {
+    const game = mainModule.startGame({ canvas });
+    const engine = game.engine;
+    const { session } = game;
+    engine.stop();
+    own(engine);
+    engine.start();
+    keys.down('Enter');
+    keys.up('Enter');
+    drive(engine, 2);
+    // Past the Day-1 Vance-at-the-Crash-Site beat so his Watchtower -> Clinic walk owns his routine.
+    session.state.progression.beatIndex = 1;
+    const findNpc = (id) => {
+      for (const loc of session.locations.values()) {
+        const actor = loc.characters.find((c) => c.isNpc === true && c.npcId === id);
+        if (actor != null) return actor;
+      }
+      return null;
+    };
+    // Morning Market window opens at 7:30 (minute 450): one ritual toast, key latches, 8:30 clears.
+    // The daylight warm halo must actually reach the WORLD draw layer (the night 'light' pass
+    // returns early before curfew, so it can never be the ritual lamp's home).
+    const worldCtx = engine._bufferSurfaces.get('world').ctx;
+    worldCtx.calls.radialGradients.length = 0;
+    game.state.phase = 'day';
+    game.state.audioPrevMinute = 449.95;
+    game.world.clock = 449.95;
+    drive(engine, 3);
+    assert.ok(String(game.state.toast).includes('morning market'), `market toast, got "${game.state.toast}"`);
+    assert.equal(game.state.townRitualKey, 'morningMarket');
+    const ritualHalo = worldCtx.calls.radialGradients.find((g) => g.stops.some(([, color]) => color === 'rgba(255,196,110,0.34)'));
+    assert.ok(ritualHalo != null, 'the ritual warm halo is painted on the world layer during the market window');
+    // Closing the window stops the halo (new frames paint no ritual gradient).
+    worldCtx.calls.radialGradients.length = 0;
+    game.world.clock = 510.05;
+    drive(engine, 1);
+    assert.equal(game.state.townRitualKey, null, 'the market window closes at 8:30');
+    assert.equal(
+      worldCtx.calls.radialGradients.some((g) => g.stops.some(([, color]) => color === 'rgba(255,196,110,0.34)')),
+      false,
+      'no ritual halo outside a ritual window',
+    );
+    // Clara's door-to-door walk to the Greenhouse: 8:00-9:00 out, 9:00-10:30 at the stop, 10:30-
+    // 11:30 back. At 8:50 she is mid-walk on the Overworld (moving, not at either anchor).
+    game.world.clock = 530.02;
+    drive(engine, 1);
+    let clara = findNpc('clara');
+    assert.equal(clara.currentLocation?.key ?? session.activeLocationKey, 'Overworld', 'Clara walks the town map');
+    assert.equal(clara.isMoving, true, 'Clara is in a walk cycle');
+    assert.ok(clara.position.x > 79 * 64 && clara.position.x <= 85 * 64, `Clara mid-route x=${clara.position.x}`);
+    // At 9:05 she is inside the Greenhouse stop, stationary.
+    game.world.clock = 545.02;
+    drive(engine, 1);
+    clara = findNpc('clara');
+    assert.equal(clara.isMoving, false, 'Clara idles at the stop');
+    assert.deepEqual({ x: clara.tilePoint.x, y: clara.tilePoint.y }, { x: 7, y: 5 }, 'Clara tends the Greenhouse beds');
+    // Vance's Clinic walk starts at 8:55 (535): at 9:20 he is out on the Overworld too.
+    game.world.clock = 560.02;
+    drive(engine, 1);
+    const vance = findNpc('vance');
+    assert.equal(vance.isMoving, true, 'Vance walks to the Clinic');
+    assert.equal(vance.currentLocation?.key ?? session.activeLocationKey, 'Overworld');
+    // Two-person chat: 12:33 (minute 753, inside the [8,16) window of the 24-minute cycle) Gideon
+    // and Marge pass within hailing distance on their afternoon strolls — they turn to face each
+    // other for the passing exchange while their walk-cycle positions keep advancing (no held
+    // position, so no snap at window end and no stale spot after a load / clock jump).
+    game.world.clock = 753.02;
+    drive(engine, 1);
+    const gideon = findNpc('gideon');
+    const marge = findNpc('marge');
+    assert.equal(gideon.isMoving, true, 'Gideon keeps his stroll going');
+    assert.equal(marge.isMoving, true, 'Marge keeps her stroll going');
+    assert.equal(gideon.facingDirection, 3, 'Gideon turns west toward Marge');
+    assert.equal(marge.facingDirection, 1, 'Marge turns east toward Gideon');
+    const gx = gideon.position.x;
+    const gy = gideon.position.y;
+    drive(engine, 2);
+    const gideonLater = findNpc('gideon');
+    assert.ok(gideonLater.position.x !== gx || gideonLater.position.y !== gy, 'Gideon keeps moving after the passing chat');
+    // A Wailer night carries to the next morning via `wailerLastNight` (captured before despawn).
+    game.state.wailerSpawnedTonight = true;
+    keys.down('KeyT');
+    keys.up('KeyT');
+    drive(engine, 70);
+    assert.equal(game.state.wailerLastNight, true, 'a Wailer night is remembered at dawn');
+    // Returning to the title drops the runtime town markers.
+    game.showTitle();
+    assert.equal(game.state.wailerLastNight, false, 'showTitle clears wailerLastNight');
+    assert.equal(game.state.townRitualKey, null, 'showTitle clears the ritual latch');
+    // The KeyR fresh-run reset clears them too.
+    game.startPlaying();
+    game.state.wailerLastNight = true;
+    game.state.townRitualKey = 'morningMarket';
+    game.state.townChatKey = 'gideon+marge|1|1';
+    keys.down('KeyR');
+    keys.up('KeyR');
+    drive(engine, 2);
+    assert.equal(game.state.wailerLastNight, false, 'KeyR clears wailerLastNight');
+    assert.equal(game.state.townRitualKey, null, 'KeyR clears the ritual latch');
+    assert.equal(game.state.townChatKey, null, 'KeyR clears the chat latch');
   } finally {
     doc.getElementById = savedGetElementById;
     doc.documentElement = savedDocumentElement;

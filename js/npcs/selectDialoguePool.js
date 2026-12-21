@@ -3,12 +3,16 @@
  * function that answers "which pool, and which line" from the interaction context. The priority
  * order is the one the architecture consult settled (Q2):
  *
- *   lockedDoorKnock > firstMeeting > beaconReactions > afterBeacon > preCurfewWarning > daytimeChatter
+ *   lockedDoorKnock > firstMeeting > beaconReactions > afterBeacon > preCurfewWarning >
+ *   wailerNight > weather > harvest > beaconLit > daytimeChatter
  *
  * so a knock on a locked door always wins over everything else, a first meeting always wins over
- * chatter, and the amber-hour warning always beats the daytime pool. The selector never mutates
- * anything — it reads the context and answers, and the shell persists the first-meeting flag after
- * the conversation runs.
+ * chatter, and the amber-hour warning always beats the daytime/state pools. The M12 state
+ * commentary pools (`wailerNight`, `weather`, `harvest`, `beaconLit`) alternate with the rotating
+ * daytime pool on conversation parity and rotate among themselves, so a permanent condition (a lit
+ * Beacon, produce carried all day) can never permanently shadow daytime chatter or another state
+ * line. The selector never mutates anything — it reads the context and answers, and the shell
+ * persists the first-meeting flag after the conversation runs.
  *
  * The pools are the five buckets in {@link import('./townsfolkData.js').TOWNSFOLK}[id].dialogue:
  *
@@ -37,6 +41,10 @@ export const POOL_PRIORITY = Object.freeze([
   'beaconReactions',
   'afterBeacon',
   'preCurfewWarning',
+  'wailerNight',
+  'weather',
+  'harvest',
+  'beaconLit',
   'daytimeChatter',
 ]);
 
@@ -73,12 +81,22 @@ export function isPreCurfewHour(minute) {
  * @param {boolean} [context.afterBeacon=false] M11: a Beacon was relit in the last two days — the
  *   townsfolk's `afterBeacon` afterglow pool beats pre-curfew/daytime chatter (not a first meeting
  *   or a locked-door knock, and a lit-beacon proximity reaction still wins)
+ * @param {number} [context.beaconsLit=0] M12: how many of the three Beacons are lit (0..3); when
+ *   above zero the `beaconLit` pool answers with line `beaconsLit - 1` (1/2/3 flame comments)
+ * @param {boolean} [context.wailerNight=false] M12: a Wailer walked last night — the `wailerNight`
+ *   pool
+ * @param {boolean} [context.raining=false] M12: it is raining — the `weather` pool
+ * @param {boolean} [context.carryingHarvest=false] M12: the farmer carries harvested produce — the
+ *   `harvest` pool
  * @param {number} [context.rotation=0] the daytime-chatter rotation index
  * @returns {{ pool: string, line: string, index: number, lines: ReadonlyArray<string> }}
  *   the winning pool's id, the chosen line, its index within the pool, and the pool's full lines
  */
 export function selectDialoguePool(npc, context) {
-  const { minute, lockedDoor = false, met = false, nearBeacon = false, afterBeacon = false, rotation = 0 } = context;
+  const {
+    minute, lockedDoor = false, met = false, nearBeacon = false, afterBeacon = false,
+    beaconsLit = 0, wailerNight = false, raining = false, carryingHarvest = false, rotation = 0,
+  } = context;
   const pools = npc.dialogue;
 
   // The gate order IS the priority: lockedDoorKnock first, daytimeChatter as the fall-through.
@@ -86,8 +104,34 @@ export function selectDialoguePool(npc, context) {
   if (!met) return pick(pools.firstMeeting, 'firstMeeting', rotation);
   if (nearBeacon) return pick(pools.beacon, 'beaconReactions', rotation);
   if (afterBeacon) return pick(pools.afterBeacon, 'afterBeacon', rotation);
+  // The amber-hour warning is an hour reaction too, and the most actionable line in its window:
+  // it beats the permanent M12 state pools so a lit Beacon / carried produce cannot bury it.
   if (isPreCurfewHour(minute)) return pick(pools.preCurfew, 'preCurfewWarning', rotation);
-  return pick(pools.daytime, 'daytimeChatter', rotation);
+
+  // M12 state commentary: collect the active pools in priority order, then alternate with the
+  // daytime pool on conversation parity (even rotation = state line, odd = rotating daytime
+  // chatter). The active state pools rotate among themselves at conversation steps 0, 2, 4, … so
+  // every applicable condition gets a turn; `beaconLit` still selects its 1/2/3-flame line by
+  // the lit count (not by conversation rotation).
+  const r = Number.isInteger(rotation) ? rotation : 0;
+  const activeState = [];
+  if (wailerNight) activeState.push('wailerNight');
+  if (raining) activeState.push('weather');
+  if (carryingHarvest) activeState.push('harvest');
+  if (Number.isInteger(beaconsLit) && beaconsLit > 0) activeState.push('beaconLit');
+  if (activeState.length > 0 && ((r % 2) + 2) % 2 === 0) {
+    const stateTurn = Math.floor(r / 2);
+    const chosen = activeState[((stateTurn % activeState.length) + activeState.length) % activeState.length];
+    if (chosen === 'beaconLit') return pick(pools.beaconLit, 'beaconLit', beaconsLit - 1);
+    if (chosen === 'wailerNight') return pick(pools.wailerNight, 'wailerNight', stateTurn);
+    if (chosen === 'weather') return pick(pools.weather, 'weather', stateTurn);
+    return pick(pools.harvest, 'harvest', stateTurn);
+  }
+  // With state active, the odd turns are the state/chat alternation's daytime half, so index them
+  // by the alternation turn (stateTurn = floor(r / 2)) rather than raw r — that walks every
+  // daytime line in order even if a future NPC has an even-length daytime pool. With no state
+  // active, ordinary consecutive conversations keep using rotation directly.
+  return pick(pools.daytime, 'daytimeChatter', activeState.length > 0 ? Math.floor(r / 2) : r);
 }
 
 /**

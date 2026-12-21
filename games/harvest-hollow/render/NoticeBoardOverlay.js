@@ -9,10 +9,12 @@
  *
  *   - one row per errand in {@link ERRAND_IDS} board order: the name, the requirement and reward
  *     spelled out, enabled exactly when {@link canComplete} says the inputs are there and the job
- *     is undone. Completion runs {@link completeErrand} — inputs consumed, gold and item rewards
- *     granted, the bag marked done, all-or-nothing — and the fresh `perk` id is handed to
- *     `onPerk(perkId, errandId)` so the shell can seed the lamps (the bag itself already records
- *     the completion, so a repeat load re-reads `hasPerk` and re-seeds idempotently).
+ *     is undone. Completion runs {@link completeErrand} - inputs consumed, gold and item rewards
+ *     granted, the bag marked done, all-or-nothing - and then hands `(perkId, errandId)` to
+ *     `onPerk` AFTER the board's generic done line so the shell can seed the lamps and leave its
+ *     errand-specific outcome toast up (M12/Q-189: every completion calls `onPerk`, even when
+ *     `perkId` is null, as for First Light; the bag itself already records the completion, so a
+ *     repeat load re-reads `hasPerk` and re-seeds idempotently).
  *   - a pin row per errand: pins the objective the HUD's pinned line shows ({@link pinObjective};
  *     one at a time, re-pinning replaces). Completed errands stay pin-able — the player may pin a
  *     finished job as a trophy line, though the HUD reads the pinned name only.
@@ -46,7 +48,12 @@ export function errandTexts(errand) {
   const parts = [];
   if ((errand.rewards.gold ?? 0) > 0) parts.push(`${errand.rewards.gold}g`);
   for (const [itemId, stack] of Object.entries(errand.rewards.items)) parts.push(`${stack}x ${itemName(itemId)}`);
-  if (errand.perk != null) parts.push(errand.perk === 'roadsideLamps' ? '3 streetlamps' : errand.perk === 'lateNightKitchen' ? 'Diner open till 7 PM' : 'softer pass-out');
+  // M12 (Q-189): every errand now leaves a visible lamp in the world, so the board row names it
+  // alongside the mechanical reward (First Light's `perk` stays null — its lantern hangs by id).
+  if (errand.id === 'firstLight') parts.push('gate lantern');
+  else if (errand.perk === 'roadsideLamps') parts.push('3 streetlamps');
+  else if (errand.perk === 'lateNightKitchen') parts.push('Diner open till 7 PM + doorway lantern');
+  else if (errand.perk === 'reinforcedWatch') parts.push('softer pass-out + watch-lantern');
   return { requirement: requirement || 'nothing', reward: parts.join(' + ') || 'nothing' };
 }
 
@@ -188,6 +195,9 @@ export function createNoticeBoardOverlay({ engine, session, toast, onPerk }) {
       say(result.reason ?? 'The board refused.');
     } else if (result && result.ok) {
       say(row.doneText ?? 'Done.');
+      // M12 (Q-189): notify the shell AFTER the generic "done" line so the errand-specific
+      // outcome toast (the lamp that just lit / the world that changed) is the one that stays up.
+      if (row.errandId != null && typeof onPerk === 'function') onPerk(result.perk ?? null, row.errandId);
     }
     buildRows();
     render();
@@ -235,14 +245,9 @@ export function createNoticeBoardOverlay({ engine, session, toast, onPerk }) {
         label: errand.name,
         detail: `${requirement} → ${reward}${ok ? '' : ' (short)'}${pinned ? ' · Pinned' : ''}`,
         enabled: ok,
+        errandId: id,
         doneText: `${errand.name} done.`,
-        run: () => {
-          const result = completeErrand(errands, id, f, createDebrisItem);
-          if (result.ok === true && result.perk != null && typeof onPerk === 'function') {
-            onPerk(result.perk, id);
-          }
-          return result;
-        },
+        run: () => completeErrand(errands, id, f, createDebrisItem),
       });
     }
 

@@ -30,7 +30,7 @@ import {
 } from '../npcs/townsfolkData.js';
 // Milestone 8: the Roadside Lamps perk's three streetlamps live on the unified overworld — their
 // coordinates come from the overworld's own coordinate table (js/world/overworld.js).
-import { OVERWORLD_PERK_LIGHTS } from '../world/overworld.js';
+import { OVERWORLD_ERRAND_LIGHTS, OVERWORLD_PERK_LIGHTS } from '../world/overworld.js';
 
 /**
  * The four errands, keyed by id and listed in board order. Each is frozen:
@@ -45,6 +45,8 @@ export const ERRANDS = Object.freeze({
     inputs: Object.freeze({ [ITEM_WOOD]: 10 }),
     rewards: Object.freeze({ gold: 50, items: Object.freeze({ [ITEM_TORCH]: 2 }) }),
     perk: null,
+    // M12 (Q-189): a small permanent lantern on the Crossroads west gate — a visible thank-you.
+    perkLights: OVERWORLD_ERRAND_LIGHTS.firstLight,
   }),
   roadsideLamps: Object.freeze({
     id: 'roadsideLamps',
@@ -65,6 +67,8 @@ export const ERRANDS = Object.freeze({
     inputs: Object.freeze({ [ITEM_TURNIP]: 4, [ITEM_GOLDEN_SQUASH]: 2 }),
     rewards: Object.freeze({ gold: 0, items: Object.freeze({}) }),
     perk: 'lateNightKitchen',
+    // M12 (Q-189): the Diner's doorway lamp stays lit as the visible sign of the late kitchen.
+    perkLights: OVERWORLD_ERRAND_LIGHTS.lateNightKitchen,
   }),
   reinforcedWatch: Object.freeze({
     id: 'reinforcedWatch',
@@ -73,6 +77,8 @@ export const ERRANDS = Object.freeze({
     inputs: Object.freeze({ [ITEM_COPPER_BAR]: 5, [ITEM_SHADOW_DUST]: 3 }),
     rewards: Object.freeze({ gold: 0, items: Object.freeze({}) }),
     perk: 'reinforcedWatch',
+    // M12 (Q-189): a watch-lantern on the Watchtower steps marks the reinforced watch.
+    perkLights: OVERWORLD_ERRAND_LIGHTS.reinforcedWatch,
   }),
 });
 

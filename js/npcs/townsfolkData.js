@@ -204,6 +204,22 @@ const GIDEON = Object.freeze({
       '"A flame is up on the valley. I felt the air change from the forge — keep it fed."',
       '"That light buys us a quieter night. Don\'t waste it."',
     ]),
+    // M12 (Q-189): state-reactive pools — line picked by Beacons lit (1..3), rain, a Wailer night
+    // survived, or produce carried.
+    beaconLit: Object.freeze([
+      '"One flame back on the map. I felt the Forge settle when it caught."',
+      '"Two flames now. The valley feels less like it is holding its breath."',
+      '"All three burn. I might sleep through a night for once."',
+    ]),
+    weather: Object.freeze([
+      '"Rain\'s good for the soil. Bad for anyone caught on the road at dusk."',
+    ]),
+    wailerNight: Object.freeze([
+      '"Something screamed over the valley last night. I kept the Forge hot till dawn."',
+    ]),
+    harvest: Object.freeze([
+      '"That\'s a solid haul you\'re carrying. Bring ore next time and I\'ll make it a tool."',
+    ]),
   }),
   shop: Object.freeze({
     /** What Gideon sells to the player: item id -> price in gold. */
@@ -275,6 +291,16 @@ const CLARA = Object.freeze({
   stops: Object.freeze([
     Object.freeze({ id: 'greenhouse', start: 540, end: 630, location: 'Greenhouse', tile: Object.freeze({ x: 7, y: 5 }) }),
   ]),
+  // M12 (Q-189): door-to-door stop walks — Clara walks from the Apothecary landing to the
+  // Greenhouse landing (8:00–9:00) and back (10:30–11:30) instead of swapping at the boundary.
+  stopWalks: Object.freeze([
+    Object.freeze({
+      id: 'greenhouse',
+      route: Object.freeze([[85, 49], [72, 49], [72, 38], [80, 38], [80, 25], [79, 25]]),
+      to: Object.freeze({ start: 480, end: 540 }),
+      back: Object.freeze({ start: 630, end: 690 }),
+    }),
+  ]),
   commuteRoute: Object.freeze([[85, 49], [85, 50], [77, 50]]),
   // Q-186: Clara's afternoon stroll — a loop east and south of her post past the Apothecary corner
   // (20 tiles, 46 walking minutes + 12-minute pause; 58-minute cycle).
@@ -303,6 +329,21 @@ const CLARA = Object.freeze({
     afterBeacon: Object.freeze([
       '"I saw the glow from the Apothecary window. The jars stopped humming — that\'s a good sign."',
       '"One more flame on the map. The fog has been thinner on the lane ever since."',
+    ]),
+    // M12 (Q-189): state-reactive pools.
+    beaconLit: Object.freeze([
+      '"One flame back. The herbs in the window turned toward it overnight."',
+      '"Two flames. The mist on the garden path is already thinner."',
+      '"All three burn. The whole valley smells of rain and green things again."',
+    ]),
+    weather: Object.freeze([
+      '"Rain, rain. Good for the beds — just mind the lane, it turns to soup."',
+    ]),
+    wailerNight: Object.freeze([
+      '"I heard the scream too. I did not open the door. Did you?"',
+    ]),
+    harvest: Object.freeze([
+      '"Now that is a harvest. Bring it by the counter and I will weigh you fair."',
     ]),
   }),
   shop: Object.freeze({
@@ -408,6 +449,16 @@ const VANCE = Object.freeze({
   stops: Object.freeze([
     Object.freeze({ id: 'clinic', start: 570, end: 630, location: 'Clinic', tile: Object.freeze({ x: 7, y: 5 }) }),
   ]),
+  // M12 (Q-189): door-to-door stop walks — Vance walks Watchtower landing -> Clinic landing
+  // (8:55–9:30) and back (10:30–11:10).
+  stopWalks: Object.freeze([
+    Object.freeze({
+      id: 'clinic',
+      route: Object.freeze([[85, 58], [85, 54], [72, 54], [72, 47], [67, 47]]),
+      to: Object.freeze({ start: 535, end: 570 }),
+      back: Object.freeze({ start: 630, end: 670 }),
+    }),
+  ]),
   commuteRoute: Object.freeze([[85, 58], [85, 56], [85, 54], [72, 54], [72, 48]]),
   // Q-186: Vance's afternoon patrol — a beat around the town square south of his post (20 tiles,
   // 44 walking minutes + 14-minute pause; 58-minute cycle).
@@ -437,6 +488,21 @@ const VANCE = Object.freeze({
     afterBeacon: Object.freeze([
       '"A flame is up. I can feel the road remembering itself — keep going."',
       '"That\'s one watch-fire back on the map. The fog pulls back a little every time."',
+    ]),
+    // M12 (Q-189): state-reactive pools.
+    beaconLit: Object.freeze([
+      '"One flame back on the map. I can feel the road remembering itself."',
+      '"Two flames. The fog is pulling back from the crossroads already."',
+      '"All three burn. The Highway Exit is open — the rest is up to you."',
+    ]),
+    weather: Object.freeze([
+      '"Rain hides footprints. Fine by me — the dark hates a clean trail."',
+    ]),
+    wailerNight: Object.freeze([
+      '"It walked last night. You are still standing, so you did something right."',
+    ]),
+    harvest: Object.freeze([
+      '"A farmer with a full pack. Good. The valley needs people who plant things."',
     ]),
   }),
   shop: Object.freeze({
@@ -501,6 +567,21 @@ const MARGE = Object.freeze({
     afterBeacon: Object.freeze([
       '"A flame\'s lit? Smell that — air\'s clearer already. Come by the Diner, first stew\'s on the house."',
       '"One of those old stories just woke up. Don\'t you let it go out."',
+    ]),
+    // M12 (Q-189): state-reactive pools.
+    beaconLit: Object.freeze([
+      '"One of those old beacons is lit! The Diner sign buzzed when it caught."',
+      '"Two flames now. The whole town is talking about the road again."',
+      '"Three flames! Sit down, eat — tonight the coffee is on the house."',
+    ]),
+    weather: Object.freeze([
+      '"Rainy day means soup day. Come by the Diner before the bell."',
+    ]),
+    wailerNight: Object.freeze([
+      '"I heard that scream past midnight. Locked the door and put the kettle on. You look like you need a bowl."',
+    ]),
+    harvest: Object.freeze([
+      '"Look at those vegetables! Bring them by the Diner and I\'ll cook you something proper."',
     ]),
   }),
   shop: Object.freeze({

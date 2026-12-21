@@ -366,6 +366,28 @@ export const OVERWORLD_PERK_LIGHTS = Object.freeze([
   Object.freeze({ key: OVERWORLD_KEY, kind: 'streetlamp', x: OVERWORLD_ORIGINS.crossroads.x + 3, y: OVERWORLD_ORIGINS.crossroads.y + 17, radius: 7.0 }),
 ]);
 
+/**
+ * M12 (Living Town), Q-189: the visible errand lamps. Every completed notice-board job leaves a
+ * small permanent lamp in the world (seeded into the light registry by `perkLights` and re-seeded
+ * on load via `rebuildWorldLights`): First Light hangs a lantern on the Crossroads west gate,
+ * Roadside Lamps keeps its three streetlamps, Late-Night Kitchen lights the Diner's doorway, and
+ * Reinforced Watch lights the Watchtower steps. All are `ward`-tier lights (hard cover, radius
+ * 3.5) except the Roadside Lamps streetlamps (absolute, 7.0).
+ */
+export const OVERWORLD_ERRAND_LIGHTS = Object.freeze({
+  firstLight: Object.freeze([
+    // Crossroads west gate (`OVERWORLD_LANDMARKS.crossroadsWestGate` = 52, 54).
+    Object.freeze({ key: OVERWORLD_KEY, kind: 'ward', x: 52, y: 54, radius: 3.5 }),
+  ]),
+  roadsideLamps: OVERWORLD_PERK_LIGHTS,
+  lateNightKitchen: Object.freeze([
+    Object.freeze({ key: OVERWORLD_KEY, kind: 'ward', x: 61, y: 58, radius: 3.5 }),
+  ]),
+  reinforcedWatch: Object.freeze([
+    Object.freeze({ key: OVERWORLD_KEY, kind: 'ward', x: 85, y: 58, radius: 3.5 }),
+  ]),
+});
+
 /** Like {@link at} but the tile-position shape `{ tx, ty }` the forage tables have always used. */
 function atTile(zone, tx, ty) {
   const o = OVERWORLD_ORIGINS[zone];

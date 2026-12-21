@@ -108,7 +108,19 @@ export function hasPerk(errands, perkId) {
  * @returns {ReadonlyArray<{ key: string, kind: string, x: number, y: number, radius: number }>}
  */
 export function perkLights(errands) {
-  return hasPerk(errands, 'roadsideLamps') ? ERRANDS.roadsideLamps.perkLights : [];
+  // M12 (Q-189): every completed errand that carries `perkLights` leaves its visible lamp(s) in
+  // the world — Roadside Lamps' three streetlamps plus the First Light gate lantern, the Diner
+  // doorway lamp and the Watchtower watch-lantern.
+  if (errands == null || !Array.isArray(errands.completed)) return [];
+  const lamps = [];
+  const seen = new Set();
+  for (const errandId of errands.completed) {
+    if (seen.has(errandId)) continue; // malformed duplicate entries never duplicate lamps
+    seen.add(errandId);
+    const lights = ERRANDS[errandId]?.perkLights;
+    if (Array.isArray(lights)) lamps.push(...lights);
+  }
+  return lamps;
 }
 
 /**
