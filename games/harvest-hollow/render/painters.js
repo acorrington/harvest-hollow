@@ -73,11 +73,13 @@ function paintPlayerArt(ctx, farmer, atlases = null) {
 
   // Stage C (Q-167): the 4-direction walk sheet. `farmerWalkFrame` maps facing + walkPhase onto
   // `[stepL, idle, stepR, idle]` (idle draws the facing's standing frame). The drawn frames carry
-  // the gait themselves, so the old sine bob is NOT applied here (it bobbed one leg down and the
-  // other up, which read as a limp over a walk cycle); the swing anchors on the 16-px cell top.
+  // the gait themselves, so the old sine bob is NOT applied here. Q-182: the cells are 16x32 (the
+  // sprite's boot outline sits on row 30, row 31 is the transparent margin) — drawn at x-8, y-31
+  // so that boot rim lands on the feet line (y-1) like the old 16x16 cell; the swing anchors at
+  // hand height (the arm block spans rows 19-22 → y-12..y-9).
   const walkFrame = farmerWalkFrame(farmer.facingDirection, moving, farmer.walkPhase);
-  if (walkFrame && drawSpriteFrame(ctx, walkFrame, atlases, x - 8, y - 16)) {
-    paintToolSwing(ctx, farmer, dir, y - 16);
+  if (walkFrame && drawSpriteFrame(ctx, walkFrame, atlases, x - 8, y - 31)) {
+    paintToolSwing(ctx, farmer, dir, y - 18);
     ctx.restore();
     return;
   }
@@ -483,8 +485,10 @@ function paintNpcArt(ctx, npc, atlases = null) {
   // Q-167 Stage C: townsfolk walking their Overworld commute routes draw the 4-direction
   // `npc_walk` frames (parkTownsfolk sets `facingDirection`/`isMoving`/`walkPhase`); stationary
   // townsfolk, a missing sheet or an unknown portrait keep the Stage B single cell below.
+  // Q-182: the walk cells are 16x32 and draw at (-8, -33) so the boot rim (row 30) lands at -3,
+  // the same rim height the old 16x16 cell's bottom row had over the shadow.
   const walkFrame = npcWalkFrame(npc.portrait, npc.facingDirection, npc.isMoving === true, npc.walkPhase ?? 0);
-  let drewNpc = walkFrame != null && drawSpriteFrame(ctx, walkFrame, atlases, -8, -18);
+  let drewNpc = walkFrame != null && drawSpriteFrame(ctx, walkFrame, atlases, -8, -33);
   if (!drewNpc) {
     // Stage B: the cell's bottom edge (-2) meets the shadow's top edge, exactly like the monsters.
     const sprite = spriteFrame('characters_npcs', npc.portrait);

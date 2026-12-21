@@ -377,11 +377,15 @@ export const SPRITE_SHEETS = Object.freeze({
   /**
    * Stage C (Q-167): the four townsfolk's 4-direction walk strips (16 columns = 4 NPCs x 4 frames,
    * 4 rows = directions in `FARMER_WALK_DIRS` order). `npcWalkFrame` is the selector.
+   * Q-182: each cell is a 16x32 character (the classic 1-tile-wide, 2-tile-tall sprite) so the
+   * townsfolk can carry proper proportions, shading and distinct outfits instead of 16x16 blobs.
    */
   npc_walk: {
     file: 'npc_walk.png',
     cols: 16,
     rows: 4,
+    cellW: 16,
+    cellH: 32,
     generated: true,
     cells: Object.freeze(npcWalkCells()),
   },
@@ -414,11 +418,14 @@ export const SPRITE_SHEETS = Object.freeze({
    * Stage C (Q-167): the farmer's 4-direction walk cycle. Rows are directions in `FACING` order
    * (0 up, 1 right, 2 down, 3 left); columns are the 4 walk frames in `[stepL, idle, stepR, idle]`
    * order (so the idle/passing frames are columns 1 and 3). `farmerWalkFrame` is the one selector.
+   * Q-182: 16x32 cells (1 tile wide, 2 tiles tall) with the same walk-frame grid.
    */
   farmer_walk: {
     file: 'farmer_walk.png',
     cols: 4,
     rows: 4,
+    cellW: 16,
+    cellH: 32,
     generated: true,
     cells: Object.freeze({
       up0: { col: 0, row: 0 }, up1: { col: 1, row: 0 }, up2: { col: 2, row: 0 }, up3: { col: 3, row: 0 },

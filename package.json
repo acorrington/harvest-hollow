@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Vanilla HTML5 Canvas 2D port of Stardew Valley's MonoGame loop architecture.",
+  "description": "Harvest Hollow - a cozy farming RPG that turns into a survival horror after dark. Zero-build HTML5 Canvas 2D, no dependencies.",
   "scripts": {
     "start": "node scripts/serve.mjs",
     "serve": "node scripts/serve.mjs",

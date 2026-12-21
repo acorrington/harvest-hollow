@@ -521,13 +521,14 @@ const FRAME_PAINTERS = {
   },
 
   // --- characters_npcs.png -------------------------------------------------------------------
-  'characters_npcs/farmer': (g) => farmerFigure(g, {
-    shirt: COLORS.playerShirt, pants: COLORS.playerPants, skin: COLORS.playerSkin, hat: COLORS.playerHat,
-  }),
-  'characters_npcs/gideon': (g) => villagerFigure(g, { shirt: '#7a3b2e', hat: '#3d2a20', skin: '#c9976b' }),
-  'characters_npcs/clara': (g) => villagerFigure(g, { shirt: '#3e6b4f', hat: '#28402f', skin: '#d9ab7f' }),
-  'characters_npcs/vance': (g) => villagerFigure(g, { shirt: '#33506e', hat: '#1f3247', skin: '#c4906a' }),
-  'characters_npcs/marge': (g) => villagerFigure(g, { shirt: '#a06a2c', hat: '#6b4519', skin: '#d9ab7f' }),
+  // Q-182: the 16x16 single-cell fallbacks now use the same character designs/palettes as the
+  // 16x32 walk sheets (hat/hair, shaded face, outfit detail), so a missing walk sheet still shows
+  // the right person.
+  'characters_npcs/farmer': (g) => villagerFigure(g, CHARACTER_DESIGNS.farmer),
+  'characters_npcs/gideon': (g) => villagerFigure(g, CHARACTER_DESIGNS.gideon),
+  'characters_npcs/clara': (g) => villagerFigure(g, CHARACTER_DESIGNS.clara),
+  'characters_npcs/vance': (g) => villagerFigure(g, CHARACTER_DESIGNS.vance),
+  'characters_npcs/marge': (g) => villagerFigure(g, CHARACTER_DESIGNS.marge),
 
   // --- monsters_items.png: the archetypes (row 0) --------------------------------------------
   // Q-173: repainted 16x16 portraits (the 128x64 sheet/grid is unchanged so the item cells keep
@@ -684,12 +685,75 @@ const FRAME_PAINTERS = {
   'foliage/fallenTree': (g) => foliageFallenTree(g),
 };
 
+// --- Q-182 character designs: farmer + four townsfolk, 16x32 walk cells ------------------------
+// One design table feeds both the 16x32 walk sheets and the 16x16 `characters_npcs` fallback cells.
+// Fields: style (overalls / apron / dress / coat), hatStyle (brim / cap / kerchief / none),
+// hairStyle (short / long / bun), beard (null / moustache / full), rolledSleeves, plus a four-tone
+// palette per material (base / shade / highlight / skin-shade) so every sprite carries clean rim
+// shading and distinct clothing details instead of flat colour blocks.
+const CHARACTER_DESIGNS = {
+  farmer: {
+    style: 'overalls', hatStyle: 'brim', hairStyle: 'short', beard: null, rolledSleeves: true,
+    skin: COLORS.playerSkin, skinHi: '#f2c190', skinShade: '#c4885f', blush: '#d78b6a',
+    hair: '#5c3a22', hairHi: '#7a5330', hairShade: '#3e2616',
+    shirt: COLORS.playerShirt, shirtShade: '#2f5792', shirtHi: '#6c9be0',
+    pants: COLORS.playerPants, pantsShade: '#222a40',
+    apron: '#2e466b', apronShade: '#22334f', apronHi: '#456591',
+    hat: COLORS.playerHat, hatShade: '#8f4224', hatHi: '#d27a45',
+    boot: '#2a2622', bootHi: '#4f4740',
+    accent: '#f2c95c', eye: '#2b2018', white: '#f6eddc',
+  },
+  gideon: {
+    style: 'apron', hatStyle: 'none', hairStyle: 'short', beard: 'full', rolledSleeves: true,
+    skin: '#c9976b', skinHi: '#e2b384', skinShade: '#a37452', blush: '#b56e55',
+    hair: '#463224', hairHi: '#6a4d38', hairShade: '#2e2118',
+    shirt: '#8a4736', shirtShade: '#683326', shirtHi: '#a9614b',
+    pants: '#3a322b', pantsShade: '#2a241f',
+    apron: '#6a4a2f', apronShade: '#4a3220', apronHi: '#8f6540',
+    hat: '#3d2a20', hatShade: '#2a1c15', hatHi: '#5a4030',
+    boot: '#1f2228', bootHi: '#3b414b',
+    accent: '#d8b45a', eye: '#2b2018', white: '#f6eddc',
+  },
+  clara: {
+    style: 'dress', hatStyle: 'brim', hairStyle: 'long', beard: null, rolledSleeves: true,
+    skin: '#d9ab7f', skinHi: '#efc79c', skinShade: '#b88d64', blush: '#d68c74',
+    hair: '#7a4a2a', hairHi: '#a06a3e', hairShade: '#57301a',
+    shirt: '#447657', shirtShade: '#325a41', shirtHi: '#66a07c',
+    pants: '#4a382c', pantsShade: '#382a20',
+    apron: '#e8dec6', apronShade: '#c2b294', apronHi: '#f8f1e0',
+    hat: '#39624a', hatShade: '#274735', hatHi: '#5a8f70',
+    boot: '#3a2a20', bootHi: '#5c4433',
+    accent: '#f2e6c8', eye: '#2b2018', white: '#f6eddc', flower: '#f7eeda',
+  },
+  vance: {
+    style: 'coat', hatStyle: 'cap', hairStyle: 'short', beard: 'moustache', rolledSleeves: false,
+    skin: '#c4906a', skinHi: '#dcae88', skinShade: '#9c7150', blush: '#b0725a',
+    hair: '#4a3a2e', hairHi: '#6c5846', hairShade: '#2f241c',
+    shirt: '#3a5c80', shirtShade: '#28425e', shirtHi: '#587ea8',
+    pants: '#2a2e36', pantsShade: '#1e2128',
+    apron: '#2c3f57', apronShade: '#1f2e40', apronHi: '#48648a',
+    hat: '#22364c', hatShade: '#162536', hatHi: '#375676',
+    boot: '#1c1f26', bootHi: '#363c47',
+    accent: '#e8c56a', scarf: '#b4552f', scarfShade: '#8a3d20', eye: '#2b2018', white: '#f6eddc',
+  },
+  marge: {
+    style: 'dress', hatStyle: 'kerchief', hairStyle: 'bun', beard: null, rolledSleeves: true,
+    skin: '#d9ab7f', skinHi: '#efc79c', skinShade: '#b88d64', blush: '#cf8068',
+    hair: '#6e4a2e', hairHi: '#966a44', hairShade: '#4a2f1c',
+    shirt: '#c07a34', shirtShade: '#96591f', shirtHi: '#dc9a56',
+    pants: '#4a382c', pantsShade: '#382a20',
+    apron: '#efe2c4', apronShade: '#c9b691', apronHi: '#fbf4e4',
+    hat: '#8a4a2c', hatShade: '#66321b', hatHi: '#b06844',
+    boot: '#3a2a20', bootHi: '#5c4433',
+    accent: '#f4ead8', eye: '#2b2018', white: '#f6eddc',
+  },
+};
+
 // --- farmer_walk.png (Stage C, Q-167): 4 directions x 4 frames, [stepL, idle, stepR, idle] --------
 for (let frame = 0; frame < 4; frame++) {
-  FRAME_PAINTERS[`farmer_walk/up${frame}`] = (g) => farmerWalkFigure(g, 'up', frame);
-  FRAME_PAINTERS[`farmer_walk/right${frame}`] = (g) => farmerWalkFigure(g, 'right', frame);
-  FRAME_PAINTERS[`farmer_walk/down${frame}`] = (g) => farmerWalkFigure(g, 'down', frame);
-  FRAME_PAINTERS[`farmer_walk/left${frame}`] = (g) => farmerWalkFigure(g, 'left', frame);
+  for (const dir of ['up', 'right', 'down', 'left']) {
+    FRAME_PAINTERS[`farmer_walk/${dir}${frame}`] = (g) => drawCharacter(g, CHARACTER_DESIGNS.farmer, dir, frame);
+  }
 }
 
 // --- ground_edges.png + water_anim.png (Stage C, Q-167): autotile masks + ripple overlays ----------
@@ -703,22 +767,15 @@ for (let frame = 0; frame < 4; frame++) {
 }
 
 // --- monster_anim.png + npc_walk.png (Stage C, Q-167): 4-frame monster loops + townsfolk walks ----
-/** Townsfolk walk palettes (the same palette ids/stems as `painters.js` PALETTES + villagerFigure). */
-const NPC_WALK_PALETTES = {
-  gideon: { shirt: '#7a3b2e', shirtShade: '#5c2c22', pants: '#3a2f28', pantsShade: '#2c231e', skin: '#c9976b', skinShade: '#a87c55', hat: '#3d2a20', hatShade: '#2a1c15', hair: '#2a1c15', boot: '#22262e', eye: '#2b2018' },
-  clara: { shirt: '#3e6b4f', shirtShade: '#2e513b', pants: '#2e3a35', pantsShade: '#232d29', skin: '#d9ab7f', skinShade: '#b88d64', hat: '#28402f', hatShade: '#1c2e22', hair: '#6b4a2c', boot: '#22262e', eye: '#2b2018' },
-  vance: { shirt: '#33506e', shirtShade: '#263c52', pants: '#2a2e36', pantsShade: '#20232a', skin: '#c4906a', skinShade: '#a37452', hat: '#1f3247', hatShade: '#152333', hair: '#4a3a2a', boot: '#22262e', eye: '#2b2018' },
-  marge: { shirt: '#a06a2c', shirtShade: '#7c5020', pants: '#3a2c22', pantsShade: '#2c211a', skin: '#d9ab7f', skinShade: '#b88d64', hat: '#6b4519', hatShade: '#4e3112', hair: '#8a6a4a', boot: '#22262e', eye: '#2b2018' },
-};
 for (const arch of ['slime', 'blightCrawler', 'wispLure', 'hollowed', 'deepDweller', 'wailer']) {
   for (let frame = 0; frame < 4; frame++) {
     FRAME_PAINTERS[`monster_anim/${arch}${frame}`] = (g) => paintMonsterFrame(g, arch, frame);
   }
 }
-for (const [npcId, pal] of Object.entries(NPC_WALK_PALETTES)) {
+for (const npcId of ['gideon', 'clara', 'vance', 'marge']) {
   for (let frame = 0; frame < 4; frame++) {
     for (const dir of ['up', 'right', 'down', 'left']) {
-      FRAME_PAINTERS[`npc_walk/${npcId}_${dir}${frame}`] = (g) => villagerWalkFigure(g, pal, dir, frame);
+      FRAME_PAINTERS[`npc_walk/${npcId}_${dir}${frame}`] = (g) => drawCharacter(g, CHARACTER_DESIGNS[npcId], dir, frame);
     }
   }
 }
@@ -1934,79 +1991,643 @@ function bigInteriorProp(g, kind) {
   }
 }
 
-/** One 16x16 townsfolk walk frame (villager proportions: hat, head, shirt, legs/boots). */
-function villagerWalkFigure(g, pal, dir, frame) {
+// ---------------------------------------------------------------------------
+// Q-182: 16x32 character renderer (farmer + four townsfolk)
+// ---------------------------------------------------------------------------
+// Cell layout: 16 wide x 32 tall; the figure fills rows 1..30. The sheet pass bakes the #1b1d29
+// silhouette outline over every boundary pixel, so shapes are drawn to the silhouette edge and
+// the interior pixels carry the three-tone shading. Shared vertical map:
+//   headwear 2..7 | head 7..13 (face 8..12) | neck 13..14 | torso 14..22 | arms 15..23 |
+//   legs 23..28 | boots 28..30 (dress skirt 21..27, boots peek below).
+// `step`: -1 = viewer-left leg leads (frame 0), 0 = idle (frames 1/3), +1 = viewer-right leads.
+
+function drawCharacter(g, d, dir, frame) {
   if (dir === 'left') {
-    villagerWalkFigure(mirrorCellX(g), pal, 'right', frame);
+    drawCharacter(mirrorCellX(g), d, 'right', frame);
     return;
   }
   const step = frame === 0 ? -1 : frame === 2 ? 1 : 0;
-  if (dir === 'right') {
-    g.rect(5, 0, 5, 3, pal.hat);
-    g.rect(3, 3, 11, 2, pal.hat);
-    g.rect(4, 3, 2, 1, pal.hatShade);
-    g.rect(5, 5, 6, 4, pal.skin);
-    g.rect(4, 5, 2, 4, pal.hair);
-    g.rect(9, 6, 2, 2, pal.eye);
-    g.rect(5, 8, 6, 1, pal.skinShade);
-    g.rect(4, 9, 8, 4, pal.shirt);
-    g.rect(4, 9, 1, 4, pal.shirtShade);
-    const armY = step < 0 ? 9 : step > 0 ? 11 : 10;
-    g.rect(6, armY, 3, 2, pal.shirt);
-    g.rect(7, armY + 2, 2, 1, pal.skin);
-    if (step < 0) {
-      g.rect(8, 13, 3, 2, pal.pants);
-      g.rect(9, 15, 3, 1, pal.boot);
-      g.rect(4, 13, 3, 1, pal.pants);
-      g.rect(3, 14, 4, 1, pal.boot);
-    } else if (step > 0) {
-      g.rect(4, 13, 3, 2, pal.pants);
-      g.rect(4, 15, 3, 1, pal.boot);
-      g.rect(9, 13, 3, 1, pal.pants);
-      g.rect(8, 14, 4, 1, pal.boot);
+  if (dir === 'right') drawCharacterProfile(g, d, step);
+  else drawCharacterFront(g, d, step, dir === 'up');
+}
+
+function drawCharacterFront(g, d, step, back) {
+  const { skin, skinHi, skinShade, hair, hairHi, hairShade, shirt, shirtShade, shirtHi,
+    pants, pantsShade, apron, apronShade, apronHi, hat, hatShade, hatHi, boot, bootHi, accent, eye, white } = d;
+  const dress = d.style === 'dress';
+  const longHair = d.hairStyle === 'long';
+
+  // --- lower body: legs + boots, then (for dresses) the skirt over the legs
+  if (!dress) {
+    if (step === 0) {
+      g.rect(4, 23, 3, 5, pants);
+      g.rect(9, 23, 3, 5, pants);
+      g.rect(6, 25, 1, 3, pantsShade);
+      g.rect(9, 25, 1, 3, pantsShade);
+      g.rect(3, 28, 4, 3, boot);
+      g.rect(9, 28, 4, 3, boot);
+      g.rect(4, 28, 2, 1, bootHi);
+      g.rect(10, 28, 2, 1, bootHi);
+    } else if (step === -1) {
+      // viewer-left leg planted, right leg lifted at the knee
+      g.rect(4, 23, 3, 5, pants);
+      g.rect(6, 25, 1, 3, pantsShade);
+      g.rect(3, 28, 4, 3, boot);
+      g.rect(4, 28, 2, 1, bootHi);
+      g.rect(9, 23, 3, 3, pants);
+      g.rect(9, 26, 3, 1, pantsShade);
+      g.rect(9, 26, 4, 3, boot);
+      g.rect(10, 26, 2, 1, bootHi);
     } else {
-      g.rect(4, 13, 3, 2, pal.pants);
-      g.rect(4, 15, 3, 1, pal.boot);
-      g.rect(9, 13, 3, 2, pal.pants);
-      g.rect(9, 15, 3, 1, pal.boot);
+      // viewer-right leg planted, left leg lifted at the knee
+      g.rect(9, 23, 3, 5, pants);
+      g.rect(9, 25, 1, 3, pantsShade);
+      g.rect(9, 28, 4, 3, boot);
+      g.rect(10, 28, 2, 1, bootHi);
+      g.rect(4, 23, 3, 3, pants);
+      g.rect(4, 26, 3, 1, pantsShade);
+      g.rect(3, 26, 4, 3, boot);
+      g.rect(4, 26, 2, 1, bootHi);
     }
-    return;
-  }
-  g.rect(4, 0, 8, 3, pal.hat);
-  g.rect(2, 3, 12, 2, pal.hat);
-  g.rect(4, 3, 8, 1, pal.hatShade);
-  g.rect(4, 5, 8, 4, pal.skin);
-  if (dir === 'down') {
-    g.rect(5, 6, 2, 2, pal.eye);
-    g.rect(9, 6, 2, 2, pal.eye);
-    g.rect(4, 8, 8, 1, pal.skinShade);
   } else {
-    g.rect(4, 6, 8, 3, pal.hair);
-    g.rect(4, 8, 8, 1, pal.skinShade);
+    // Dress: boots peek under the hem, alternating a 1px lift with the stride.
+    if (step === -1) {
+      g.rect(5, 27, 3, 2, pantsShade);
+      g.rect(3, 28, 4, 3, boot);
+      g.rect(4, 28, 2, 1, bootHi);
+      g.rect(8, 27, 3, 1, pantsShade);
+      g.rect(9, 27, 4, 3, boot);
+      g.rect(10, 27, 2, 1, bootHi);
+    } else if (step === 1) {
+      g.rect(8, 27, 3, 2, pantsShade);
+      g.rect(9, 28, 4, 3, boot);
+      g.rect(10, 28, 2, 1, bootHi);
+      g.rect(5, 27, 3, 1, pantsShade);
+      g.rect(4, 27, 4, 3, boot);
+      g.rect(5, 27, 2, 1, bootHi);
+    } else {
+      g.rect(5, 27, 3, 2, pantsShade);
+      g.rect(9, 27, 3, 2, pantsShade);
+      g.rect(4, 28, 4, 3, boot);
+      g.rect(9, 28, 4, 3, boot);
+      g.rect(5, 28, 2, 1, bootHi);
+      g.rect(10, 28, 2, 1, bootHi);
+    }
+    g.rect(4, 21, 8, 1, shirt);
+    g.rect(3, 22, 10, 5, shirt);
+    g.rect(4, 27, 8, 1, shirtShade);
+    g.rect(6, 23, 1, 4, shirtShade);
+    g.rect(9, 23, 1, 4, shirtShade);
+    g.rect(5, 22, 3, 1, shirtHi);
+    g.rect(4, 26, 8, 1, shirtShade);
+    if (!back) {
+      g.rect(5, 21, 6, 5, apron);
+      g.rect(5, 25, 6, 1, apronShade);
+      g.rect(6, 22, 4, 1, apronHi);
+      g.rect(7, 23, 2, 2, apronShade);
+    } else {
+      g.rect(6, 20, 4, 1, apronShade);
+      g.rect(5, 21, 2, 2, apronShade);
+      g.rect(9, 21, 2, 2, apronShade);
+      g.px(7, 21, apron);
+      g.px(8, 21, apron);
+    }
   }
-  g.rect(3, 9, 10, 4, pal.shirt);
-  g.rect(3, 9, 2, 4, pal.shirtShade);
-  const swing = step > 0 ? 1 : step < 0 ? -1 : 0;
-  g.rect(1, 10 + swing, 2, 2, pal.shirt);
-  g.rect(1, 12 + swing, 2, 1, pal.skin);
-  g.rect(13, 10 - swing, 2, 2, pal.shirt);
-  g.rect(13, 12 - swing, 2, 1, pal.skin);
-  if (step < 0) {
-    g.rect(4, 13, 3, 2, pal.pants);
-    g.rect(4, 15, 4, 1, pal.boot);
-    g.rect(9, 13, 3, 1, pal.pants);
-    g.rect(9, 14, 3, 1, pal.boot);
-  } else if (step > 0) {
-    g.rect(9, 13, 3, 2, pal.pants);
-    g.rect(8, 15, 4, 1, pal.boot);
-    g.rect(4, 13, 3, 1, pal.pants);
-    g.rect(4, 14, 3, 1, pal.boot);
+  if (longHair && !back) {
+    g.rect(2, 8, 2, 12, hairShade);
+    g.rect(12, 8, 2, 12, hairShade);
+  }
+
+  // --- neck (behind the collar)
+  g.rect(6, 12, 4, 3, skinShade);
+
+  // --- torso: shirt base + per-style outfit details
+  g.rect(4, 14, 8, 9, shirt);
+  g.rect(4, 15, 1, 7, shirtShade);
+  g.rect(11, 15, 1, 7, shirtShade);
+  g.rect(6, 14, 3, 1, shirtHi);
+  if (!back && d.style !== 'coat') g.rect(6, 14, 4, 1, skinShade);
+
+  if (d.style === 'overalls') {
+    if (!back) {
+      g.rect(5, 14, 2, 3, apron);
+      g.rect(9, 14, 2, 3, apron);
+      g.rect(5, 16, 6, 7, apron);
+      g.rect(5, 16, 6, 1, apronHi);
+      g.rect(7, 18, 2, 2, apronShade);
+      g.px(5, 17, accent);
+      g.px(10, 17, accent);
+      g.rect(4, 22, 8, 1, boot);
+      g.rect(7, 22, 2, 1, accent);
+    } else {
+      g.rect(5, 14, 2, 8, apron);
+      g.rect(9, 14, 2, 8, apron);
+      g.rect(6, 18, 4, 2, apronShade);
+      g.rect(4, 22, 8, 1, boot);
+      g.rect(7, 22, 2, 1, accent);
+    }
+  } else if (d.style === 'apron') {
+    if (!back) {
+      g.rect(5, 14, 1, 2, apronShade);
+      g.rect(10, 14, 1, 2, apronShade);
+      g.rect(5, 15, 6, 7, apron);
+      g.rect(6, 15, 4, 1, apronHi);
+      g.rect(7, 18, 2, 2, apronShade);
+      g.rect(4, 21, 8, 1, apronShade);
+      g.rect(4, 22, 8, 4, apron);
+      g.rect(4, 25, 8, 1, apronShade);
+      g.rect(5, 22, 2, 2, apronHi);
+      g.rect(7, 24, 2, 2, apronShade);
+    } else {
+      g.rect(5, 14, 1, 8, apronShade);
+      g.rect(10, 14, 1, 8, apronShade);
+      g.rect(5, 18, 6, 1, apronShade);
+      g.rect(4, 21, 8, 1, apronShade);
+      g.rect(4, 22, 8, 3, apron);
+      g.rect(4, 25, 8, 1, apronShade);
+      g.rect(7, 21, 2, 1, apronHi);
+    }
+  } else if (d.style === 'dress') {
+    if (!back) {
+      g.rect(6, 14, 1, 2, apron);
+      g.rect(9, 14, 1, 2, apron);
+      g.rect(6, 16, 4, 5, apron);
+      g.rect(7, 17, 2, 1, apronHi);
+      g.rect(4, 20, 8, 1, shirtShade);
+      g.rect(7, 20, 2, 1, apronShade);
+    } else {
+      g.rect(6, 14, 1, 2, apronShade);
+      g.rect(9, 14, 1, 2, apronShade);
+      g.rect(4, 20, 8, 1, shirtShade);
+      g.rect(7, 20, 2, 1, apronShade);
+    }
+  } else if (d.style === 'coat') {
+    g.rect(3, 14, 10, 11, shirt);
+    g.rect(3, 15, 1, 9, shirtShade);
+    g.rect(12, 15, 1, 9, shirtShade);
+    g.rect(8, 17, 1, 7, shirtShade);
+    if (!back) {
+      g.rect(5, 14, 1, 3, shirtHi);
+      g.rect(10, 14, 1, 3, shirtHi);
+      g.rect(5, 14, 6, 2, d.scarf ?? shirtHi);
+      g.rect(5, 15, 6, 1, d.scarfShade ?? shirtShade);
+      g.rect(10, 16, 2, 3, d.scarfShade ?? shirtShade);
+      g.px(6, 17, accent); g.px(6, 19, accent); g.px(6, 21, accent);
+      g.px(9, 17, accent); g.px(9, 19, accent); g.px(9, 21, accent);
+    } else {
+      g.rect(5, 14, 6, 1, shirtHi);
+      g.rect(6, 16, 1, 7, shirtShade);
+      g.rect(9, 16, 1, 7, shirtShade);
+      g.px(7, 18, accent);
+      g.px(8, 20, accent);
+    }
+    g.rect(3, 21, 10, 1, '#1b2028');
+    g.rect(7, 21, 2, 1, accent);
+    g.rect(7, 23, 2, 2, shirtShade);
+  }
+
+  // --- arms (swing opposite the legs)
+  const drawArm = (side) => {
+    const x = side < 0 ? 1 : 12;
+    const dy = side < 0 ? (step === -1 ? -1 : step === 1 ? 1 : 0) : (step === 1 ? -1 : step === -1 ? 1 : 0);
+    const top = 15 + dy;
+    if (d.style === 'coat') {
+      g.rect(x, top, 3, 7, shirt);
+      g.rect(side < 0 ? x : x + 2, top + 1, 1, 5, shirtShade);
+      g.rect(x + 1, top, 1, 1, shirtHi);
+      g.rect(x, top + 6, 3, 1, shirtHi);
+      g.rect(x + 1, top + 7, 2, 2, skin);
+      g.px(x + 1, top + 8, skinShade);
+    } else {
+      g.rect(x, top, 3, 4, shirt);
+      g.rect(side < 0 ? x : x + 2, top + 1, 1, 3, shirtShade);
+      g.rect(x + 1, top, 1, 1, shirtHi);
+      if (d.rolledSleeves) {
+        g.rect(x, top + 4, 3, 2, skin);
+        g.rect(side < 0 ? x : x + 2, top + 4, 1, 2, skinShade);
+        g.rect(x + (side < 0 ? 1 : 0), top + 6, 2, 2, skin);
+        g.px(x + (side < 0 ? 1 : 2), top + 7, skinShade);
+      } else {
+        g.rect(x, top + 4, 3, 3, shirt);
+        g.rect(side < 0 ? x : x + 2, top + 5, 1, 2, shirtShade);
+        g.rect(x + 1, top + 7, 2, 2, skin);
+      }
+    }
+  };
+  drawArm(-1);
+  drawArm(1);
+
+  // --- head, hair, headwear and face
+  g.rect(3, 7, 10, 7, skin);
+  if (back) {
+    g.rect(4, 8, 8, 5, hair);
+    g.rect(4, 8, 8, 1, hairHi);
+    g.rect(5, 11, 6, 2, hairShade);
   } else {
-    g.rect(4, 13, 3, 2, pal.pants);
-    g.rect(4, 15, 3, 1, pal.boot);
-    g.rect(9, 13, 3, 2, pal.pants);
-    g.rect(9, 15, 3, 1, pal.boot);
+    g.px(4, 9, skinHi);
+    g.rect(11, 9, 1, 4, skinShade);
+    g.rect(5, 12, 6, 1, skinShade);
+    g.rect(5, 9, 2, 2, eye);
+    g.rect(9, 9, 2, 2, eye);
+    g.px(5, 9, white);
+    g.px(9, 9, white);
+    g.rect(5, 8, 2, 1, hairShade);
+    g.rect(9, 8, 2, 1, hairShade);
+    g.px(7, 10, skinShade);
+    g.px(4, 11, d.blush ?? skinHi);
+    g.px(11, 11, d.blush ?? skinHi);
+    g.rect(7, 12, 2, 1, '#7a3b2e');
+    g.px(6, 12, skinShade);
+    g.px(9, 12, skinShade);
   }
+
+  if (longHair) {
+    g.rect(2, 8, 2, 12, hair);
+    g.rect(3, 10, 1, 8, hairShade);
+    g.rect(12, 8, 2, 12, hair);
+    g.rect(12, 10, 1, 8, hairShade);
+    if (back) {
+      g.rect(4, 8, 8, 10, hair);
+      g.rect(5, 9, 2, 6, hairHi);
+      g.rect(9, 11, 2, 6, hairShade);
+    }
+  }
+  if (d.hairStyle === 'short') {
+    g.rect(4, 7, 8, 1, hair);
+    g.rect(4, 8, 1, 2, hair);
+    g.rect(11, 8, 1, 2, hair);
+  } else if (d.hairStyle === 'bun') {
+    g.rect(4, 7, 8, 1, hair);
+    g.rect(4, 8, 1, 2, hair);
+    g.rect(11, 8, 1, 2, hair);
+    if (back) g.rect(6, 5, 4, 3, hairShade);
+  } else if (longHair) {
+    g.rect(4, 7, 8, 1, hair);
+    g.rect(4, 8, 1, 1, hair);
+    g.rect(11, 8, 1, 1, hair);
+  }
+
+  if (d.hatStyle === 'brim') {
+    g.rect(5, 2, 6, 4, hat);
+    g.rect(6, 2, 4, 1, hatHi);
+    g.rect(5, 5, 6, 1, hatShade);
+    g.rect(2, 6, 12, 2, hat);
+    g.rect(3, 7, 10, 1, hatShade);
+    g.rect(3, 6, 2, 1, hatHi);
+    if (d.flower && !back) {
+      g.px(10, 5, d.flower);
+      g.px(11, 5, d.flower);
+      g.px(11, 6, accent);
+    }
+  } else if (d.hatStyle === 'cap') {
+    g.rect(4, 2, 8, 4, hat);
+    g.rect(5, 2, 6, 1, hatHi);
+    g.rect(4, 5, 8, 2, hatShade);
+    g.rect(3, 7, 10, 1, hat);
+    g.rect(4, 7, 8, 1, hatShade);
+    if (!back) {
+      g.rect(7, 3, 2, 2, accent);
+      g.px(7, 3, '#fff2c0');
+    }
+  } else if (d.hatStyle === 'kerchief') {
+    g.rect(4, 2, 8, 5, hat);
+    g.rect(5, 2, 6, 1, hatHi);
+    g.rect(4, 5, 8, 1, hatShade);
+    g.rect(11, 6, 2, 3, hatShade);
+    g.px(12, 7, hat);
+    g.px(5, 4, accent);
+    g.px(9, 3, accent);
+    g.px(8, 5, accent);
+  } else {
+    g.rect(4, 4, 8, 3, hair);
+    g.rect(5, 4, 4, 1, hairHi);
+    g.rect(4, 7, 8, 1, hairShade);
+  }
+
+  if (d.beard === 'full' && !back) {
+    g.rect(5, 11, 6, 1, hair); // moustache
+    g.rect(4, 12, 8, 2, hair); // jaw beard
+    g.px(5, 11, hairHi);
+    g.px(6, 12, hairShade);
+    g.px(9, 12, hairShade);
+    g.rect(6, 14, 4, 1, hairShade);
+  } else if (d.beard === 'moustache' && !back) {
+    g.rect(5, 11, 6, 1, hair);
+    g.rect(6, 12, 4, 1, hairShade);
+  }
+  if (d.hairStyle === 'short' && d.hatStyle === 'none' && !back) {
+    g.rect(5, 4, 4, 1, hairHi);
+  }
+}
+
+function drawCharacterProfile(g, d, step) {
+  const { skin, skinHi, skinShade, hair, hairHi, hairShade, shirt, shirtShade, shirtHi,
+    pants, pantsShade, apron, apronShade, apronHi, hat, hatShade, hatHi, boot, bootHi, accent, eye, white } = d;
+  const dress = d.style === 'dress';
+  const longHair = d.hairStyle === 'long';
+
+  // Long hair down the back.
+  if (longHair) {
+    g.rect(2, 8, 3, 12, hairShade);
+    g.rect(3, 10, 1, 8, hair);
+  }
+
+  // --- legs + boots (profile stride)
+  if (!dress) {
+    if (step === 0) {
+      g.rect(5, 23, 3, 5, pants);
+      g.rect(8, 23, 3, 5, pants);
+      g.rect(8, 25, 1, 3, pantsShade);
+      g.rect(4, 28, 4, 3, boot);
+      g.rect(8, 28, 4, 3, boot);
+      g.rect(5, 28, 1, 1, bootHi);
+      g.rect(9, 28, 2, 1, bootHi);
+    } else if (step === -1) {
+      g.rect(6, 23, 3, 5, pants);
+      g.rect(6, 25, 1, 3, pantsShade);
+      g.rect(7, 28, 4, 3, boot);
+      g.rect(8, 28, 2, 1, bootHi);
+      g.rect(3, 23, 3, 3, pants);
+      g.rect(3, 26, 3, 1, pantsShade);
+      g.rect(2, 26, 4, 3, boot);
+      g.rect(3, 26, 2, 1, bootHi);
+    } else {
+      g.rect(5, 23, 3, 5, pants);
+      g.rect(5, 25, 1, 3, pantsShade);
+      g.rect(5, 28, 4, 3, boot);
+      g.rect(6, 28, 2, 1, bootHi);
+      g.rect(8, 23, 3, 3, pants);
+      g.rect(8, 26, 3, 1, pantsShade);
+      g.rect(8, 26, 4, 3, boot);
+      g.rect(9, 26, 2, 1, bootHi);
+    }
+  } else {
+    if (step === 0) {
+      g.rect(5, 27, 3, 2, pantsShade);
+      g.rect(8, 27, 3, 2, pantsShade);
+      g.rect(4, 28, 4, 3, boot);
+      g.rect(8, 28, 4, 3, boot);
+      g.rect(5, 28, 1, 1, bootHi);
+      g.rect(9, 28, 2, 1, bootHi);
+    } else if (step === -1) {
+      g.rect(6, 27, 3, 2, pantsShade);
+      g.rect(7, 28, 5, 3, boot);
+      g.rect(8, 28, 2, 1, bootHi);
+      g.rect(3, 26, 3, 1, pantsShade);
+      g.rect(2, 26, 4, 3, boot);
+      g.rect(3, 26, 2, 1, bootHi);
+    } else {
+      g.rect(5, 27, 3, 2, pantsShade);
+      g.rect(5, 28, 4, 3, boot);
+      g.rect(6, 28, 2, 1, bootHi);
+      g.rect(8, 26, 3, 1, pantsShade);
+      g.rect(8, 26, 4, 3, boot);
+      g.rect(9, 26, 2, 1, bootHi);
+    }
+    g.rect(4, 21, 7, 1, shirt);
+    g.rect(3, 22, 9, 5, shirt);
+    g.rect(4, 27, 8, 1, shirtShade);
+    g.rect(8, 23, 1, 4, shirtShade);
+    g.rect(5, 22, 3, 1, shirtHi);
+    g.rect(4, 26, 8, 1, shirtShade);
+    g.rect(8, 21, 4, 5, apron);
+    g.rect(8, 25, 4, 1, apronShade);
+    g.rect(9, 22, 2, 1, apronHi);
+  }
+
+  // --- neck + torso
+  g.rect(6, 12, 3, 3, skinShade);
+  if (d.style === 'coat') {
+    g.rect(3, 14, 9, 11, shirt);
+    g.rect(3, 15, 1, 9, shirtShade);
+    g.rect(11, 15, 1, 9, shirtShade);
+    g.rect(9, 14, 2, 3, shirtHi);
+    g.rect(6, 14, 5, 2, d.scarf ?? shirtHi);
+    g.rect(6, 15, 5, 1, d.scarfShade ?? shirtShade);
+    g.rect(10, 16, 1, 3, d.scarfShade ?? shirtShade);
+    g.px(10, 17, accent); g.px(10, 19, accent); g.px(10, 21, accent);
+    g.rect(3, 21, 9, 1, '#1b2028');
+    g.rect(8, 21, 2, 1, accent);
+    g.rect(6, 23, 2, 2, shirtShade);
+  } else {
+    g.rect(4, 14, 8, 9, shirt);
+    g.rect(4, 15, 1, 7, shirtShade);
+    g.rect(11, 15, 1, 7, shirtShade);
+    g.rect(6, 14, 3, 1, shirtHi);
+    if (d.style === 'overalls') {
+      g.rect(7, 14, 2, 3, apron);
+      g.rect(7, 16, 5, 7, apron);
+      g.rect(7, 16, 5, 1, apronHi);
+      g.rect(9, 18, 2, 2, apronShade);
+      g.px(9, 17, accent);
+      g.rect(4, 22, 8, 1, boot);
+    } else if (d.style === 'apron') {
+      g.rect(8, 14, 1, 2, apronShade);
+      g.rect(7, 15, 5, 7, apron);
+      g.rect(8, 15, 3, 1, apronHi);
+      g.rect(9, 18, 2, 2, apronShade);
+      g.rect(4, 21, 8, 1, apronShade);
+      g.rect(4, 22, 8, 4, apron);
+      g.rect(4, 25, 8, 1, apronShade);
+      g.rect(5, 22, 2, 2, apronHi);
+    } else if (d.style === 'dress') {
+      g.rect(8, 14, 1, 2, apron);
+      g.rect(7, 16, 4, 5, apron);
+      g.rect(8, 17, 2, 1, apronHi);
+      g.rect(4, 20, 8, 1, shirtShade);
+      g.rect(8, 20, 3, 1, apronShade);
+    }
+  }
+
+  // --- near arm (swings with the stride)
+  const dx = step === 1 ? 1 : step === -1 ? -1 : 0;
+  const sleeveX = 5 + dx;
+  const top = 15;
+  if (d.style === 'coat') {
+    g.rect(sleeveX, top, 3, 7, shirt);
+    g.rect(sleeveX, top + 1, 1, 5, shirtShade);
+    g.rect(sleeveX + 1, top, 1, 1, shirtHi);
+    g.rect(sleeveX, top + 6, 3, 1, shirtHi);
+    g.rect(sleeveX + 1, top + 7, 2, 2, skin);
+  } else {
+    g.rect(sleeveX, top, 3, 4, shirt);
+    g.rect(sleeveX, top + 1, 1, 3, shirtShade);
+    g.rect(sleeveX + 1, top, 1, 1, shirtHi);
+    if (d.rolledSleeves) {
+      g.rect(sleeveX, top + 4, 3, 2, skin);
+      g.rect(sleeveX, top + 4, 1, 2, skinShade);
+      g.rect(sleeveX + 1, top + 6, 2, 2, skin);
+    } else {
+      g.rect(sleeveX, top + 4, 3, 3, shirt);
+      g.rect(sleeveX, top + 5, 1, 2, shirtShade);
+      g.rect(sleeveX + 1, top + 7, 2, 2, skin);
+    }
+  }
+
+  // --- head: skull, face, hair/beard, headwear
+  g.rect(4, 7, 9, 7, skin);
+  g.rect(11, 9, 1, 4, skinShade);
+  g.rect(5, 12, 6, 1, skinShade);
+  if (d.hairStyle === 'long') {
+    g.rect(2, 8, 3, 3, hair);
+    g.rect(3, 8, 1, 2, hairHi);
+  } else if (d.hairStyle === 'short') {
+    g.rect(4, 7, 3, 3, hair);
+    g.rect(4, 8, 1, 1, hairHi);
+  } else if (d.hairStyle === 'bun') {
+    g.rect(4, 7, 3, 3, hair);
+    g.rect(3, 6, 2, 2, hairShade);
+  }
+  g.rect(9, 9, 2, 2, eye);
+  g.px(9, 9, white);
+  g.rect(9, 8, 2, 1, hairShade);
+  g.px(13, 10, skin);
+  g.px(13, 11, skinShade);
+  g.px(10, 11, d.blush ?? skinHi);
+  if (d.beard === 'full') {
+    g.rect(5, 11, 8, 2, hair);
+    g.rect(10, 11, 3, 1, hairShade);
+    g.rect(6, 13, 5, 2, hairShade);
+    g.px(6, 12, hairHi);
+  } else if (d.beard === 'moustache') {
+    g.rect(9, 11, 4, 1, hair);
+    g.rect(10, 12, 2, 1, hairShade);
+  } else {
+    g.rect(11, 12, 2, 1, '#7a3b2e');
+    g.px(10, 12, skinShade);
+  }
+
+  if (d.hatStyle === 'brim') {
+    g.rect(5, 2, 6, 4, hat);
+    g.rect(6, 2, 4, 1, hatHi);
+    g.rect(5, 5, 6, 1, hatShade);
+    g.rect(2, 6, 13, 2, hat);
+    g.rect(3, 7, 11, 1, hatShade);
+    g.rect(3, 6, 2, 1, hatHi);
+    if (d.flower) {
+      g.px(6, 5, d.flower);
+      g.px(7, 5, d.flower);
+      g.px(6, 6, d.flower);
+      g.px(7, 6, accent);
+    }
+  } else if (d.hatStyle === 'cap') {
+    g.rect(4, 2, 8, 4, hat);
+    g.rect(5, 2, 5, 1, hatHi);
+    g.rect(4, 5, 8, 2, hatShade);
+    g.rect(9, 7, 6, 1, hat);
+    g.rect(9, 8, 5, 1, hatShade);
+    g.rect(9, 3, 2, 2, accent);
+    g.px(9, 3, '#fff2c0');
+  } else if (d.hatStyle === 'kerchief') {
+    g.rect(4, 2, 8, 5, hat);
+    g.rect(5, 2, 5, 1, hatHi);
+    g.rect(4, 5, 8, 1, hatShade);
+    g.rect(2, 5, 2, 4, hatShade);
+    g.rect(2, 6, 1, 3, hat);
+    g.px(6, 4, accent);
+    g.px(9, 3, accent);
+    g.px(8, 5, accent);
+  } else {
+    g.rect(4, 4, 8, 3, hair);
+    g.rect(5, 4, 4, 1, hairHi);
+    g.rect(4, 7, 4, 1, hairShade);
+    g.rect(8, 7, 1, 1, hair);
+  }
+  if (longHair) {
+    g.rect(2, 10, 2, 10, hair);
+    g.rect(2, 12, 1, 7, hairShade);
+  }
+}
+
+/** Mirror-x wrapper for the left-facing rows: every character sheet mirrors the right profile. */
+function mirrorCellX(g) {
+  return {
+    px(x, y, c) { g.px(15 - x, y, c); },
+    rect(x, y, w, h, c) { g.rect(16 - x - w, y, w, h, c); },
+  };
+}
+
+/**
+ * Q-182: the 16x16 single-cell figure in `characters_npcs.png` (the Stage B / missing-walk-sheet
+ * fallback). Uses the same character design palette as the 16x32 walk sheets so a fallback still
+ * reads as the right villager: hat/hair, shaded face with sparkle eyes, outfit bib/apron hint.
+ * @param {ReturnType<PixelCanvas['cell']>} g @param {object} d one of CHARACTER_DESIGNS
+ */
+function villagerFigure(g, d) {
+  const { skin, skinShade, hair, hairShade, shirt, shirtShade, pants, apron, apronShade, hat, hatShade, boot, accent, eye, white } = d;
+  // legs + boots
+  g.rect(4, 13, 3, 2, pants);
+  g.rect(9, 13, 3, 2, pants);
+  g.rect(4, 15, 3, 1, boot);
+  g.rect(9, 15, 3, 1, boot);
+  // torso + outfit hint
+  g.rect(3, 8, 10, 5, shirt);
+  g.rect(3, 9, 1, 4, shirtShade);
+  g.rect(12, 9, 1, 4, shirtShade);
+  if (d.style === 'overalls') {
+    g.rect(5, 9, 6, 4, apron);
+    g.rect(5, 9, 6, 1, d.apronHi ?? apron);
+    g.px(5, 10, accent);
+    g.px(10, 10, accent);
+  } else if (d.style === 'apron') {
+    g.rect(5, 9, 6, 4, apron);
+    g.rect(6, 9, 4, 1, d.apronHi ?? apron);
+    g.rect(4, 12, 8, 1, apronShade);
+  } else if (d.style === 'coat') {
+    g.rect(5, 9, 2, 5, d.apron ?? shirtShade);
+    g.px(7, 10, accent);
+    g.px(7, 12, accent);
+    g.rect(4, 12, 8, 1, '#1b2028');
+  } else {
+    g.rect(6, 10, 4, 3, apron);
+    g.rect(7, 11, 2, 1, d.apronHi ?? apron);
+  }
+  // head + face
+  g.rect(4, 4, 8, 4, skin);
+  g.px(11, 6, skinShade);
+  g.px(11, 7, skinShade);
+  g.rect(5, 5, 2, 2, eye);
+  g.rect(9, 5, 2, 2, eye);
+  g.px(5, 5, white);
+  g.px(9, 5, white);
+  g.rect(7, 7, 2, 1, '#7a3b2e');
+  // hat / hair
+  if (d.hatStyle === 'brim') {
+    g.rect(5, 0, 6, 2, hat);
+    g.rect(6, 0, 4, 1, d.hatHi ?? hat);
+    g.rect(2, 2, 12, 2, hat);
+    g.rect(4, 3, 8, 1, hatShade);
+  } else if (d.hatStyle === 'cap') {
+    g.rect(4, 0, 8, 2, hat);
+    g.rect(4, 2, 8, 2, hatShade);
+    g.rect(3, 4, 10, 1, hat);
+    g.rect(7, 1, 2, 2, accent);
+  } else if (d.hatStyle === 'kerchief') {
+    g.rect(4, 0, 8, 3, hat);
+    g.rect(5, 0, 6, 1, d.hatHi ?? hat);
+    g.rect(4, 3, 8, 1, hatShade);
+    g.px(5, 2, accent);
+    g.px(9, 1, accent);
+  } else {
+    g.rect(4, 2, 8, 3, hair);
+    g.rect(5, 2, 4, 1, d.hairHi ?? hair);
+  }
+  if (d.hairStyle === 'long') {
+    g.rect(2, 4, 2, 7, hair);
+    g.rect(12, 4, 2, 7, hair);
+  }
+  if (d.beard === 'full') {
+    g.rect(4, 7, 8, 2, hair);
+    g.px(5, 8, hairShade);
+    g.px(10, 8, hairShade);
+  } else if (d.beard === 'moustache') {
+    g.rect(6, 7, 4, 1, hair);
+  }
+}
+
+/** The 16x16 farmer fallback cell (same 16x16 layout; the design palette carries the hat/overalls). */
+function farmerFigure(g, d) {
+  villagerFigure(g, d);
 }
 
 /**
@@ -2661,104 +3282,6 @@ function foliageFallenTree(g) {
   g.px(26, 29, '#8a6a3f');
 }
 
-/** Mirror-x wrapper for the left-facing farmer row (the generator mirrors the right painter offline). */
-function mirrorCellX(g) {
-  return {
-    px(x, y, c) { g.px(15 - x, y, c); },
-    rect(x, y, w, h, c) { g.rect(16 - x - w, y, w, h, c); },
-  };
-}
-
-/**
- * One 16x16 farmer walk frame. `frame` is the walk-cycle column: 0 stepL, 1 idle, 2 stepR, 3 idle.
- * Down/up are front/back views; right/left are profiles (the left painter wraps mirrorCellX). Palette
- * is the same `COLORS.player*` set as `farmerFigure`, so the Stage B `farmer` cell and the walk
- * sheet read as one character.
- */
-function farmerWalkFigure(g, dir, frame) {
-  if (dir === 'left') {
-    farmerWalkFigure(mirrorCellX(g), 'right', frame);
-    return;
-  }
-  const pal = {
-    shirt: COLORS.playerShirt, shirtShade: '#335d99', pants: COLORS.playerPants, pantsShade: '#263048',
-    skin: COLORS.playerSkin, skinShade: '#c4885f', hat: COLORS.playerHat, hatShade: '#8f4224',
-    boot: '#22262e', eye: '#2b2018', hair: '#5c3a22',
-  };
-  // -1 = the viewer's left leg leads, +1 = the right leg leads, 0 = idle/passing.
-  const step = frame === 0 ? -1 : frame === 2 ? 1 : 0;
-  if (dir === 'right') {
-    // Profile facing right: hat, head, eye, torso + swinging arm, lead/trail legs.
-    g.rect(5, 0, 5, 2, pal.hat);
-    g.rect(3, 2, 11, 2, pal.hat);
-    g.rect(4, 2, 2, 1, pal.hatShade);
-    g.rect(5, 4, 6, 4, pal.skin);
-    g.rect(4, 4, 2, 4, pal.hair);
-    g.rect(9, 5, 2, 2, pal.eye);
-    g.rect(5, 7, 6, 1, pal.skinShade);
-    g.rect(4, 8, 8, 4, pal.shirt);
-    g.rect(4, 8, 1, 4, pal.shirtShade);
-    const armY = step < 0 ? 8 : step > 0 ? 10 : 9;
-    g.rect(6, armY, 3, 2, pal.shirt);
-    g.rect(7, armY + 2, 2, 2, pal.skin);
-    if (step < 0) {
-      g.rect(8, 12, 3, 3, pal.pants);
-      g.rect(9, 15, 3, 1, pal.boot);
-      g.rect(4, 12, 3, 2, pal.pants);
-      g.rect(3, 14, 4, 1, pal.boot);
-    } else if (step > 0) {
-      g.rect(4, 12, 3, 3, pal.pants);
-      g.rect(4, 15, 3, 1, pal.boot);
-      g.rect(9, 12, 3, 2, pal.pants);
-      g.rect(8, 14, 4, 1, pal.boot);
-    } else {
-      g.rect(4, 12, 3, 3, pal.pants);
-      g.rect(4, 15, 3, 1, pal.boot);
-      g.rect(9, 12, 3, 3, pal.pants);
-      g.rect(9, 15, 3, 1, pal.boot);
-    }
-    return;
-  }
-  // Front (down) and back (up) views share the silhouette; face vs hair line differentiates them.
-  g.rect(4, 0, 8, 2, pal.hat);
-  g.rect(2, 2, 12, 2, pal.hat);
-  g.rect(4, 2, 8, 1, pal.hatShade);
-  g.rect(4, 4, 8, 4, pal.skin);
-  if (dir === 'down') {
-    g.rect(5, 5, 2, 2, pal.eye);
-    g.rect(9, 5, 2, 2, pal.eye);
-  } else {
-    g.rect(4, 6, 8, 2, pal.hair);
-  }
-  g.rect(3, 8, 10, 4, pal.shirt);
-  g.rect(3, 8, 2, 4, pal.shirtShade);
-  // Arms: 2px at each side, swinging opposite the legs.
-  const swing = step > 0 ? 1 : step < 0 ? -1 : 0;
-  g.rect(1, 9 + swing, 2, 3, pal.shirt);
-  g.rect(1, 11 + swing, 2, 1, pal.skin);
-  g.rect(13, 9 - swing, 2, 3, pal.shirt);
-  g.rect(13, 11 - swing, 2, 1, pal.skin);
-  // Legs + boots.
-  if (step < 0) {
-    g.rect(4, 12, 3, 3, pal.pants);
-    g.rect(4, 15, 4, 1, pal.boot);
-    g.rect(9, 12, 3, 2, pal.pants);
-    g.rect(9, 13, 3, 1, pal.pantsShade);
-    g.rect(9, 14, 3, 1, pal.boot);
-  } else if (step > 0) {
-    g.rect(9, 12, 3, 3, pal.pants);
-    g.rect(8, 15, 4, 1, pal.boot);
-    g.rect(4, 12, 3, 2, pal.pants);
-    g.rect(4, 13, 3, 1, pal.pantsShade);
-    g.rect(4, 14, 3, 1, pal.boot);
-  } else {
-    g.rect(4, 12, 3, 3, pal.pants);
-    g.rect(4, 15, 3, 1, pal.boot);
-    g.rect(9, 12, 3, 3, pal.pants);
-    g.rect(9, 15, 3, 1, pal.boot);
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Composite frame helpers (the painters above call these)
 // ---------------------------------------------------------------------------
@@ -2795,37 +3318,6 @@ function chestBox(g, open) {
     g.rect(2, 6, 12, 1, COLORS.chestTrim);
     g.rect(3, 3, 10, 1, '#b8834a');
   }
-}
-
-/**
- * The farmer figure at 16x16 (paintPlayerArt's palette): hat, head, shirt, pants, two eyes.
- * @param {ReturnType<PixelCanvas['cell']>} g @param {{shirt: string, pants: string, skin: string, hat: string}} pal
- */
-function farmerFigure(g, pal) {
-  g.rect(4, 0, 8, 2, pal.hat); // hat crown
-  g.rect(2, 2, 12, 2, pal.hat); // hat brim
-  g.rect(4, 4, 8, 4, pal.skin); // head
-  g.rect(5, 5, 2, 2, '#2b2018'); // eyes (facing the camera)
-  g.rect(9, 5, 2, 2, '#2b2018');
-  g.rect(3, 8, 10, 4, pal.shirt); // torso
-  g.rect(4, 12, 8, 3, pal.pants); // legs
-  g.rect(4, 15, 3, 1, '#22262e'); // boots
-  g.rect(9, 15, 3, 1, '#22262e');
-}
-
-/**
- * A townsfolk figure (paintNpcArt's shape): hat, head, torso, legs — palettes are that table's.
- * @param {ReturnType<PixelCanvas['cell']>} g @param {{shirt: string, hat: string, skin: string}} pal
- */
-function villagerFigure(g, pal) {
-  g.rect(4, 1, 8, 3, pal.hat); // hat crown
-  g.rect(2, 4, 12, 2, pal.hat); // hat brim
-  g.rect(4, 6, 8, 4, pal.skin); // head
-  g.rect(5, 7, 2, 2, '#2b2018'); // eyes
-  g.rect(9, 7, 2, 2, '#2b2018');
-  g.rect(3, 10, 10, 4, pal.shirt); // torso
-  g.rect(4, 14, 3, 2, '#2f2a24'); // legs
-  g.rect(9, 14, 3, 2, '#2f2a24');
 }
 
 /**

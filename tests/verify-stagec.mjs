@@ -100,9 +100,9 @@ check('Stage C layout: variable cells, the foliage + farmer_walk sheets, and com
   assert.deepEqual(spriteSheetSize('interiors'), { width: 128, height: 80 }, '8 x 5 16px furniture cells');
   assert.deepEqual(spriteSheetSize('interior_big'), { width: 144, height: 192 }, '3 x 6 48x32 grid for multi-tile furniture (Q-168 + Q-169)');
   assert.deepEqual(spriteSheetSize('monster_anim'), { width: 128, height: 192 }, 'Q-173: 4 frames x 6 archetype rows of 32px cells');
-  assert.deepEqual(spriteSheetSize('npc_walk'), { width: 256, height: 64 }, '16 columns (4 NPCs x 4 frames) x 4 rows');
+  assert.deepEqual(spriteSheetSize('npc_walk'), { width: 256, height: 128 }, 'Q-182: 16 columns x 4 rows of 16x32 cells');
   assert.deepEqual(spriteSheetSize('foliage'), { width: 128, height: 64 }, 'Q-175: 4 x 2 32px cells (trees/stump + fallenTree)');
-  assert.deepEqual(spriteSheetSize('farmer_walk'), { width: 64, height: 64 }, '4 x 4 16px cells');
+  assert.deepEqual(spriteSheetSize('farmer_walk'), { width: 64, height: 128 }, 'Q-182: 4 x 4 16x32 cells');
   assert.deepEqual(spriteSheetSize('ground_edges'), { width: 192, height: 64 }, '3 blocks x 4x4 mask cells');
   assert.deepEqual(spriteSheetSize('water_anim'), { width: 64, height: 16 }, '4 ripple frames');
   assert.deepEqual(spriteSheetSize('terrain'), { width: 128, height: 80 }, 'terrain grew rows 2-4 for ground + building tiles');
@@ -234,7 +234,7 @@ check('Stage C layout: variable cells, the foliage + farmer_walk sheets, and com
       for (let frame = 0; frame < NPC_WALK_FRAME_COUNT; frame++) {
         assert.deepEqual(
           spriteFrame('npc_walk', `${npcId}_${dirName}${frame}`),
-          { sheet: 'npc_walk', sx: (npcIndex * NPC_WALK_FRAME_COUNT + frame) * 16, sy: row * 16, sw: 16, sh: 16 },
+          { sheet: 'npc_walk', sx: (npcIndex * NPC_WALK_FRAME_COUNT + frame) * 16, sy: row * 32, sw: 16, sh: 32 },
           `npc_walk/${npcId}_${dirName}${frame}`,
         );
       }
@@ -247,7 +247,7 @@ check('Stage C layout: variable cells, the foliage + farmer_walk sheets, and com
     for (let frame = 0; frame < 4; frame++) {
       assert.deepEqual(
         spriteFrame('farmer_walk', `${FARMER_WALK_DIRS[dir]}${frame}`),
-        { sheet: 'farmer_walk', sx: frame * 16, sy: dir * 16, sw: 16, sh: 16 },
+        { sheet: 'farmer_walk', sx: frame * 16, sy: dir * 32, sw: 16, sh: 32 },
         `farmer_walk ${FARMER_WALK_DIRS[dir]}${frame}`,
       );
     }
@@ -272,7 +272,7 @@ check('Stage C farmerWalkFrame: 4 dirs x 4 frames, idle/passing fallback, invali
   for (let dir = 0; dir < 4; dir++) {
     const idle = farmerWalkFrame(dir, false, 0);
     assert.equal(idle.sheet, 'farmer_walk');
-    assert.equal(idle.sy, dir * 16, `facing ${dir} idle row`);
+    assert.equal(idle.sy, dir * 32, `facing ${dir} idle row`);
     assert.equal(idle.sx, 16, `facing ${dir} idle column`);
   }
   // Moving maps walkPhase across [0, 2PI) into columns 0..3 = [stepL, idle, stepR, idle].
@@ -280,7 +280,7 @@ check('Stage C farmerWalkFrame: 4 dirs x 4 frames, idle/passing fallback, invali
   const cols = [0.1, TAU * 0.25 + 0.05, TAU * 0.5 + 0.05, TAU * 0.75 + 0.05]
     .map((phase) => farmerWalkFrame(2, true, phase).sx / 16);
   assert.deepEqual(cols, [0, 1, 2, 3]);
-  assert.equal(farmerWalkFrame(1, true, 0).sy, 16, 'right row');
+  assert.equal(farmerWalkFrame(1, true, 0).sy, 32, 'right row');
   assert.equal(farmerWalkFrame(1, true, 0).sx, 0, 'phase 0 is the stepL column');
   // Negative phases wrap deterministically; 2*PI wraps back to column 0.
   assert.equal(farmerWalkFrame(2, true, -0.1).sx, 3 * 16, 'negative phase wraps to the last column');
@@ -289,11 +289,11 @@ check('Stage C farmerWalkFrame: 4 dirs x 4 frames, idle/passing fallback, invali
   for (const badFacing of [NaN, -1, 4, 1.5, Infinity, null, undefined, '2']) {
     const frame = farmerWalkFrame(badFacing, false, 0);
     assert.equal(frame.sx, 16, `bad facing ${String(badFacing)} idle column`);
-    assert.equal(frame.sy, 2 * 16, `bad facing ${String(badFacing)} falls back to down`);
+    assert.equal(frame.sy, 2 * 32, `bad facing ${String(badFacing)} falls back to down`);
   }
   assert.equal(farmerWalkFrame(2, true, NaN).sx, 16, 'NaN phase falls back to idle');
   assert.equal(farmerWalkFrame(2, true, Infinity).sx, 16, 'Infinity phase falls back to idle');
-  assert.equal(farmerWalkFrame(3, true, NaN).sy, 3 * 16, 'an invalid phase still keeps a valid facing');
+  assert.equal(farmerWalkFrame(3, true, NaN).sy, 3 * 32, 'an invalid phase still keeps a valid facing');
 });
 
 check('Stage C ground bake: autotile masks, rebake keeps atlases, fallback is procedural', () => {
@@ -681,14 +681,14 @@ check('Stage C farmer walk: paintPlayerArt picks facing/frame cells, drops the b
   // Idle, facing down: the down/idle cell (col 1, row 2), dy = -16 (no bob).
   const c = makeMockCtx();
   paintPlayerArt(c, farmer(2, 0, false), atlases);
-  assert.deepEqual(c.draws[0], { image: farmerWalk, sx: 16, sy: 32, sw: 16, sh: 16, dx: -8, dy: -16, dw: 16, dh: 16 });
+  assert.deepEqual(c.draws[0], { image: farmerWalk, sx: 16, sy: 64, sw: 16, sh: 32, dx: -8, dy: -31, dw: 16, dh: 32 });
   // Walking right across a full cycle: columns 0..3 on row 1, and dy stays -16 (no sine bob).
   for (const [phase, col] of [[0, 0], [Math.PI * 0.5 + 0.05, 1], [Math.PI + 0.05, 2], [Math.PI * 1.5 + 0.05, 3]]) {
     const wc = makeMockCtx();
     paintPlayerArt(wc, farmer(1, phase, true), atlases);
-    assert.equal(wc.draws[0].sy, 16, 'right row');
+    assert.equal(wc.draws[0].sy, 32, 'right row');
     assert.equal(wc.draws[0].sx, col * 16, `phase ${phase.toFixed(2)} column`);
-    assert.equal(wc.draws[0].dy, -16, 'no sine bob on sprite frames');
+    assert.equal(wc.draws[0].dy, -31, 'no sine bob on sprite frames');
   }
   // Up and left rows.
   const uc = makeMockCtx();
@@ -696,7 +696,7 @@ check('Stage C farmer walk: paintPlayerArt picks facing/frame cells, drops the b
   assert.equal(uc.draws[0].sy, 0, 'up row');
   const lc = makeMockCtx();
   paintPlayerArt(lc, farmer(3, 0, true), atlases);
-  assert.equal(lc.draws[0].sy, 48, 'left row');
+  assert.equal(lc.draws[0].sy, 96, 'left row');
   // The tool swing still paints over the sprite (shadow + two swing rects).
   const swc = makeMockCtx();
   paintPlayerArt(swc, { ...farmer(2, 0, false), swing: 0.09, tool: 'axe' }, atlases);
@@ -732,14 +732,14 @@ check('Stage C animated actors: monster loops and townsfolk walk frames draw wit
   assert.equal(monsterAnimFrame('slime', Infinity).sx, 0, 'Infinity time → frame 0');
   assert.equal(monsterAnimFrame('slime', -0.2).sx, 96, 'negative time wraps to the last frame');
   // Townsfolk walk: clara is NPC index 1 → columns 4..7; facing right row 1.
-  assert.deepEqual(npcWalkFrame('clara', 1, true, 0), { sheet: 'npc_walk', sx: 64, sy: 16, sw: 16, sh: 16 });
+  assert.deepEqual(npcWalkFrame('clara', 1, true, 0), { sheet: 'npc_walk', sx: 64, sy: 32, sw: 16, sh: 32 });
   assert.deepEqual(
     npcWalkFrame('clara', 2, false, 0),
-    { sheet: 'npc_walk', sx: 80, sy: 32, sw: 16, sh: 16 },
+    { sheet: 'npc_walk', sx: 80, sy: 64, sw: 16, sh: 32 },
     'idle down is frame 1 of row 2',
   );
   assert.equal(npcWalkFrame('marge', 3, true, Math.PI + 0.05).sx, (3 * 4 + 2) * 16, 'marge left stepR');
-  assert.equal(npcWalkFrame('gideon', 99, true, NaN).sy, 2 * 16, 'bad facing → down; NaN phase → idle');
+  assert.equal(npcWalkFrame('gideon', 99, true, NaN).sy, 2 * 32, 'bad facing → down; NaN phase → idle');
   assert.equal(npcWalkFrame('stranger', 2, false, 0), null, 'unknown portrait → null fallback signal');
 
   // --- draw branches with stub atlases ---
@@ -799,11 +799,11 @@ check('Stage C animated actors: monster loops and townsfolk walk frames draw wit
   assert.equal(nc.draws.length, 1);
   assert.deepEqual(
     { image: nc.draws[0].image, sx: nc.draws[0].sx, sy: nc.draws[0].sy, sw: nc.draws[0].sw, sh: nc.draws[0].sh, dx: nc.draws[0].dx, dy: nc.draws[0].dy },
-    { image: walkImg, sx: 64, sy: 16, sw: 16, sh: 16, dx: -8, dy: -18 },
+    { image: walkImg, sx: 64, sy: 32, sw: 16, sh: 32, dx: -8, dy: -33 },
   );
   const ni = makeMockCtx();
   paintNpcArt(ni, { ...npc, facingDirection: 2, isMoving: false, walkPhase: 0 }, { npc_walk: walkImg, characters_npcs: npcImg });
-  assert.deepEqual({ image: ni.draws[0].image, sx: ni.draws[0].sx, sy: ni.draws[0].sy }, { image: walkImg, sx: 80, sy: 32 });
+  assert.deepEqual({ image: ni.draws[0].image, sx: ni.draws[0].sx, sy: ni.draws[0].sy }, { image: walkImg, sx: 80, sy: 64 });
   const nf = makeMockCtx();
   paintNpcArt(nf, npc, { characters_npcs: npcImg });
   assert.deepEqual(

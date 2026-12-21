@@ -125,8 +125,8 @@ function createTitleLayer({ world, session, state, uiScale = () => 1, isTouch = 
       const legend = touch
         ? [
             'left stick  move  (push far to run)',
-            'TOOL  use   ·   LANTERN  hold to light',
-            'USE  interact   ·   PAUSE  menu   ·   strip  pick a slot',
+            'ACTION  talk/open/till   ·   LAMP  light / oil',
+            'MAP  road map   ·   II  pause   ·   strip  slots',
           ]
         : [
             'WASD / arrows  move      Shift  run',
@@ -186,7 +186,7 @@ function createTitleLayer({ world, session, state, uiScale = () => 1, isTouch = 
 
       ctx.font = `13px ui-monospace, ${mono}`;
       ctx.fillStyle = '#9c8f7d';
-      const subtitle = 'a Stardew Valley port · Canvas 2D, no dependencies';
+      const subtitle = 'tend the valley by day · survive it by night';
       // Ellipsize rather than clip: a phone width cannot carry the whole subtitle at 13 px.
       let sub = subtitle;
       if (ctx.measureText(sub).width > inner) {

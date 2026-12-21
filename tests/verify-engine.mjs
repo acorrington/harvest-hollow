@@ -1273,6 +1273,16 @@ check('the demo farm boots, renders and plays a whole day headlessly', () => {
     const card = engine._bufferSurfaces.get('ui').ctx.calls.fillText.map((call) => call[0]);
     assert.ok(card.some((text) => /HARVEST HOLLOW/.test(text)), 'the card never drew its own name');
     assert.ok(card.some((text) => /to begin/.test(text)), 'the card never said how to start');
+    // Q-183: the title subtitle is the game's own hook, never a reference to another title or a port.
+    assert.ok(
+      card.some((text) => /tend the valley by day/.test(String(text)) && /survive it by night/.test(String(text))),
+      'the title card must draw its own tagline',
+    );
+    assert.equal(
+      card.some((text) => /stardew|monogame|\bport\b/i.test(String(text))),
+      false,
+      'player-facing title text must not mention Stardew Valley, MonoGame or a port',
+    );
     assert.equal(
       card.includes('PAUSED'),
       false,

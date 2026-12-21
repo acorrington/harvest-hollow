@@ -1,6 +1,6 @@
 # Harvest Hollow
 
-**A cozy farming RPG that turns into a survival horror after dark — built as a zero-build, dependency-free HTML5 Canvas 2D port of Stardew Valley's MonoGame loop architecture.**
+**A cozy farming RPG that turns into a survival horror after dark. Tend the valley by day — keep the lights burning by night — in a zero-build, dependency-free HTML5 Canvas 2D game.**
 
 [**▶ Play the live build**](https://harvest-hollow.onrender.com/) · [MIT License](LICENSE)
 
@@ -12,13 +12,14 @@
 
 ## What it is
 
-By day it is a familiar farming sim: hoe soil, sow seeds, water, harvest, ship crops for
-gold, talk to the townsfolk, browse the shops, and work the mine.
+Harvest Hollow is a small valley town that keeps its lights on for a reason. By day it is a cozy
+farming life: hoe soil, sow seeds, water, harvest, ship crops for gold, talk to the townsfolk,
+browse the shops, and work the mine.
 
-When the light fails, the Hollow changes. A curfew fogs the map, monsters come out of the
+When the light fails, the valley changes. A curfew fogs the map, monsters come out of the
 treeline, and a lantern — or a lit Beacon — is the difference between safe ground and a bad
-night. The demo's goal is to relight **three Beacons** and clear the fallen highway tree to
-escape. Survive that, and the run opens into an endless mode.
+night. Relight **three old Beacons** and clear the fallen highway tree to open the road out.
+Survive that, and the run opens into an endless mode.
 
 Everything is plain ES modules with **no build step and no dependencies**: `index.html` serves
 the game straight from the repository.
@@ -57,7 +58,7 @@ ES modules need an HTTP origin, so `npm start` runs a 60-line static server
 
 ```bash
 npm test           # 1,188 headless checks across 28 verification suites
-npm run audit      # architecture + port-fidelity audit (152 files, 0 errors)
+npm run audit      # architecture audit (152 files, 0 errors)
 npm run assets     # regenerate the generated sprite sheets (skips hand-authored ones)
 ```
 
@@ -72,8 +73,8 @@ Three layers, with boundaries enforced by `npm run audit`:
 | [`games/harvest-hollow/`](games/harvest-hollow/) | Shell, rendering, HUD, DOM overlays, touch controls, audio manager | The only place game content and presentation live. |
 
 - `tests/` holds the headless verification suites; `npm test` runs all 28.
-- `docs/quirks.md` is the port's bug/quirks catalog: every deliberately preserved C# quirk
-  is numbered (`Q-###`), cited by source line, and pinned by a test.
+- `docs/quirks.md` is the design and engineering quirks catalog: every intentional quirk or
+  deliberate divergence is numbered (`Q-###`) and pinned by a test.
 - Type tests are answered **nominally** (rule 4): `feature.isHoeDirt`, `feature.isTree`,
   `character.isMonster` — never `instanceof` or duck-typing on game classes.
 
@@ -101,6 +102,8 @@ Three layers, with boundaries enforced by `npm run audit`:
 | Session Resilience | Mobile session resilience + Replay intro (`Q-179`): the AudioContext resumes after backgrounding/screen-lock (suspended or iOS interrupted, on next gesture/focus/visibility), the live run flushes into the sleep `'auto'` slot on `visibilitychange(hidden)` / `pagehide` (pure guard refuses title/fades/epilogue/downed/past-pass-out/un-established fresh runs), and the pause menu gains a `Replay intro` row that replays the storybook over the live run and returns straight to play |
 | Touch Ergonomics | Portrait touch ergonomics (`Q-180`): the right cluster is now a lantern ring + ONE smart context primary button (TALK / READ / INSPECT / HARVEST for prompts and ready crops; TILL / WATER / SOW / MINE / CHOP / SWING / USE for the held tool, hold-to-charge preserved; combat only steals a conversational prompt while the sword is in hand); the top row is MAP / II only (SAVE and CRAFT stay in the pause menu); touch portrait HUD panels use the compact 122-tall layout capped at 196 wide |
 | Smart Primary | Facing world interactables on the smart touch button (`Q-181`): chests read OPEN, doors ENTER, beds SLEEP, forage PICK, stations/beacons/props/mine ladders USE — ahead of the held tool and combat branches, so the porch chest opens even with a torch in hand (fixes the Q-180 regression) |
+| Character Art | Character art pass (`Q-182`): `farmer_walk.png` and `npc_walk.png` move to 16×32 cells (1 tile wide, 2 tiles tall) with a full four-direction walk cycle, shaded faces with 2×2 sparkle eyes, brows and cheeks, and distinct outfits — the farmer's wide-brim hat, blue shirt and denim overalls; Gideon's leather apron, rolled sleeves and full beard; Clara's green hat with a flower, long hair and cream apron dress; Vance's navy watch cap, long coat, brass buttons and scarf; Marge's dotted kerchief, orange dress and apron; the 16×16 `characters_npcs.png` fallback cells were repainted to match |
+| Rebrand | Player-facing text rebrand (`Q-183`): the title tagline now reads “tend the valley by day · survive it by night”, the touch legend matches the ACTION / LAMP / MAP / II controls, and the page metadata, package description, README and title screenshot no longer mention any other game or a port |
 | Stage C | Art pass (all slices): variable-cell sprite layout (`cellW`/`cellH` + per-cell `w`/`h`, `generated` flag); open-air ground baked from seamless sprite tiles with 4-bit path/soil/water autotile edges and animated water ripples (`ground_edges.png`, `water_anim.png`); 32x32 foliage trees + stump sprites; 4-direction farmer and townsfolk walk cycles + 4-frame monster loops (`farmer_walk.png`, `npc_walk.png`, `monster_anim.png`); interior/exterior building tiles + facade windows and 29 furniture/station/landmark prop sprites (`interiors.png`); distinct Moon-Bloom vs wildflower sprites and fence/log/bin sprites; visual-only, with per-tile procedural fallbacks |
 | Q-166 | Overworld tool verbs & scenery persistence: the axe fells scenery trees to stumps (wood/sap debris) and the pickaxe breaks scenery rocks (stone/coal debris); the fog-bound Crash Site Fallen Tree and closed firebreak refuse the axe until Beacon #3; chopped/damaged scenery persists in save format v8 (`locations.Overworld.scenery`, explicit v5→v6→v7→v8 migrations) |
 | M9 | The Hollow Wakes: Vance's diegetic road map & discovery (Tab / touch MAP) + signposts; a gameplay verb for each of the seven new interiors (Greenhouse beds, Old Mill recipes, Colony House hearth, Clinic cot, Church ledger, cabin cache & outpost bunk); Wick-Reed & Ember-Beet crops; lit-field growth bonus; Days 2–5 beacon leads; threat telegraphs, low-stamina warning, mine tiers & pacing invariants; townsfolk stops, commute walks and the 17:30 eve bell; save format v7 (`state.stations`) with a v6→v7 migration |
@@ -117,5 +120,5 @@ architecture audit on every push (see [`.github/workflows/ci.yml`](.github/workf
 
 ## License
 
-[MIT](LICENSE). Harvest Hollow is an original demo inspired by the architecture of *Stardew
-Valley* (ConcernedApe); it ships no game assets or code from it.
+[MIT](LICENSE). Harvest Hollow is an original game: its world, characters, writing, pixel art,
+generated sprite sheets and procedural audio are made for this project.
