@@ -75,7 +75,23 @@ function audioContextConstructor() {
  * @param {number} [spec.glideTo] where `freq` glides to by `t0 + dur`
  * @param {number} [spec.partial] an optional detuned overtone at `freq * partial` at half gain
  */
-function tone(ctx, master, { t0, freq, type = 'sine', dur, peak, glideTo, partial }) {
+/** Q-193: connect a voice node to its bus, through a StereoPanner when a pan offset is given. */
+function connectOut(ctx, node, dest, pan) {
+  if (Number.isFinite(pan) && pan !== 0 && typeof ctx.createStereoPanner === 'function') {
+    try {
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = Math.max(-1, Math.min(1, pan));
+      node.connect(panner);
+      panner.connect(dest);
+      return;
+    } catch {
+      // fall through to the centred connection
+    }
+  }
+  node.connect(dest);
+}
+
+function tone(ctx, master, { t0, freq, type = 'sine', dur, peak, glideTo, partial, pan = 0 }) {
   const osc = ctx.createOscillator();
   osc.type = type;
   osc.frequency.setValueAtTime(freq, t0);
@@ -85,7 +101,7 @@ function tone(ctx, master, { t0, freq, type = 'sine', dur, peak, glideTo, partia
   env.gain.linearRampToValueAtTime(peak, t0 + 0.005);
   env.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
   osc.connect(env);
-  env.connect(master);
+  connectOut(ctx, env, master, pan);
   osc.start(t0);
   osc.stop(t0 + dur + 0.02);
 
@@ -98,7 +114,7 @@ function tone(ctx, master, { t0, freq, type = 'sine', dur, peak, glideTo, partia
     overEnv.gain.linearRampToValueAtTime(peak * 0.4, t0 + 0.005);
     overEnv.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
     over.connect(overEnv);
-    overEnv.connect(master);
+    connectOut(ctx, overEnv, master, pan);
     over.start(t0);
     over.stop(t0 + dur + 0.02);
   }
@@ -119,7 +135,7 @@ function tone(ctx, master, { t0, freq, type = 'sine', dur, peak, glideTo, partia
  * @param {number} [spec.filterEnd] where `filterFreq` sweeps to by `t0 + dur`
  * @param {number} [spec.Q=1] the biquad Q
  */
-function noiseVoice(ctx, master, noise, { t0, dur, peak, filter = 'lowpass', filterFreq, filterEnd, Q = 1 }) {
+function noiseVoice(ctx, master, noise, { t0, dur, peak, filter = 'lowpass', filterFreq, filterEnd, Q = 1, pan = 0 }) {
   const src = ctx.createBufferSource();
   src.buffer = noise;
   src.loop = true;
@@ -134,7 +150,7 @@ function noiseVoice(ctx, master, noise, { t0, dur, peak, filter = 'lowpass', fil
   env.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
   src.connect(bq);
   bq.connect(env);
-  env.connect(master);
+  connectOut(ctx, env, master, pan);
   src.start(t0);
   src.stop(t0 + dur + 0.02);
 }
@@ -195,6 +211,8 @@ export function createAudioManager({ backend = null, onUnknownCue = null } = {})
   let noise = null;
   /** @type {object|null} the sustained cricket loop: { source, target } once first activated */
   let crickets = null;
+  /** @type {object|null} Q-193 ambience graph (wind/fog/diner/beacon beds; lazily built by setAmbience). */
+  let ambience = null;
   /** @type {object|null} Q-174 adaptive soundtrack graph (built lazily by setMusic). */
   let music = null;
 
@@ -352,6 +370,7 @@ export function createAudioManager({ backend = null, onUnknownCue = null } = {})
         threat: -1,
         duck: -1,
         birds: false,
+        dusk: false,
         stepClock: 0,
         step: 0,
         primed: false,
@@ -374,10 +393,12 @@ export function createAudioManager({ backend = null, onUnknownCue = null } = {})
       const threatRaw = Number.isFinite(state.threat) ? Math.max(0, Math.min(1, state.threat)) : 0;
       const duckRaw = Number.isFinite(state.moodDuck) ? Math.max(0, Math.min(1, state.moodDuck)) : 1;
       const birds = state.birds === true;
+      // Q-193: dusk swaps the day phrase for the lower dusk variation (amber hour 16:00–19:30).
+      const dusk = state.dusk === true;
       // Quantize so continuous movement only re-ramps at audible steps (Q-174 guardrail).
       const threat = Math.round(threatRaw * 20) / 20;
       const duck = Math.round(duckRaw * 50) / 50;
-      if (m.primed && m.mood === mood && m.birds === birds &&
+      if (m.primed && m.mood === mood && m.birds === birds && m.dusk === dusk &&
         Math.abs(m.threat - threat) < 0.001 && Math.abs(m.duck - duck) < 0.001) return;
       const t = ctx.currentTime;
       const moodChanged = !m.primed || m.mood !== mood;
@@ -387,6 +408,7 @@ export function createAudioManager({ backend = null, onUnknownCue = null } = {})
       m.threat = threat;
       m.duck = duck;
       m.birds = birds;
+      m.dusk = dusk;
       if (moodChanged) {
         for (const name of ['day', 'night', 'mine']) {
           const bus = m.buses[name].gain;
@@ -428,7 +450,10 @@ export function createAudioManager({ backend = null, onUnknownCue = null } = {})
       if (m.stepClock + 1e-9 < MUSIC_STEP_SECONDS) return;
       m.stepClock = Math.max(0, m.stepClock - MUSIC_STEP_SECONDS);
       const step = m.step++;
-      const pattern = MUSIC_MELODIES[m.mood] ?? MUSIC_MELODIES.day;
+      const dayDusk = m.mood === 'day' && m.dusk === true;
+      const pattern = dayDusk
+        ? MUSIC_MELODIES.dusk
+        : (MUSIC_MELODIES[m.mood] ?? MUSIC_MELODIES.day);
       const slot = step % pattern.length;
       const freq = pattern[slot];
       const t0 = ctx.currentTime + 0.01;
@@ -436,17 +461,17 @@ export function createAudioManager({ backend = null, onUnknownCue = null } = {})
         tone(ctx, m.buses[m.mood], {
           t0,
           freq,
-          type: m.mood === 'day' ? 'triangle' : 'sine',
-          dur: m.mood === 'mine' ? 1.4 : 0.8,
-          peak: MUSIC_NOTE_PEAK * (m.mood === 'day' ? 1 : 0.9),
+          type: m.mood === 'day' ? (dayDusk ? 'sine' : 'triangle') : 'sine',
+          dur: m.mood === 'mine' ? 1.4 : (dayDusk ? 1.0 : 0.8),
+          peak: MUSIC_NOTE_PEAK * (m.mood === 'day' ? (dayDusk ? 0.85 : 1) : 0.9),
         });
       }
       if (m.mood === 'day') {
         // Q-177: soft short bass notes under the phrase (no continuous pad); the back half of the
         // 32-step day loop is real silence, filled only by occasional bird chirps when outdoors
         // and nothing dangerous is near.
-        if (slot === 0) tone(ctx, m.buses.day, { t0, freq: 130.81, type: 'sine', dur: 1.2, peak: 0.055 });
-        if (slot === 6) tone(ctx, m.buses.day, { t0, freq: 196.0, type: 'sine', dur: 1.0, peak: 0.042 });
+        if (slot === 0) tone(ctx, m.buses.day, { t0, freq: dayDusk ? 98.0 : 130.81, type: 'sine', dur: 1.2, peak: dayDusk ? 0.05 : 0.055 });
+        if (slot === 6) tone(ctx, m.buses.day, { t0, freq: dayDusk ? 146.83 : 196.0, type: 'sine', dur: 1.0, peak: dayDusk ? 0.038 : 0.042 });
         const chirpAt = slot === 14 ? 0 : slot === 19 ? 1 : slot === 24 ? 2 : slot === 28 ? 1 : -1;
         if (m.birds && m.threat < 0.35 && chirpAt >= 0) {
           birdChirp(ctx, m.buses.day, noise, t0, chirpAt + Math.floor(step / pattern.length));
@@ -457,6 +482,120 @@ export function createAudioManager({ backend = null, onUnknownCue = null } = {})
         tone(ctx, m.buses.threat, { t0, freq: 64, type: 'sine', dur: 0.18, peak, glideTo: 42 });
         tone(ctx, m.buses.threat, { t0: t0 + 0.17, freq: 56, type: 'sine', dur: 0.2, peak: peak * 0.75, glideTo: 38 });
       }
+    },
+
+    /**
+     * Q-193: build the ambience bed graph lazily on the first setAmbience after unlock. Separate
+     * from the music buses so the Q-174/Q-177 oscillator/gain counts stay untouched. Four beds:
+     * wind (looping band-passed noise), fog (looping low-passed noise), diner (warm 60/110/220 Hz
+     * hum), beacon (a chime-only bus ticked by tickAmbience).
+     */
+    _ensureAmbience() {
+      if (ambience) return ambience;
+      if (!ctx || !master) return null;
+      const mkGain = () => {
+        const g = ctx.createGain();
+        g.gain.value = 0.0001;
+        g.connect(master);
+        return g;
+      };
+      const windGain = mkGain();
+      const fogGain = mkGain();
+      const dinerGain = mkGain();
+      const beaconGain = mkGain();
+      const sources = [];
+      const noiseLoop = (dest, type, freq, Q) => {
+        const src = ctx.createBufferSource();
+        src.buffer = noise;
+        src.loop = true;
+        const bq = ctx.createBiquadFilter();
+        bq.type = type;
+        bq.frequency.value = freq;
+        if (bq.Q != null) bq.Q.value = Q;
+        src.connect(bq);
+        bq.connect(dest);
+        src.start();
+        sources.push(src);
+      };
+      noiseLoop(windGain, 'bandpass', 520, 0.55);
+      noiseLoop(fogGain, 'lowpass', 190, 0.7);
+      const hum = (dest, freq, peak) => {
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        const env = ctx.createGain();
+        env.gain.value = peak;
+        osc.connect(env);
+        env.connect(dest);
+        osc.start();
+        sources.push(osc);
+      };
+      hum(dinerGain, 60, 0.5);
+      hum(dinerGain, 110, 0.28);
+      hum(dinerGain, 220, 0.12);
+      ambience = {
+        buses: { wind: windGain, fog: fogGain, diner: dinerGain, beacon: beaconGain },
+        sources,
+        levels: { wind: -1, fog: -1, diner: -1, beacon: -1 },
+        chimeClock: 0,
+        chimeStep: 0,
+        primed: false,
+      };
+      return ambience;
+    },
+
+    /**
+     * Q-193: steer the ambience beds (0..1 each, quantized to 0.05 so continuous motion does not
+     * re-ramp every frame). Called by the shell from the pure `ambienceAt(...)` answer.
+     * @param {{ wind?: number, fog?: number, diner?: number, beacon?: number }} state
+     */
+    setAmbience(state = {}) {
+      if (manager.silent || !ctx || !master) return;
+      const a = manager._ensureAmbience();
+      if (!a) return;
+      const q = (v) => Math.round(Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0)) * 20) / 20;
+      const wind = q(state.wind);
+      const fog = q(state.fog);
+      const diner = q(state.diner);
+      const beacon = q(state.beacon);
+      if (a.primed && a.levels.wind === wind && a.levels.fog === fog
+        && a.levels.diner === diner && a.levels.beacon === beacon) return;
+      const t = ctx.currentTime;
+      const ramp = (name, level, scale) => {
+        const g = a.buses[name].gain;
+        g.cancelScheduledValues?.(t);
+        g.setValueAtTime(g.value ?? 0.0001, t);
+        g.linearRampToValueAtTime(Math.max(0.0001, level * scale), t + 0.35);
+        a.levels[name] = level;
+      };
+      ramp('wind', wind, 0.115);
+      ramp('fog', fog, 0.09);
+      ramp('diner', diner, 0.065);
+      ramp('beacon', beacon, 0.16);
+      a.primed = true;
+    },
+
+    /**
+     * Q-193: advance the Beacon music-box timer — a soft high chime every ~1.7 s while the farmer
+     * is near lit Beacon light (the pure beaconChimeLevel controls the gain).
+     * @param {number} dt seconds
+     */
+    tickAmbience(dt) {
+      if (manager.silent || !ctx || !master) return;
+      const a = ambience;
+      if (!a || !a.primed || !(a.levels.beacon > 0.05)) return;
+      const delta = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.5) : 0;
+      if (!(delta > 0)) return;
+      a.chimeClock += delta;
+      if (a.chimeClock < 1.7) return;
+      a.chimeClock = 0;
+      const notes = [659.25, 783.99, 987.77, 880.0, 1046.5];
+      const freq = notes[a.chimeStep++ % notes.length];
+      // M15 review fix: the beacon bus gain already carries the 0.16 * level scale — keep the
+      // voice peak constant so outdoor chimes (~level 0.2) are not double-attenuated to silence.
+      tone(ctx, a.buses.beacon, {
+        t0: ctx.currentTime + 0.01, freq, type: 'sine', dur: 1.25, peak: 0.16, partial: 2.0,
+      });
     },
 
     /**
@@ -473,6 +612,8 @@ export function createAudioManager({ backend = null, onUnknownCue = null } = {})
       }
       if (manager.silent || !ctx || !master) return;
       const volume = Number.isFinite(options?.volume) ? Math.max(0, Math.min(1.5, options.volume)) : 1;
+      // Q-193: optional stereo pan (-1 left .. +1 right) for directional cues (Wailer scream).
+      const pan = Number.isFinite(options?.pan) ? Math.max(-1, Math.min(1, options.pan)) : 0;
       const t0 = ctx.currentTime + 0.005;
       switch (name) {
         // 6:00 PM: three slow bronze tolls — a low fundamental with a bronze partial, long decay.
@@ -527,27 +668,28 @@ export function createAudioManager({ backend = null, onUnknownCue = null } = {})
           noiseVoice(ctx, master, noise, { t0, dur: 0.6, peak: 0.18, filter: 'bandpass', filterFreq: 380, filterEnd: 900, Q: 1.4 });
           return;
         }
-        // Q-172: The Wailer's distant night scream — a rising moan cracking into a sawtooth shriek.
+        // Q-172/Q-193: The Wailer's distant night scream — directional pan (left/right of the
+        // farmer), rising moan cracking into a sawtooth shriek.
         case 'wailerScream': {
-          tone(ctx, master, { t0, freq: 96, type: 'sawtooth', dur: 0.9, peak: 0.08 * volume, glideTo: 150 });
-          tone(ctx, master, { t0: t0 + 0.35, freq: 190, type: 'sawtooth', dur: 1.15, peak: 0.15 * volume, glideTo: 720, partial: 1.5 });
-          tone(ctx, master, { t0: t0 + 1.0, freq: 640, type: 'sawtooth', dur: 0.8, peak: 0.1 * volume, glideTo: 260 });
-          noiseVoice(ctx, master, noise, { t0: t0 + 0.2, dur: 1.5, peak: 0.09 * volume, filter: 'bandpass', filterFreq: 520, filterEnd: 2300, Q: 2.5 });
+          tone(ctx, master, { t0, freq: 96, type: 'sawtooth', dur: 0.9, peak: 0.08 * volume, glideTo: 150, pan });
+          tone(ctx, master, { t0: t0 + 0.35, freq: 190, type: 'sawtooth', dur: 1.15, peak: 0.15 * volume, glideTo: 720, partial: 1.5, pan });
+          tone(ctx, master, { t0: t0 + 1.0, freq: 640, type: 'sawtooth', dur: 0.8, peak: 0.1 * volume, glideTo: 260, pan });
+          noiseVoice(ctx, master, noise, { t0: t0 + 0.2, dur: 1.5, peak: 0.09 * volume, filter: 'bandpass', filterFreq: 520, filterEnd: 2300, Q: 2.5, pan });
           return;
         }
         // Q-172: the 1.3 s wail wind-up — two inharmonic saws climbing with rising air noise.
         case 'wailerWindup': {
-          tone(ctx, master, { t0, freq: 220, type: 'sawtooth', dur: 1.25, peak: 0.2 * volume, glideTo: 980 });
-          tone(ctx, master, { t0, freq: 331, type: 'sawtooth', dur: 1.25, peak: 0.12 * volume, glideTo: 1460 });
-          noiseVoice(ctx, master, noise, { t0, dur: 1.2, peak: 0.12 * volume, filter: 'bandpass', filterFreq: 700, filterEnd: 3000, Q: 4 });
+          tone(ctx, master, { t0, freq: 220, type: 'sawtooth', dur: 1.25, peak: 0.2 * volume, glideTo: 980, pan });
+          tone(ctx, master, { t0, freq: 331, type: 'sawtooth', dur: 1.25, peak: 0.12 * volume, glideTo: 1460, pan });
+          noiseVoice(ctx, master, noise, { t0, dur: 1.2, peak: 0.12 * volume, filter: 'bandpass', filterFreq: 700, filterEnd: 3000, Q: 4, pan });
           return;
         }
         // Q-172: the scream burst — harsh descending screech, a square shard and a sub drop.
         case 'wailerBurst': {
-          tone(ctx, master, { t0, freq: 1100, type: 'sawtooth', dur: 0.55, peak: 0.26 * volume, glideTo: 170, partial: 1.5 });
-          tone(ctx, master, { t0, freq: 1090, type: 'square', dur: 0.5, peak: 0.09 * volume, glideTo: 180 });
-          noiseVoice(ctx, master, noise, { t0, dur: 0.5, peak: 0.15 * volume, filter: 'highpass', filterFreq: 1400, filterEnd: 380 });
-          tone(ctx, master, { t0: t0 + 0.05, freq: 90, type: 'sine', dur: 0.5, peak: 0.24 * volume, glideTo: 32 });
+          tone(ctx, master, { t0, freq: 1100, type: 'sawtooth', dur: 0.55, peak: 0.26 * volume, glideTo: 170, partial: 1.5, pan });
+          tone(ctx, master, { t0, freq: 1090, type: 'square', dur: 0.5, peak: 0.09 * volume, glideTo: 180, pan });
+          noiseVoice(ctx, master, noise, { t0, dur: 0.5, peak: 0.15 * volume, filter: 'highpass', filterFreq: 1400, filterEnd: 380, pan });
+          tone(ctx, master, { t0: t0 + 0.05, freq: 90, type: 'sine', dur: 0.5, peak: 0.24 * volume, glideTo: 32, pan });
           return;
         }
         // Q-192: the Night-1 watcher's dry whisper — a short band-passed breath with a thin tone.
@@ -560,6 +702,23 @@ export function createAudioManager({ backend = null, onUnknownCue = null } = {})
         case 'thunder': {
           noiseVoice(ctx, master, noise, { t0, dur: 1.6, peak: 0.2 * volume, filter: 'lowpass', filterFreq: 420, filterEnd: 90 });
           tone(ctx, master, { t0: t0 + 0.06, freq: 64, type: 'sine', dur: 1.4, peak: 0.26 * volume, glideTo: 32 });
+          return;
+        }
+        // Q-193: distant bell echo — three soft, spaced re-tolls after the bronze bell.
+        case 'bellEcho': {
+          const echoes = [[0.95, 0.15], [1.9, 0.09], [2.85, 0.055]];
+          for (const [delay, peak] of echoes) {
+            tone(ctx, master, { t0: t0 + delay, freq: 196, type: 'sine', dur: 2.4, peak: peak * volume, partial: 2.76 });
+            noiseVoice(ctx, master, noise, { t0: t0 + delay, dur: 1.8, peak: 0.035 * volume, filter: 'lowpass', filterFreq: 420 });
+          }
+          return;
+        }
+        // Q-193: Beacon music-box chime — a bright four-note arpeggio with a bell-like partial.
+        case 'beaconChime': {
+          const notes = [[0, 523.25], [0.12, 659.25], [0.24, 783.99], [0.4, 1046.5]];
+          for (const [offset, freq] of notes) {
+            tone(ctx, master, { t0: t0 + offset, freq, type: 'sine', dur: 1.5, peak: 0.13 * volume, partial: 2.0 });
+          }
           return;
         }
         // Unreachable: ONE_SHOT_CUES guards the switch.
@@ -640,6 +799,14 @@ export function createAudioManager({ backend = null, onUnknownCue = null } = {})
           } catch { /* an already-stopped source is fine */ }
         }
         music = null;
+      }
+      if (ambience && ctx) {
+        for (const source of ambience.sources) {
+          try {
+            source.stop();
+          } catch { /* an already-stopped source is fine */ }
+        }
+        ambience = null;
       }
       if (ctx && typeof ctx.close === 'function') ctx.close();
       ctx = null;

@@ -80,6 +80,8 @@ export const AUDIO_CUES = Object.freeze([
   'wailerBurst', // Q-172: the scream burst release
   'watcherWhisper', // Q-192: Night-1 rail watcher whisper/flinch
   'thunder', // Q-192: Storm Night lightning roll
+  'bellEcho', // Q-193: distant echo of the curfew / eve bell
+  'beaconChime', // Q-193: music-box arpeggio when a Beacon relights
 ]);
 
 // ---------------------------------------------------------------------------
@@ -120,6 +122,12 @@ export const MUSIC_MELODIES = Object.freeze({
   // continuous drone note underneath.
   day: Object.freeze([
     261.63, null, 329.63, 392.0, 440.0, null, 392.0, 329.63, 293.66, 349.23, 392.0, null,
+    null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+  ]),
+  // Q-193: the dusk variation of the day track — a lower, softer 12-step phrase in the same
+  // 32-step shape (the day track runs 16:00–19:30 amber/dusk and swaps to this melody).
+  dusk: Object.freeze([
+    196.0, null, 261.63, 293.66, 329.63, null, 293.66, 261.63, 233.08, 261.63, 293.66, null,
     null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
   ]),
   night: Object.freeze([

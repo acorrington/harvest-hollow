@@ -209,7 +209,7 @@ check('Section 1: the cue vocabulary is frozen, complete, and carries no ambient
     'curfewBell', 'torchSnuff', 'torchBurnout',
     'till', 'chop', 'clink', 'slash', 'pickup', 'doorCreak', 'warpWhoosh',
     'wailerScream', 'wailerWindup', 'wailerBurst',
-    'watcherWhisper', 'thunder',
+    'watcherWhisper', 'thunder', 'bellEcho', 'beaconChime',
   ];
   assert.deepEqual([...AUDIO_CUES].sort(), [...expected].sort());
   // The cricket loop is a sustained STATE (cricketAmbient), never a one-shot cue name.

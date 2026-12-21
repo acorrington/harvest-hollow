@@ -3748,6 +3748,66 @@ check('Q-191/Q-192 Field Guide headless null + Signature Nights shell beats: Sto
   }
 });
 
+check('M15 Atmosphere & Showcase: Photo Mode overlay is headless-safe null, postcard caption reads the live save, atmosphere layer + first-time tip system are wired', () => {
+  const canvas = makeCanvas({ parentWidth: 2560, parentHeight: 1440 });
+  const savedGetElementById = doc.getElementById;
+  const savedDocumentElement = doc.documentElement;
+  doc.getElementById = (id) => (id === 'game' ? canvas : null);
+  doc.documentElement = { setAttribute() {}, dataset: {} };
+  try {
+    const game = mainModule.startGame({ canvas });
+    const engine = game.engine;
+    const { session } = game;
+    engine.stop();
+    own(engine);
+    engine.start();
+    keys.down('Enter');
+    keys.up('Enter');
+    drive(engine, 2);
+    // Photo Mode needs document.body -> null overlay + safe no-ops headless.
+    assert.equal(game.photoOverlay, null, 'PhotoOverlay is DOM-safe null headless');
+    assert.equal(game.openPhotoMode(), false, 'openPhotoMode is a safe no-op headless');
+    assert.equal(game.togglePhotoMode(), false, 'togglePhotoMode is a safe no-op headless');
+    const postcard = game.readPostcard();
+    assert.equal(postcard.title, 'HARVEST HOLLOW');
+    assert.ok(postcard.line.includes('Autumn 1') && /(AM|PM)/.test(postcard.line), `postcard caption from live save: ${postcard.line}`);
+    assert.ok(postcard.filename.startsWith('harvest-hollow-postcard-') && postcard.filename.endsWith('.png'));
+    // The atmosphere UI layer (order 22) is registered alongside the signature layer.
+    const layers = engine.drawLayers ?? [];
+    const atmosphereLayer = layers.find((l) => l.id === 'atmosphere');
+    assert.ok(atmosphereLayer != null, 'atmosphere draw layer registered');
+    assert.equal(atmosphereLayer.order, 22);
+    assert.equal(atmosphereLayer.target, 'ui');
+    // Contextual first-time tip: Night 2 outdoor nightfall shows the nightfall tip once.
+    session.state.progression.day1IntroDone = true;
+    session.state.daysPlayed = 2;
+    game.world.clock = 1200;
+    game.state.audioPrevMinute = 1200;
+    game.state.phase = 'night';
+    game.state.tipsSeen = {};
+    game.state.tipTimerMs = 1000;
+    game.state.tipCooldownMs = 0;
+    game.state.toastLife = 0;
+    game.state.firstCryDoneDay = 2; // don't let the Night-2 first-cry toast mask the tip check
+    drive(engine, 1);
+    assert.equal(game.state.tipsSeen.nightfall, true,
+      `nightfall first-time tip fired once (screen=${game.state.screen}, outdoors=${session.activeLocation?.isOutdoors}, key=${session.activeLocationKey}, clock=${game.world.clock}, phase=${game.state.phase}, sleeping=${game.state.sleeping}, toastLife=${game.state.toastLife}, toast=${game.state.toast})`);
+    // M15 review fix: first-time tip memory persists across a day rollover (once per session,
+    // not daily spam) — KeyT runs the debug sleep rollover through its fade callback.
+    keys.down('KeyT');
+    keys.up('KeyT');
+    drive(engine, 90);
+    assert.equal(game.state.screen, 'playing', 'KeyT rollover lands back in play');
+    assert.equal(game.state.tipsSeen.nightfall, true, 'tipsSeen survives dawn / day rollover');
+    // Clear on title (runtime-only memory).
+    game.showTitle();
+    assert.deepEqual(game.state.tipsSeen, {}, 'showTitle clears the first-time tip memory');
+  } finally {
+    doc.getElementById = savedGetElementById;
+    doc.documentElement = savedDocumentElement;
+  }
+});
+
 check('Q-186 living town: townsfolk stroll their afternoon errand loops instead of standing frozen at their posts', () => {
   const canvas = makeCanvas({ parentWidth: 2560, parentHeight: 1440 });
   const savedGetElementById = doc.getElementById;

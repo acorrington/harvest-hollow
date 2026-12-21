@@ -124,15 +124,16 @@ function createTitleLayer({ world, session, state, uiScale = () => 1, isTouch = 
       // touch lines name the strip's own controls instead of keys a thumb does not have.
       const legend = touch
         ? [
-            'left stick  move  (push far to run)',
-            'ACTION  talk/open/till   ·   LAMP  light / oil',
-            'MAP  road map   ·   II  pause   ·   strip  slots',
+            'left stick  move (push far to run)  ·  double-tap  dodge',
+            'ACTION  talk/open/till/swing   ·   LAMP  light / oil',
+            'MAP  road map  ·  II  pause  ·  strip  slots',
+            'Pause: Field Guide · Field Notes · Photo Mode',
           ]
         : [
-            'WASD / arrows  move      Shift  run',
-            'Space, E  tool   C  craft   1-6  hotbar   B  forge',
-            'Esc  pause   T  sleep   N  field notes   F5/F6  save & load',
-            'X  enter the mine   M  farm/mine   Tab  road map   F4  boxes',
+            'WASD / arrows  move      Shift  run      Q  dodge',
+            'Space, E  tool/swing   C  craft   1-6  hotbar   B  forge',
+            'Esc  pause   T  sleep   N  notes   L  guide   K  photo   F5/F6  save',
+            'X  enter the mine   M  farm/mine   Tab  road map   Z  lantern-bash',
           ];
 
       const mono = '"Cascadia Mono", Consolas, monospace';

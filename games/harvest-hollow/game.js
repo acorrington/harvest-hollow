@@ -137,6 +137,13 @@ import {
 } from '../../js/monsters/signatureNights.js';
 import { createSignatureNightLayer } from './render/SignatureNightLayer.js';
 import { DeepDweller } from '../../js/characters/DeepDweller.js';
+// M15 (Atmosphere & Showcase, Q-193): pure ambience/weather/caption/first-time-tip rules, the
+// world-transition atmosphere draw layer and the Photo Mode / postcard card.
+import {
+  ambienceAt, isDuskDayAt, wailerScreamPan, postcardCaption, firstTimeTipFor,
+} from '../../js/atmosphere/atmosphere.js';
+import { createAtmosphereLayer } from './render/AtmosphereLayer.js';
+import { createPhotoOverlay } from './render/PhotoOverlay.js';
 // Milestone 4 (Chunk 5): the Cozy Fail State resolver — one headless `resolveCozyFail` both fail
 // triggers route through (0 HP and the 2:00 AM pass-out). It applies the penalty and the rescue
 // heal; the wake (porch warp, 50/100 stamina) is the shell's `beginSleep`, fed `wakeStamina`.
@@ -576,6 +583,13 @@ export function registerGame(engine, options = {}) {
     state.guardianHintCd = 0;
   }
 
+  /** M15 (Q-193): clear the runtime-only first-time-tip memory / timers. */
+  function resetAtmosphereState() {
+    state.tipsSeen = {};
+    state.tipTimerMs = 0;
+    state.tipCooldownMs = 0;
+  }
+
   /**
    * Parks every townsfolk actor at the tile its routine says it belongs at this minute: `work`
    * (morning), `errand` (midday, the Crossroads) or `indoor` (evening, behind the locked door).
@@ -912,6 +926,7 @@ export function registerGame(engine, options = {}) {
       beaconVisionOverlay?.close();
       fieldNotesOverlay?.close();
       fieldGuideOverlay?.close();
+      photoOverlay?.close();
       state.beaconAfterglow = null;
       // M12 (Q-189): the runtime town-life markers never survive a load.
       state.wailerLastNight = false;
@@ -921,6 +936,7 @@ export function registerGame(engine, options = {}) {
       resetCombatFeel();
       // M13 (Q-192): signature-night / pressure-room transients reset on load.
       resetSignatureNights();
+      resetAtmosphereState();
       // M11 review fix: the runtime-only Long Watch marker never survives a load.
       if (session.state.progression != null) delete session.state.progression.ending;
       // Milestone 5: the zone topology rebuilds IN PLACE off the RESTORED beacon bag — the
@@ -1148,6 +1164,10 @@ export function registerGame(engine, options = {}) {
     relicClaimed: false,
     relicWarned: false,
     guardianHintCd: 0,
+    // M15 (Q-193): contextual first-time tips (runtime-only, once per session) + cooldown/timer.
+    tipsSeen: {},
+    tipTimerMs: 0,
+    tipCooldownMs: 0,
   };
   /** @type {ReturnType<typeof setTimeout>|null} the real-time hitstop resume timer */
   let hitstopTimer = null;
@@ -1616,6 +1636,7 @@ export function registerGame(engine, options = {}) {
     beaconVisionOverlay?.close();
     fieldNotesOverlay?.close();
     fieldGuideOverlay?.close();
+    photoOverlay?.close();
     state.beaconAfterglow = null;
     // M12 (Q-189): the runtime town-life markers clear on a return to title too.
     state.wailerLastNight = false;
@@ -1625,6 +1646,9 @@ export function registerGame(engine, options = {}) {
     resetCombatFeel();
     // M13 (Q-192): signature-night / pressure-room transients clear on the title return too.
     resetSignatureNights();
+    resetAtmosphereState();
+    // M15 review nit: quiet the ambience beds on the title return.
+    audio.setAmbience({ wind: 0, fog: 0, diner: 0, beacon: 0 });
     // Milestone 6: the DOM pause menu closes like the rest — its `close()` is the
     // idempotent no-op if it was never up — and the touch strip hides with the card:
     // it owns the play screen, and the title owns this one.
@@ -1976,6 +2000,45 @@ export function registerGame(engine, options = {}) {
   const fieldNotesOverlay = createFieldNotesOverlay({ engine, readNotes: readFieldNotes });
   // Q-191: the Field Guide monster codex (DOM-safe null headless; pauses under 'guide').
   const fieldGuideOverlay = createFieldGuideOverlay({ engine });
+  // Q-193: Photo Mode / postcard card (snapshot of the live canvas + caption; pauses under 'photo').
+  const readPostcard = () => postcardCaption({
+    season: SEASON_DISPLAY[world.season] ?? cap(world.season ?? 'fall'),
+    day: world.day,
+    minute: world.clock,
+    location: session.activeLocationKey === OVERWORLD_KEY
+      ? 'The Valley'
+      : (session.activeLocation?.name ?? 'The Valley'),
+  });
+  const photoOverlay = createPhotoOverlay({
+    engine,
+    readCaption: readPostcard,
+    capture: () => (typeof engine.canvas?.toDataURL === 'function' ? engine.canvas.toDataURL('image/png') : null),
+  });
+
+  /** Q-193: open Photo Mode from the pause menu (card first, then close pause). */
+  function openPhotoMode() {
+    if (photoOverlay == null) return false;
+    if (photoOverlay.isOpen()) {
+      photoOverlay.close();
+      return true;
+    }
+    if (!canOpenCodexCard()) return false;
+    photoOverlay.open();
+    pauseOverlay?.close();
+    touchControls?.setEnabled(false);
+    return true;
+  }
+
+  /** Q-193: K hotkey toggle from live play; refuses over pause, sleep, fade or another modal. */
+  function togglePhotoMode() {
+    if (photoOverlay == null) return false;
+    if (photoOverlay.isOpen()) {
+      photoOverlay.close();
+      return true;
+    }
+    if (!canOpenCodexCard() || engine.paused) return false;
+    return openPhotoMode();
+  }
 
   /** Q-191: is a live-play guard satisfied for opening a codex/journal card? */
   function canOpenCodexCard() {
@@ -2434,6 +2497,7 @@ export function registerGame(engine, options = {}) {
     onCraftTorch: () => craftTorch(),
     onMuteToggle: () => toggleMute(),
     onReplayIntro: () => replayIntro(),
+    onPhotoMode: () => openPhotoMode(),
     onFieldGuide: () => openFieldGuide(),
     onFieldNotes: () => openFieldNotes(),
     onTitle: () => showTitle(),
@@ -3111,16 +3175,21 @@ export function registerGame(engine, options = {}) {
     } else if (event.type === 'wispLunged') {
       particles.burst(cx, cy, COLORS.wispGlow, 10, 40);
     } else if (event.type === 'wailerScream') {
-      // Q-172: the ambient night scream, attenuated by how far the Wailer is from the farmer.
+      // Q-172/Q-193: the ambient night scream, attenuated by distance and panned left/right
+      // relative to the farmer (directional audio cue).
       const m = event.monster;
       const dist = m ? Math.hypot(m.tilePoint.x - player.tilePoint.x, m.tilePoint.y - player.tilePoint.y) : 12;
-      audio.cue('wailerScream', { volume: Math.max(0.25, Math.min(1, 1.2 - dist / 26)) });
+      const pan = m ? wailerScreamPan({ dxTiles: m.tilePoint.x - player.tilePoint.x }) : 0;
+      audio.cue('wailerScream', { volume: Math.max(0.25, Math.min(1, 1.2 - dist / 26)), pan });
     } else if (event.type === 'wailerWindup') {
-      audio.cue('wailerWindup');
+      const m = event.monster;
+      const pan = m ? wailerScreamPan({ dxTiles: m.tilePoint.x - player.tilePoint.x }) : 0;
+      audio.cue('wailerWindup', { pan });
       camera.shake = Math.max(camera.shake ?? 0, 0.6);
       particles.burst(cx, cy, COLORS.wailerMaw, 8, 26);
     } else if (event.type === 'wailerWailed') {
-      audio.cue('wailerBurst');
+      const panW = event.monster ? wailerScreamPan({ dxTiles: event.monster.tilePoint.x - player.tilePoint.x }) : 0;
+      audio.cue('wailerBurst', { pan: panW });
       camera.shake = Math.max(camera.shake ?? 0, 1.2);
       particles.burst(cx, cy, COLORS.wailerBody, 18, 60);
       const key = session.activeLocationKey;
@@ -3187,6 +3256,12 @@ export function registerGame(engine, options = {}) {
         // Q-191: L toggles the Field Guide monster codex from live play (pause menu row too).
         event.preventDefault?.();
         toggleFieldGuide();
+        return true;
+      }
+      case 'KeyK': {
+        // Q-193: K opens Photo Mode / the postcard card from live play (pause menu row too).
+        event.preventDefault?.();
+        togglePhotoMode();
         return true;
       }
       case 'Escape':
@@ -3405,6 +3480,7 @@ export function registerGame(engine, options = {}) {
         resetCombatFeel();
         // M13 (Q-192): signature-night / pressure-room transients clear on the fresh run.
         resetSignatureNights();
+        resetAtmosphereState();
         // Milestone 5: the Beacons go dark again and the Day-1 story bag rolls back to beat 0 —
         // both IN PLACE, so the bag identities the closures and the serializer hold survive the
         // reset. The fresh `foragedToday` empties with the rest (commands.js's ADVANCE_DAY clears
@@ -3683,6 +3759,7 @@ export function registerGame(engine, options = {}) {
         state.audioPrevMinute = minute;
         if (bell.rung) {
           audio.cue('curfewBell');
+          audio.cue('bellEcho'); // Q-193: distant echo of the curfew bell
           ringBellRipple(); // M14 (Q-190): visible bell ripple for muted phones
         }
         // M12 (Q-189): the daily town rituals — Morning Market (7:30-8:30), Diner Lunch Rush
@@ -3700,6 +3777,7 @@ export function registerGame(engine, options = {}) {
         // [1050, 1080), arriving indoors exactly as the 18:00 curfew locks the doors.
         if (curfewEveEdge({ prevMinute, minute })) {
           audio.cue('curfewBell');
+          audio.cue('bellEcho'); // Q-193: distant eve-bell echo
           ringBellRipple(); // M14 (Q-190): the 5:30 eve bell gets the same visual ripple
           // M10/M13: Fog-Wall and Storm Nights get an early warning at the eve bell.
           if (isStormNightNow()) {
@@ -3726,13 +3804,17 @@ export function registerGame(engine, options = {}) {
         if (wailerRule.spawn) spawnMidnightWailer(loc, session.state.night, key);
         // Q-174: adaptive soundtrack — day / night / mine mood plus the monster-proximity threat layer.
         const nearest = nearestLiveMonster(loc);
-        audio.setMusic(soundtrackAt({
-          minute,
-          isOutdoors: loc.isOutdoors === true && !isMineLoc,
-          isMine: isMineLoc,
-          nearestMonsterTiles: nearest?.tiles ?? null,
-          nearestMonsterArchetype: nearest?.archetype ?? null,
-        }));
+        audio.setMusic({
+          ...soundtrackAt({
+            minute,
+            isOutdoors: loc.isOutdoors === true && !isMineLoc,
+            isMine: isMineLoc,
+            nearestMonsterTiles: nearest?.tiles ?? null,
+            nearestMonsterArchetype: nearest?.archetype ?? null,
+          }),
+          // Q-193: dusk variation of the day track during the outdoor amber/dusk window.
+          dusk: isDuskDayAt({ minute, isOutdoors: loc.isOutdoors === true && !isMineLoc, isMine: isMineLoc }),
+        });
         audio.tickMusic(dt);
         // Milestone 3: the townsfolk re-park off the fresh clock — four actors, four `routineAt`
         // lookups, no per-frame work worth skipping. The sleep path returns above and re-parks in
@@ -4517,6 +4599,70 @@ export function registerGame(engine, options = {}) {
 
   engine.addSystem(
     {
+      id: 'atmosphere',
+      /**
+       * M15 (Q-193): ambience-bed steering (wind/fog/diner/beacon from pure `ambienceAt`) and the
+       * contextual first-time tips (pure `firstTimeTipFor`, once per session, 5 s cooldown, only
+       * when no important toast is currently on screen).
+       */
+      update(dt) {
+        const loc = session.activeLocation ?? world;
+        const key = session.activeLocationKey ?? '';
+        const isMine = key === 'Mine' || /^UndergroundMine\d+$/.test(key);
+        const isOutdoors = loc.isOutdoors === true;
+        const minute = world.clock;
+        const raining = session.state.isRaining === true || session.state.isGreenRain === true;
+        const storming = state.stormActive === true;
+        const foggy = state.fogWallActive === true;
+        const distanceToDinerTiles = key === OVERWORLD_KEY
+          ? Math.hypot(player.tilePoint.x - OVERWORLD_LANDMARKS.dinerDoor.x, player.tilePoint.y - OVERWORLD_LANDMARKS.dinerDoor.y)
+          : Infinity;
+        const amb = ambienceAt({
+          locationKey: key, isOutdoors, isMine, minute, raining, storming, foggy,
+          distanceToDinerTiles,
+          beaconNear: beaconNear(),
+          litBeacons: beaconsLitCount(),
+        });
+        audio.setAmbience({ wind: amb.wind, fog: amb.fog, diner: amb.diner, beacon: amb.beacon });
+        audio.tickAmbience(dt);
+
+        if (state.screen !== 'playing' || state.sleeping) return;
+        const dtMs = dt * 1000;
+        if (state.tipCooldownMs > 0) state.tipCooldownMs = Math.max(0, state.tipCooldownMs - dtMs);
+        state.tipTimerMs += dtMs;
+        if (state.tipTimerMs < 750) return;
+        state.tipTimerMs = 0;
+        if (state.tipCooldownMs > 0 || state.toastLife > 0.5) return;
+        const lantern = session.state.night?.lantern ?? null;
+        let nearUnlitBeacon = false;
+        for (const b of HOLLOW_BEACON_LIGHTS) {
+          if (b.key !== key) continue;
+          if (isBeaconLit(session.state.beacons, b.beaconId)) continue;
+          if (Math.hypot(b.x - player.tilePoint.x, b.y - player.tilePoint.y) <= 4) { nearUnlitBeacon = true; break; }
+        }
+        const nearest = nearestLiveMonster(loc);
+        const tip = firstTimeTipFor({
+          seen: state.tipsSeen,
+          nightOutdoors: isOutdoors && !isMine && isNight(minute),
+          threatNear: nearest != null && nearest.tiles <= 6,
+          nearUnlitBeacon,
+          lanternLow: lantern?.isOn === true && (Number(lantern.fuel) || 0) <= 25,
+          raining: isOutdoors && (raining || storming),
+          inMine: activeMineLevel() != null,
+          day1IntroDone: session.state.progression?.day1IntroDone === true,
+        });
+        if (tip != null) {
+          state.tipsSeen[tip.id] = true;
+          state.tipCooldownMs = 5000;
+          toast(tip.text);
+        }
+      },
+    },
+    16,
+  );
+
+  engine.addSystem(
+    {
       id: 'combatFeel',
       /**
        * M14 (Q-190): the dodge-step movement + cooldown timers and the contact-damage latch.
@@ -4945,6 +5091,7 @@ export function registerGame(engine, options = {}) {
       if (overworld != null) applyHighwayState(overworld, true);
     }
     rebuildWorldLights(); // the beacon statics re-seed off the lit bag
+  audio.cue('beaconChime'); // Q-193: music-box arpeggio as the Beacon catches
     toast(
       beaconId === 'homestead'
         ? 'Beacon #1 takes the flame — its crown burns steady, and the yard is safe tonight.'
@@ -5906,6 +6053,10 @@ export function registerGame(engine, options = {}) {
         resetCombatFeel();
         // M13 (Q-192): dawn clears the signature-night / pressure-room transients.
         resetSignatureNights();
+        // M15 review fix: first-time tips are once per SESSION — keep `tipsSeen` across sleep and
+        // reset only the timers at dawn (full reset stays on title/load/KeyR).
+        state.tipTimerMs = 0;
+        state.tipCooldownMs = 0;
         // Milestone 4 (Q-154): the raid ends at dawn — every outdoor party leaves with the night.
         // The phase re-sync above means the time system's edge never sees night -> day, so this
         // callback is where the despawn lives (KeyR and SNAPSHOT_IMPORTED carry the same call).
@@ -6251,9 +6402,20 @@ export function registerGame(engine, options = {}) {
           ctx.beginPath();
           ctx.arc(c.x, c.y, radiusPx, 0, Math.PI * 2);
           ctx.fill();
+          // M15 (Q-193): a soft outer warm halo around lampion/static/torch lights (not crop lights).
+          if (light.kind !== 'moonBloom' && light.kind !== 'wickReed') {
+            const haloR = radiusPx * 1.55;
+            const halo = ctx.createRadialGradient(c.x, c.y, radiusPx * 0.35, c.x, c.y, haloR);
+            halo.addColorStop(0, 'rgba(255,190,110,0.11)');
+            halo.addColorStop(1, 'rgba(255,176,86,0)');
+            ctx.fillStyle = halo;
+            ctx.beginPath();
+            ctx.arc(c.x, c.y, haloR, 0, Math.PI * 2);
+            ctx.fill();
+          }
         }
 
-        // 4. The lit windows — the zone facades' amber panes. Punch the pane bright, then tint it, so a
+        // 4. The lit windows - the zone facades' amber panes. Punch the pane bright, then tint it, so a
         //    window reads as a light in the dark rather than a dark rectangle. Culled by the same
         //    viewport test (Milestone 8: the overworld's town and cabins carry many windows).
         if (Array.isArray(loc.litWindows)) {
@@ -6312,6 +6474,12 @@ export function registerGame(engine, options = {}) {
     session, world, state, camera,
     fogWall: () => isFogWallEffectNow(),
   }), 24);
+  // M15 (Q-193): weather/time transition art (puddles, chimney smoke, fireflies, leaves) and the
+  // porch-chest highlight — UI layer order 22, above precipitation, below signature/combat/HUD.
+  engine.addDrawLayer(createAtmosphereLayer({
+    session, world, state, camera,
+    reducedMotion: () => reducedMotion(),
+  }), 22);
 
   // Milestone 3: the HUD's beacon tracker — the two seeded beacons and whether the farmer stands
   // near one right now (`beaconNear`, the same proximity the dialogue selector's beacon pool reads).
@@ -6366,6 +6534,7 @@ export function registerGame(engine, options = {}) {
         beaconVisionOverlay?.isOpen() === true ||
         fieldNotesOverlay?.isOpen() === true ||
         fieldGuideOverlay?.isOpen() === true ||
+        photoOverlay?.isOpen() === true ||
         dialogueOverlay?.isOpen() === true ||
         npcShopOverlay?.isOpen() === true ||
         shopOverlay?.isOpen() === true ||
@@ -6424,6 +6593,10 @@ export function registerGame(engine, options = {}) {
   game.fieldGuideOverlay = fieldGuideOverlay;
   game.openFieldGuide = openFieldGuide;
   game.toggleFieldGuide = toggleFieldGuide;
+  game.photoOverlay = photoOverlay;
+  game.openPhotoMode = openPhotoMode;
+  game.togglePhotoMode = togglePhotoMode;
+  game.readPostcard = readPostcard;
   game.beaconAfterglowActive = beaconAfterglowActive;
   game.saves = saves;
   game.settings = settings;
