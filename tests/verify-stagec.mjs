@@ -92,7 +92,7 @@ check('Stage C layout: variable cells, the foliage + farmer_walk sheets, and com
     assert.ok(SPRITE_SHEET_NAMES.includes(name), `${name} sheet present`);
   }
   assert.deepEqual(spriteSheetSize('interiors'), { width: 128, height: 80 }, '8 x 5 16px furniture cells');
-  assert.deepEqual(spriteSheetSize('interior_big'), { width: 144, height: 64 }, '3 x 2 48x32 grid for multi-tile furniture');
+  assert.deepEqual(spriteSheetSize('interior_big'), { width: 144, height: 192 }, '3 x 6 48x32 grid for multi-tile furniture (Q-168 + Q-169)');
   assert.deepEqual(spriteSheetSize('monster_anim'), { width: 64, height: 80 }, '4 frames x 5 archetype rows');
   assert.deepEqual(spriteSheetSize('npc_walk'), { width: 256, height: 64 }, '16 columns (4 NPCs x 4 frames) x 4 rows');
   assert.deepEqual(spriteSheetSize('foliage'), { width: 128, height: 32 }, '4 x 32px cells');
@@ -180,6 +180,17 @@ check('Stage C layout: variable cells, the foliage + farmer_walk sheets, and com
   assert.deepEqual(spriteFrame('interior_big', 'windowWide'), { sheet: 'interior_big', sx: 96, sy: 0, sw: 32, sh: 16 });
   assert.deepEqual(spriteFrame('interior_big', 'rug'), { sheet: 'interior_big', sx: 0, sy: 32, sw: 48, sh: 32 });
   assert.deepEqual(spriteFrame('interior_big', 'counterWide'), { sheet: 'interior_big', sx: 48, sy: 32, sw: 32, sh: 16 });
+  // Q-169 Interior Cozy Pass cells (rows 1-5 of the same 48x32 grid).
+  const bigCells = [
+    ['windowChapel', 96, 32, 32, 16], ['furnaceBig', 0, 64, 32, 32], ['pressBig', 48, 64, 32, 32],
+    ['hearthBig', 96, 64, 32, 32], ['millstoneBig', 0, 96, 32, 32], ['boothBig', 48, 96, 32, 32],
+    ['bedClinic', 96, 96, 32, 32], ['counterLong', 0, 128, 48, 16], ['altarBig', 48, 128, 48, 16],
+    ['sacksWide', 96, 128, 32, 16], ['anvilWide', 0, 160, 32, 16], ['rackWide', 48, 160, 32, 16],
+    ['benchWide', 96, 160, 32, 16],
+  ];
+  for (const [cell, sx, sy, sw, sh] of bigCells) {
+    assert.deepEqual(spriteFrame('interior_big', cell), { sheet: 'interior_big', sx, sy, sw, sh }, `interior_big/${cell}`);
+  }
   // Ground-edge mask blocks: path cols 0-3, soil cols 4-7, water cols 8-11; 4x4 mask grid per block.
   for (let mask = 0; mask < 16; mask++) {
     const colInBlock = mask % 4;
@@ -931,6 +942,198 @@ check('Q-168 Farmhouse cozy pass: 11x8 room, multi-tile footprints, decal rug, f
   const bedSnap = hostSession(buildHollowWorld().locations, bedFarmer);
   bedSnap.importSnapshot(payload3);
   assert.deepEqual({ x: bedFarmer.tile.x, y: bedFarmer.tile.y }, { x: 5, y: 5 }, 'a save tile now under the bed footprint snaps to entry');
+});
+
+check('Q-169 Interior Cozy Pass: the other eleven interiors use the kit, keep stations reachable and handle shrunk save tiles', () => {
+  const built = buildHollowWorld();
+  const ow = built.locations.get(OVERWORLD_KEY);
+  const probe = (tx, ty) => ({ x: tx * SIM_TILE + 16, y: ty * SIM_TILE + 24, width: 32, height: 32 });
+  const parked = { isFarmer: true, getBoundingBox: () => ({ x: -9999, y: -9999, width: 1, height: 1 }) };
+
+  // [key, width, height, doorX, signature props [kind, tx, ty, w, h]]
+  const rooms = [
+    ['Forge', 12, 9, 6, [['furnace', 8, 1, 2, 2], ['anvil', 2, 2, 2, 1], ['rack', 8, 4, 2, 1], ['counter', 2, 4, 2, 1]]],
+    ['Apothecary', 12, 9, 6, [['press', 8, 1, 2, 2], ['counter', 2, 2, 2, 1], ['window', 4, 1, 2, 1]]],
+    ['Diner', 14, 10, 7, [['counter', 2, 2, 3, 1], ['booth', 1, 5, 2, 2], ['booth', 11, 5, 2, 2], ['table', 8, 3, 2, 2]]],
+    ['Watchtower', 11, 9, 5, [['bench', 7, 1, 2, 1], ['table', 4, 3, 2, 2], ['rack', 1, 5, 2, 1]]],
+    ['Clinic', 13, 9, 6, [['bedClinic', 10, 2, 2, 2], ['bench', 2, 5, 2, 1], ['counter', 2, 2, 2, 1]]],
+    ['Church', 14, 10, 7, [['altar', 5, 2, 3, 1], ['window', 6, 1, 2, 1]]],
+    ['ColonyHouse', 15, 10, 7, [['stove', 12, 5, 2, 2], ['bed', 10, 1, 2, 2], ['bed', 12, 1, 2, 2], ['table', 5, 4, 2, 2], ['bench', 4, 7, 2, 1]]],
+    ['Greenhouse', 14, 10, 7, [['table', 2, 7, 2, 2], ['planter', 3, 4, 1, 1], ['planter', 11, 4, 1, 1]]],
+    ['CabinOne', 12, 9, 6, [['bed', 1, 1, 2, 2], ['table', 7, 1, 2, 2]]],
+    ['CabinTwo', 12, 9, 6, [['bed', 8, 2, 2, 2], ['table', 2, 4, 2, 2]]],
+    ['OldMill', 14, 10, 7, [['millstone', 8, 3, 2, 2], ['table', 3, 3, 2, 2], ['sacks', 2, 6, 2, 1], ['table', 10, 7, 2, 2]]],
+  ];
+  const reachedByRoom = new Map();
+  for (const [key, width, height, doorX, signatures] of rooms) {
+    const loc = built.locations.get(key);
+    assert.ok(loc, `${key} exists`);
+    assert.equal(loc.width, width, `${key} width`);
+    assert.equal(loc.height, height, `${key} height`);
+    const entry = { x: doorX, y: height - 3 };
+    assert.deepEqual(loc.entryTile, entry, `${key} entryTile is two north of the door`);
+    assert.ok(loc.warps.get(`${doorX},${height - 1}`)?.key === OVERWORLD_KEY, `${key} south door exits`);
+    assert.equal(loc.interactableAt(doorX, height - 1)?.kind, 'door', `${key} door interactable`);
+    const doorWarp = [...ow.warps.values()].find((w) => w.key === key);
+    assert.ok(doorWarp, `${key} overworld door warp exists`);
+    assert.deepEqual(
+      { x: doorWarp.x, y: doorWarp.y, facing: doorWarp.facing },
+      { x: entry.x, y: entry.y, facing: 0 },
+      `${key} overworld door lands on the entry tile facing up`,
+    );
+
+    const walkable = (tx, ty) =>
+      tx >= 0 && ty >= 0 && tx < width && ty < height && !loc.isCollidingPosition(probe(tx, ty), parked);
+
+    // Every prop sits inside the floor ring; solid multi-tile props block every footprint tile.
+    for (const prop of loc.objects.values()) {
+      assert.ok(prop.tx >= 1 && prop.ty >= 1 && prop.tx + prop.w <= width - 1 && prop.ty + prop.h <= height - 1,
+        `${key} ${prop.kind} (${prop.tx},${prop.ty}) ${prop.w}x${prop.h} fits the room`);
+      if (prop.decal || prop.isPassable()) continue;
+      for (let dy = 0; dy < prop.h; dy++) {
+        for (let dx = 0; dx < prop.w; dx++) {
+          const px = prop.tx + dx;
+          const py = prop.ty + dy;
+          assert.equal(walkable(px, py), false, `${key} ${prop.kind} footprint (${px},${py}) blocks`);
+          assert.equal(loc.isWalkableTile(px, py), false, `${key} ${prop.kind} footprint (${px},${py}) not walkable`);
+        }
+      }
+    }
+    for (const [kind, tx, ty, w, h] of signatures) {
+      const prop = loc.getObjectAt(tx, ty);
+      assert.ok(prop, `${key} signature ${kind} at (${tx},${ty}) exists`);
+      assert.deepEqual([prop.kind, prop.w, prop.h], [kind, w, h], `${key} signature ${kind} (${tx},${ty}) footprint`);
+    }
+    assert.ok([...loc.objects.values()].some((p) => p.decal && p.kind === 'rug'), `${key} has a rug decal`);
+
+    // BFS from the entry tile over walkable floor.
+    const reached = new Set([`${entry.x},${entry.y}`]);
+    const queue = [[entry.x, entry.y]];
+    while (queue.length) {
+      const [x, y] = queue.shift();
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = x + dx;
+        const ny = y + dy;
+        const k = `${nx},${ny}`;
+        if (reached.has(k) || !walkable(nx, ny)) continue;
+        reached.add(k);
+        queue.push([nx, ny]);
+      }
+    }
+    reachedByRoom.set(key, reached);
+    assert.equal(reached.has(`${doorX},${height - 1}`), true, `${key} exit door reachable from entry`);
+    for (let y = 1; y < height - 1; y++) {
+      for (let x = 1; x < width - 1; x++) {
+        if (walkable(x, y)) assert.equal(reached.has(`${x},${y}`), true, `${key} floor (${x},${y}) reachable`);
+      }
+    }
+    for (const prop of loc.objects.values()) {
+      if (prop.decal) continue;
+      let reachable = false;
+      for (let dy = 0; dy < prop.h && !reachable; dy++) {
+        for (let dx = 0; dx < prop.w && !reachable; dx++) {
+          const px = prop.tx + dx;
+          const py = prop.ty + dy;
+          if (prop.isPassable() && reached.has(`${px},${py}`)) reachable = true;
+          for (const [nx, ny] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            if (reached.has(`${px + nx},${py + ny}`)) reachable = true;
+          }
+        }
+      }
+      assert.equal(reachable, true, `${key} ${prop.kind} at (${prop.tx},${prop.ty}) is reachable from the entry tile`);
+    }
+    // Every townsfolk work/indoor anchor in this interior stays on walkable floor.
+    for (const npc of Object.values(TOWNSFOLK)) {
+      for (const state of ['work', 'indoor']) {
+        const anchor = npc.routine[state];
+        if (anchor?.location !== key) continue;
+        assert.equal(
+          reached.has(`${anchor.tile.x},${anchor.tile.y}`),
+          true,
+          `${npc.id}.${state} anchor (${anchor.tile.x},${anchor.tile.y}) is walkable in ${key}`,
+        );
+      }
+    }
+  }
+
+  // Station anchors keep their documented tiles and each is grabbable from a reachable neighbour.
+  const stationApproaches = [
+    ['Greenhouse', 3, 4, 3, 5], ['Greenhouse', 5, 4, 5, 5], ['Greenhouse', 9, 4, 9, 5], ['Greenhouse', 11, 4, 11, 5],
+    ['OldMill', 8, 3, 7, 3], ['OldMill', 3, 3, 2, 3], ['OldMill', 12, 3, 11, 3], ['OldMill', 2, 6, 2, 7],
+    ['ColonyHouse', 12, 5, 11, 5], ['Clinic', 10, 2, 9, 2], ['Church', 11, 3, 11, 4],
+    ['CabinOne', 9, 6, 8, 6], ['CabinTwo', 8, 2, 7, 2],
+  ];
+  const seenStations = new Set();
+  for (const [key, tx, ty, ax, ay] of stationApproaches) {
+    const loc = built.locations.get(key);
+    assert.equal(loc.interactableAt(tx, ty)?.kind, 'station', `${key} station (${tx},${ty})`);
+    assert.ok(loc.getObjectAt(tx, ty) != null, `${key} station (${tx},${ty}) sits on its prop anchor`);
+    assert.equal(reachedByRoom.get(key).has(`${ax},${ay}`), true, `${key} station approach (${ax},${ay}) is reachable`);
+    assert.equal(Math.abs(ax - tx) + Math.abs(ay - ty), 1, `${key} approach (${ax},${ay}) is adjacent to (${tx},${ty})`);
+    seenStations.add(`${key}:${tx},${ty}`);
+  }
+  for (const [key, loc] of built.locations) {
+    for (const [k, info] of loc.interactables) {
+      if (info.kind === 'station') {
+        assert.ok(seenStations.has(`${key}:${k}`), `unpinned station ${key} (${k}) stays covered`);
+      }
+    }
+  }
+
+  // Signature pieces route to their Q-169 interior_big cells.
+  const bigImg = { tag: 'interior_big' };
+  const expectBig = (prop, sx, sy, sw, sh, label) => {
+    const ctx = makeMockCtx();
+    paintProp(ctx, { solid: true, variant: 0, ...prop }, { interior_big: bigImg });
+    assert.equal(ctx.draws.length, 1, `${label}: one draw`);
+    assert.deepEqual(
+      { image: ctx.draws[0].image, sx: ctx.draws[0].sx, sy: ctx.draws[0].sy, sw: ctx.draws[0].sw, sh: ctx.draws[0].sh },
+      { image: bigImg, sx, sy, sw, sh },
+      label,
+    );
+  };
+  expectBig({ kind: 'furnace', tx: 8, ty: 1, w: 2, h: 2 }, 0, 64, 32, 32, 'furnace 2x2 → furnaceBig');
+  expectBig({ kind: 'press', tx: 8, ty: 1, w: 2, h: 2 }, 48, 64, 32, 32, 'press 2x2 → pressBig');
+  expectBig({ kind: 'stove', tx: 12, ty: 5, w: 2, h: 2 }, 96, 64, 32, 32, 'hearth 2x2 → hearthBig');
+  expectBig({ kind: 'millstone', tx: 8, ty: 3, w: 2, h: 2 }, 0, 96, 32, 32, 'millstone 2x2 → millstoneBig');
+  expectBig({ kind: 'booth', tx: 1, ty: 5, w: 2, h: 2 }, 48, 96, 32, 32, 'booth 2x2 → boothBig');
+  expectBig({ kind: 'bedClinic', tx: 10, ty: 2, w: 2, h: 2 }, 96, 96, 32, 32, 'bedClinic 2x2 → bedClinic');
+  expectBig({ kind: 'counter', tx: 2, ty: 2, w: 3, h: 1 }, 0, 128, 48, 16, 'counter 3x1 → counterLong');
+  expectBig({ kind: 'altar', tx: 5, ty: 2, w: 3, h: 1 }, 48, 128, 48, 16, 'altar 3x1 → altarBig');
+  expectBig({ kind: 'sacks', tx: 2, ty: 6, w: 2, h: 1 }, 96, 128, 32, 16, 'sacks 2x1 → sacksWide');
+  expectBig({ kind: 'anvil', tx: 2, ty: 2, w: 2, h: 1 }, 0, 160, 32, 16, 'anvil 2x1 → anvilWide');
+  expectBig({ kind: 'rack', tx: 8, ty: 4, w: 2, h: 1 }, 48, 160, 32, 16, 'rack 2x1 → rackWide');
+  expectBig({ kind: 'bench', tx: 7, ty: 1, w: 2, h: 1 }, 96, 160, 32, 16, 'bench 2x1 → benchWide');
+  expectBig({ kind: 'window', tx: 6, ty: 1, w: 2, h: 1, variant: 1 }, 96, 32, 32, 16, 'chapel window 2x1 → windowChapel');
+  for (const kind of ['furnace', 'press', 'stove', 'millstone', 'booth', 'counter', 'altar', 'sacks', 'anvil', 'rack', 'bench', 'window', 'bedClinic']) {
+    const ctx = makeMockCtx();
+    paintProp(ctx, { kind, tx: 1, ty: 1, w: 2, h: 2, solid: true, variant: kind === 'window' ? 1 : 0 }, null);
+    assert.equal(ctx.draws.length, 0, `${kind}: null atlases draw no sprite`);
+    assert.ok(ctx.rects.length >= 2, `${kind}: procedural fallback still paints`);
+  }
+
+  // Save-arrival fallback for the resized rooms: a legacy tile now outside the wall ring snaps to
+  // entryTile, while a still-walkable tile keeps its saved position.
+  const hostSession = (locations, farmer) => new GameSession({
+    ruleset: stardewDemoRuleset, locations, activeLocationKey: OVERWORLD_KEY, farmer, rng: null,
+  });
+  const source = hostSession(buildHollowWorld().locations, new Farmer({ tileSize: 64, stamina: 100, collides: () => false }));
+  for (const [key, tx, ty, ex, ey] of [['Forge', 12, 8, 6, 6], ['ColonyHouse', 15, 10, 7, 7], ['OldMill', 14, 9, 7, 7]]) {
+    const payload = JSON.parse(JSON.stringify(source.exportSnapshot()));
+    payload.state.location = { key, tx, ty, x: tx * 64, y: ty * 64, facing: 2 };
+    const farmer = new Farmer({ tileSize: 64, stamina: 100, collides: () => false });
+    const target = hostSession(buildHollowWorld().locations, farmer);
+    target.importSnapshot(payload);
+    assert.equal(target.activeLocationKey, key, `${key} stale location still loads`);
+    assert.deepEqual({ x: farmer.tile.x, y: farmer.tile.y }, { x: ex, y: ey }, `${key} legacy (${tx},${ty}) snaps to the entry tile`);
+  }
+  const keepPayload = JSON.parse(JSON.stringify(source.exportSnapshot()));
+  keepPayload.state.location = { key: 'Diner', tx: 6, ty: 4, x: 6 * 64 + 12, y: 4 * 64 + 8, facing: 2 };
+  const keepFarmer = new Farmer({ tileSize: 64, stamina: 100, collides: () => false });
+  const keep = hostSession(buildHollowWorld().locations, keepFarmer);
+  keep.importSnapshot(keepPayload);
+  assert.deepEqual({ x: keepFarmer.tile.x, y: keepFarmer.tile.y }, { x: 6, y: 4 }, 'a still-walkable Diner tile is preserved');
+  assert.deepEqual({ x: keepFarmer.position.x, y: keepFarmer.position.y }, { x: 6 * 64 + 12, y: 4 * 64 + 8 }, 'sub-tile Diner position preserved');
 });
 
 // ---------------------------------------------------------------------------

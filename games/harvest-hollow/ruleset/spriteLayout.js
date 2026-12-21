@@ -321,16 +321,35 @@ export const SPRITE_SHEETS = Object.freeze({
   interior_big: {
     file: 'interior_big.png',
     cols: 3,
-    rows: 2,
+    rows: 6,
     cellW: 48,
     cellH: 32,
     generated: true,
     cells: Object.freeze({
+      // Row 0: the Farmhouse set (Q-168).
       bedBig: { col: 0, row: 0, w: 32, h: 32 },
       tableBig: { col: 1, row: 0, w: 32, h: 32 },
       windowWide: { col: 2, row: 0, w: 32, h: 16 },
+      // Row 1: rug + kitchen counter + Church stained-glass window.
       rug: { col: 0, row: 1, w: 48, h: 32 },
       counterWide: { col: 1, row: 1, w: 32, h: 16 },
+      windowChapel: { col: 2, row: 1, w: 32, h: 16 },
+      // Row 2: Q-169 signature pieces — Forge furnace, Apothecary press, Colony House hearth.
+      furnaceBig: { col: 0, row: 2, w: 32, h: 32 },
+      pressBig: { col: 1, row: 2, w: 32, h: 32 },
+      hearthBig: { col: 2, row: 2, w: 32, h: 32 },
+      // Row 3: Old Mill millstone, Diner booth, Clinic cot.
+      millstoneBig: { col: 0, row: 3, w: 32, h: 32 },
+      boothBig: { col: 1, row: 3, w: 32, h: 32 },
+      bedClinic: { col: 2, row: 3, w: 32, h: 32 },
+      // Row 4: Diner long counter, Church long altar, Old Mill wide sack stack.
+      counterLong: { col: 0, row: 4, w: 48, h: 16 },
+      altarBig: { col: 1, row: 4, w: 48, h: 16 },
+      sacksWide: { col: 2, row: 4, w: 32, h: 16 },
+      // Row 5: Forge / Watchtower anvil + rack, long bench (Watchtower / Clinic / Colony House).
+      anvilWide: { col: 0, row: 5, w: 32, h: 16 },
+      rackWide: { col: 1, row: 5, w: 32, h: 16 },
+      benchWide: { col: 2, row: 5, w: 32, h: 16 },
     }),
   },
 

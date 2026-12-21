@@ -695,6 +695,19 @@ const FRAME_PAINTERS = {
   'interior_big/windowWide': (g) => bigInteriorProp(g, 'windowWide'),
   'interior_big/rug': (g) => bigInteriorProp(g, 'rug'),
   'interior_big/counterWide': (g) => bigInteriorProp(g, 'counterWide'),
+  'interior_big/windowChapel': (g) => bigInteriorProp(g, 'windowChapel'),
+  'interior_big/furnaceBig': (g) => bigInteriorProp(g, 'furnaceBig'),
+  'interior_big/pressBig': (g) => bigInteriorProp(g, 'pressBig'),
+  'interior_big/hearthBig': (g) => bigInteriorProp(g, 'hearthBig'),
+  'interior_big/millstoneBig': (g) => bigInteriorProp(g, 'millstoneBig'),
+  'interior_big/boothBig': (g) => bigInteriorProp(g, 'boothBig'),
+  'interior_big/bedClinic': (g) => bigInteriorProp(g, 'bedClinic'),
+  'interior_big/counterLong': (g) => bigInteriorProp(g, 'counterLong'),
+  'interior_big/altarBig': (g) => bigInteriorProp(g, 'altarBig'),
+  'interior_big/sacksWide': (g) => bigInteriorProp(g, 'sacksWide'),
+  'interior_big/anvilWide': (g) => bigInteriorProp(g, 'anvilWide'),
+  'interior_big/rackWide': (g) => bigInteriorProp(g, 'rackWide'),
+  'interior_big/benchWide': (g) => bigInteriorProp(g, 'benchWide'),
 
   // --- foliage.png (Stage C, Q-167): 32x32 scenery tree variants + a 16x16 stump ---------------
   // Variants match `HollowProp.variant` 0..2 (broad oak, leafy crown, conical pine); the palette
@@ -1583,6 +1596,344 @@ function bigInteriorProp(g, kind) {
       g.rect(24, 6, 2, 2, '#e8c56a');
       g.rect(0, 12, 32, 2, '#8a643c');
       g.rect(0, 12, 32, 1, '#a8845a');
+      break;
+    }
+    case 'windowChapel': {
+      // Arched stained-glass window: timber frame, four jewel-tone lancets, lead bars, sill.
+      g.rect(4, 1, 24, 11, '#5a3f28');
+      g.rect(8, 0, 16, 1, '#5a3f28');
+      g.rect(3, 3, 2, 9, '#5a3f28');
+      g.rect(27, 3, 2, 9, '#5a3f28');
+      g.rect(5, 2, 22, 9, '#1f2a4a');
+      g.rect(7, 1, 18, 1, '#1f2a4a');
+      const glass = ['#3a6ab0', '#a83a4a', '#d89a2c', '#3a8a5a'];
+      for (let i = 0; i < 4; i++) {
+        const x = 6 + i * 5;
+        g.rect(x, 2, 4, 8, glass[i]);
+        g.rect(x, 1, 4, 1, glass[i]);
+        g.px(x + 1, 4, '#f0e0a0');
+        g.px(x + 2, 6, '#ffffff');
+        g.rect(x, 8, 4, 1, '#1f2a4a');
+      }
+      g.rect(10, 1, 1, 10, '#2a1c12');
+      g.rect(15, 1, 2, 10, '#2a1c12');
+      g.rect(21, 1, 1, 10, '#2a1c12');
+      g.rect(6, 5, 20, 1, '#2a1c12');
+      g.rect(1, 12, 30, 2, '#8a643c');
+      g.rect(1, 12, 30, 1, '#a8845a');
+      break;
+    }
+    case 'furnaceBig': {
+      // Forge hearth: stone base, tapered hood + chimney, glowing arched mouth.
+      g.rect(2, 14, 28, 16, '#6e6a63');
+      g.rect(2, 14, 28, 2, '#8a857c');
+      g.rect(4, 22, 24, 8, '#5f5b55');
+      g.rect(8, 6, 16, 9, '#57534d');
+      g.rect(11, 0, 10, 7, '#4a4742');
+      g.rect(11, 0, 10, 1, '#6e6a63');
+      g.rect(10, 8, 12, 1, '#6e6a63');
+      g.rect(6, 18, 7, 1, '#4f4b46');
+      g.rect(19, 18, 7, 1, '#4f4b46');
+      g.rect(9, 25, 5, 1, '#4f4b46');
+      g.rect(18, 25, 5, 1, '#4f4b46');
+      g.rect(7, 19, 18, 11, '#1c120d');
+      g.rect(9, 17, 14, 2, '#1c120d');
+      g.rect(10, 23, 12, 6, '#e8913a');
+      g.rect(12, 21, 8, 8, '#f7a53a');
+      g.rect(13, 24, 6, 5, '#f7d24f');
+      g.rect(15, 26, 2, 3, '#fff0b0');
+      g.px(11, 21, '#f7d24f');
+      g.px(20, 22, '#f7d24f');
+      g.px(5, 28, '#e8913a');
+      g.px(25, 28, '#e8913a');
+      g.px(26, 29, '#c9722a');
+      g.px(9, 7, '#8a857c');
+      g.px(22, 7, '#8a857c');
+      g.px(12, 2, '#6e6a63');
+      g.px(19, 2, '#6e6a63');
+      break;
+    }
+    case 'pressBig': {
+      // Apothecary oil press: timber frame, screw, platen, stave basket with oil dripping into a bottle.
+      g.rect(3, 4, 26, 4, '#6b4a2c');
+      g.rect(3, 4, 26, 1, '#8a643c');
+      g.rect(4, 1, 4, 29, '#6b4a2c');
+      g.rect(24, 1, 4, 29, '#6b4a2c');
+      g.rect(4, 1, 1, 29, '#8a643c');
+      g.rect(24, 1, 1, 29, '#8a643c');
+      g.rect(2, 28, 28, 3, '#5a3f28');
+      g.rect(14, 8, 4, 10, '#8a857c');
+      for (let y = 9; y < 17; y += 2) g.rect(13, y, 6, 1, '#5a5650');
+      g.rect(13, 6, 6, 2, '#55504a');
+      g.rect(10, 5, 12, 2, '#6b4a2c');
+      g.rect(9, 18, 14, 3, '#8a643c');
+      g.rect(9, 18, 14, 1, '#a8845a');
+      g.rect(8, 21, 16, 7, '#7a5634');
+      for (let x = 10; x < 23; x += 3) g.rect(x, 21, 1, 7, '#5a3f22');
+      g.rect(9, 22, 14, 1, '#8a643c');
+      g.rect(15, 28, 2, 2, '#d8a53c');
+      g.rect(24, 22, 3, 6, '#3a5a6a');
+      g.rect(24, 24, 3, 4, '#d8a53c');
+      g.rect(25, 21, 1, 2, '#5a421f');
+      g.px(23, 20, '#e8c56a');
+      g.px(23, 21, '#e8c56a');
+      break;
+    }
+    case 'hearthBig': {
+      // Colony House hearth: stone chimney, wooden mantel with clock + candles, arched firebox.
+      g.rect(6, 0, 20, 5, '#57534d');
+      g.rect(2, 5, 28, 26, '#6e6a63');
+      g.rect(2, 5, 28, 2, '#8a857c');
+      g.rect(0, 10, 32, 3, '#6b4a2c');
+      g.rect(0, 10, 32, 1, '#96704a');
+      g.rect(2, 13, 28, 1, '#4a3320');
+      g.rect(5, 17, 5, 1, '#4f4b46');
+      g.rect(22, 17, 5, 1, '#4f4b46');
+      g.rect(4, 26, 4, 1, '#4f4b46');
+      g.rect(24, 27, 4, 1, '#4f4b46');
+      g.rect(6, 15, 20, 16, '#1c120d');
+      g.rect(8, 14, 16, 1, '#1c120d');
+      g.rect(9, 26, 14, 2, '#5a3f28');
+      g.rect(11, 24, 10, 2, '#4a3320');
+      g.rect(11, 21, 10, 6, '#e8913a');
+      g.rect(13, 19, 6, 8, '#f7a53a');
+      g.rect(14, 22, 4, 5, '#f7d24f');
+      g.rect(15, 24, 2, 3, '#fff0b0');
+      g.px(10, 22, '#f7d24f');
+      g.px(21, 23, '#f7d24f');
+      g.rect(12, 6, 8, 4, '#3a2c1c');
+      g.rect(14, 7, 4, 2, '#e8dcc0');
+      g.rect(4, 7, 2, 3, '#c9a36a');
+      g.px(5, 6, '#f7d24f');
+      g.px(4, 6, '#f7d24f');
+      g.rect(26, 7, 2, 3, '#c9a36a');
+      g.px(27, 6, '#f7d24f');
+      g.px(26, 6, '#f7d24f');
+      break;
+    }
+    case 'millstoneBig': {
+      // Old Mill stone: hopper, two stacked wheels with grooves, flour dusting.
+      g.rect(10, 1, 12, 4, '#6b4a2c');
+      g.rect(12, 4, 8, 4, '#7a5634');
+      g.rect(10, 1, 12, 1, '#8a643c');
+      g.rect(13, 2, 2, 2, '#e8e0d0');
+      g.px(18, 2, '#dcd0a8');
+      g.rect(6, 9, 20, 14, '#8a8780');
+      g.rect(4, 11, 24, 10, '#8a8780');
+      g.rect(7, 10, 18, 1, '#a9a59c');
+      g.rect(5, 12, 1, 8, '#a9a59c');
+      g.rect(22, 13, 5, 7, '#6e6b64');
+      g.rect(3, 20, 26, 8, '#77746d');
+      g.rect(4, 20, 24, 1, '#a9a59c');
+      g.rect(5, 27, 22, 2, '#57544e');
+      g.rect(15, 11, 2, 8, '#5f5c56');
+      g.rect(8, 15, 7, 1, '#5f5c56');
+      g.rect(18, 15, 7, 1, '#5f5c56');
+      g.rect(14, 19, 4, 2, '#3a3834');
+      g.rect(14, 23, 4, 2, '#3a3834');
+      g.rect(9, 22, 4, 4, '#696660');
+      g.rect(19, 22, 4, 4, '#696660');
+      g.px(8, 11, '#e8e0d0');
+      g.px(12, 9, '#e8e0d0');
+      g.px(20, 10, '#e8e0d0');
+      g.px(24, 21, '#e8e0d0');
+      g.px(6, 24, '#dcd0a8');
+      break;
+    }
+    case 'boothBig': {
+      // Diner booth: two facing red vinyl benches, pale table + condiments.
+      g.rect(2, 1, 28, 6, '#9a3b32');
+      g.rect(2, 1, 28, 1, '#c25a4c');
+      g.rect(5, 3, 4, 1, '#7a2f28');
+      g.rect(12, 3, 4, 1, '#7a2f28');
+      g.rect(19, 3, 4, 1, '#7a2f28');
+      g.rect(3, 7, 26, 4, '#8a332b');
+      g.rect(4, 8, 24, 2, '#b0473c');
+      g.rect(3, 21, 26, 4, '#8a332b');
+      g.rect(4, 22, 24, 2, '#b0473c');
+      g.rect(2, 25, 28, 6, '#9a3b32');
+      g.rect(2, 30, 28, 1, '#c25a4c');
+      g.rect(5, 27, 4, 1, '#7a2f28');
+      g.rect(12, 27, 4, 1, '#7a2f28');
+      g.rect(19, 27, 4, 1, '#7a2f28');
+      g.rect(2, 7, 2, 4, '#5a2420');
+      g.rect(28, 7, 2, 4, '#5a2420');
+      g.rect(2, 21, 2, 4, '#5a2420');
+      g.rect(28, 21, 2, 4, '#5a2420');
+      g.rect(6, 12, 20, 8, '#a8845a');
+      g.rect(6, 12, 20, 2, '#c9a36a');
+      g.rect(6, 19, 20, 1, '#6b4a2c');
+      g.rect(8, 20, 2, 3, '#5a3f28');
+      g.rect(22, 20, 2, 3, '#5a3f28');
+      g.rect(9, 9, 3, 3, '#c23a2e');
+      g.px(10, 8, '#e8e0d0');
+      g.rect(14, 10, 3, 2, '#e8e0d0');
+      g.px(17, 10, '#e8e0d0');
+      g.rect(19, 9, 5, 2, '#dcd0a8');
+      g.px(21, 10, '#f7f2e8');
+      break;
+    }
+    case 'bedClinic': {
+      // Clinic cot: pale metal frame, white mattress, blue blanket with a red cross.
+      g.rect(2, 3, 28, 27, '#9aa6ad');
+      g.rect(2, 3, 28, 3, '#c4d0d6');
+      g.rect(3, 6, 26, 21, '#e8eef0');
+      g.rect(3, 6, 26, 1, '#ffffff');
+      g.rect(2, 27, 28, 3, '#8a969c');
+      g.rect(1, 2, 2, 28, '#7f8c93');
+      g.rect(29, 2, 2, 28, '#7f8c93');
+      g.rect(5, 8, 10, 6, '#ffffff');
+      g.rect(5, 8, 10, 1, '#d8e2e6');
+      g.rect(7, 10, 6, 2, '#c9d6dc');
+      g.rect(4, 14, 24, 3, '#ffffff');
+      g.rect(4, 17, 24, 9, '#8fb4c8');
+      g.rect(4, 17, 24, 1, '#b8d2de');
+      g.rect(4, 21, 24, 1, '#6f96ab');
+      g.rect(15, 17, 2, 9, '#6f96ab');
+      g.rect(19, 18, 4, 1, '#c23a2e');
+      g.rect(20, 17, 2, 4, '#c23a2e');
+      g.rect(4, 30, 3, 1, '#5a666c');
+      g.rect(25, 30, 3, 1, '#5a666c');
+      break;
+    }
+    case 'counterLong': {
+      // Diner counter: long cream top, timber panels, pie dome + coffee pot + plates + register.
+      g.rect(1, 6, 46, 8, '#6b4a2c');
+      g.rect(1, 5, 46, 3, '#c9b88a');
+      g.rect(1, 5, 46, 1, '#e8d8b0');
+      g.rect(1, 7, 46, 1, '#a8845a');
+      for (let x = 3; x < 44; x += 7) {
+        g.rect(x, 9, 5, 4, '#5a3c22');
+        g.rect(x + 1, 10, 3, 2, '#75522f');
+      }
+      g.rect(4, 3, 9, 2, '#8a643c');
+      g.rect(5, 1, 7, 2, '#bfe0ea');
+      g.px(6, 1, '#ffffff');
+      g.px(10, 1, '#ffffff');
+      g.rect(6, 2, 5, 1, '#d8a53c');
+      g.rect(16, 2, 5, 3, '#3a3d40');
+      g.rect(17, 1, 3, 1, '#55595c');
+      g.px(15, 3, '#3a3d40');
+      g.rect(21, 3, 1, 1, '#3a3d40');
+      g.rect(24, 4, 4, 1, '#e8e0d0');
+      g.rect(29, 4, 4, 1, '#e8e0d0');
+      g.rect(26, 2, 3, 2, '#c23a2e');
+      g.rect(31, 2, 3, 2, '#e8e0d0');
+      g.rect(36, 1, 8, 4, '#4a4038');
+      g.rect(37, 2, 6, 1, '#c9b88a');
+      g.rect(37, 3, 2, 1, '#e8c56a');
+      g.rect(40, 3, 2, 1, '#e8c56a');
+      g.rect(44, 3, 2, 2, '#e8e0d0');
+      break;
+    }
+    case 'altarBig': {
+      // Church altar: long stone table, white lace cloth, two candles, offering plate + chalice.
+      g.rect(2, 7, 44, 7, '#9a9790');
+      g.rect(2, 7, 44, 2, '#b8b4ac');
+      g.rect(4, 10, 8, 3, '#7d7a73');
+      g.rect(36, 10, 8, 3, '#7d7a73');
+      g.rect(2, 13, 44, 2, '#7d7a73');
+      g.rect(1, 5, 46, 4, '#eae4d6');
+      g.rect(1, 8, 46, 1, '#c9bfae');
+      for (let x = 2; x < 46; x += 4) g.px(x, 9, '#eae4d6');
+      g.rect(4, 8, 5, 6, '#eae4d6');
+      g.rect(4, 8, 1, 6, '#cfc5b2');
+      g.rect(39, 8, 5, 6, '#eae4d6');
+      g.rect(39, 8, 1, 6, '#cfc5b2');
+      g.rect(14, 10, 3, 2, '#e8c56a');
+      g.rect(15, 9, 1, 4, '#e8c56a');
+      for (const cx of [9, 36]) {
+        g.rect(cx, 3, 2, 4, '#f0e6d6');
+        g.rect(cx, 1, 2, 2, '#f7d24f');
+        g.px(cx, 1, '#fff0b0');
+        g.rect(cx - 1, 6, 4, 1, '#c9a36a');
+      }
+      g.rect(20, 5, 7, 1, '#d8c070');
+      g.rect(21, 4, 5, 1, '#e8d080');
+      g.rect(28, 3, 3, 3, '#c9a36a');
+      g.rect(29, 2, 1, 1, '#e8d080');
+      g.rect(27, 5, 5, 1, '#8a6a2a');
+      break;
+    }
+    case 'sacksWide': {
+      // Two rows of stacked flour sacks, tied necks, stencilled patch.
+      g.rect(2, 8, 13, 6, '#c9b88a');
+      g.rect(17, 8, 13, 6, '#c9b88a');
+      g.rect(2, 8, 13, 1, '#dcd0a8');
+      g.rect(17, 8, 13, 1, '#dcd0a8');
+      g.rect(3, 11, 11, 1, '#a8976c');
+      g.rect(18, 11, 11, 1, '#a8976c');
+      g.rect(2, 13, 13, 1, '#8a7a54');
+      g.rect(17, 13, 13, 1, '#8a7a54');
+      g.rect(7, 3, 16, 5, '#dcd0a8');
+      g.rect(7, 3, 16, 1, '#f0e6c8');
+      g.rect(12, 1, 6, 2, '#8a7a54');
+      g.rect(13, 2, 4, 1, '#a8976c');
+      g.rect(11, 5, 6, 2, '#c9b88a');
+      g.rect(23, 9, 5, 3, '#b3a278');
+      g.rect(4, 9, 4, 2, '#e8dcc0');
+      g.px(6, 5, '#e8dcc0');
+      g.px(20, 10, '#a8976c');
+      break;
+    }
+    case 'anvilWide': {
+      // Forge anvil on an oak stump beside a leaning hammer.
+      g.rect(3, 10, 9, 5, '#6b4a2c');
+      g.rect(3, 10, 9, 1, '#8a643c');
+      g.rect(4, 14, 2, 1, '#4a3320');
+      g.rect(9, 14, 2, 1, '#4a3320');
+      g.rect(3, 4, 13, 4, '#3a3d40');
+      g.rect(1, 4, 3, 2, '#3a3d40');
+      g.rect(6, 8, 6, 2, '#3a3d40');
+      g.rect(4, 4, 10, 1, '#777c80');
+      g.rect(12, 5, 3, 1, '#55595c');
+      g.rect(4, 7, 11, 1, '#2a2c2e');
+      g.rect(24, 4, 2, 10, '#8a643c');
+      g.rect(23, 3, 1, 9, '#a8825a');
+      g.rect(21, 1, 6, 3, '#55595c');
+      g.rect(22, 1, 4, 1, '#777c80');
+      g.px(18, 3, '#f7d24f');
+      g.px(19, 2, '#fff0b0');
+      break;
+    }
+    case 'rackWide': {
+      // Weapon rack: posts + rails, sword, axe and a round shield.
+      g.rect(2, 2, 2, 13, '#5a3f28');
+      g.rect(28, 2, 2, 13, '#5a3f28');
+      g.rect(2, 4, 28, 2, '#7a5a3a');
+      g.rect(2, 11, 28, 2, '#7a5a3a');
+      g.rect(2, 4, 28, 1, '#96704a');
+      g.rect(8, 2, 2, 11, '#9a9a94');
+      g.rect(8, 2, 2, 1, '#d8dcdc');
+      g.rect(6, 12, 6, 1, '#b07a4a');
+      g.rect(8, 13, 2, 2, '#6b4a2c');
+      g.rect(15, 3, 2, 11, '#8a643c');
+      g.rect(13, 2, 5, 3, '#777c80');
+      g.rect(17, 3, 1, 2, '#9aa0a8');
+      g.rect(21, 6, 6, 5, '#7a5634');
+      g.rect(22, 5, 4, 1, '#7a5634');
+      g.rect(22, 11, 4, 1, '#7a5634');
+      g.rect(23, 7, 2, 3, '#c9a36a');
+      g.px(23, 8, '#5a3f28');
+      g.px(24, 8, '#5a3f28');
+      break;
+    }
+    case 'benchWide': {
+      // Long wooden bench: backrest slats, seat, arms and legs.
+      g.rect(3, 1, 26, 2, '#8a643c');
+      g.rect(3, 1, 26, 1, '#a8845a');
+      g.rect(3, 4, 26, 2, '#8a643c');
+      g.rect(3, 4, 26, 1, '#a8845a');
+      g.rect(2, 7, 28, 3, '#6b4a2c');
+      g.rect(2, 7, 28, 1, '#96704a');
+      g.rect(1, 5, 2, 5, '#5a3f28');
+      g.rect(29, 5, 2, 5, '#5a3f28');
+      g.rect(3, 10, 2, 5, '#5a3f28');
+      g.rect(26, 10, 2, 5, '#5a3f28');
+      g.rect(3, 1, 2, 13, '#6b4a2c');
+      g.rect(27, 1, 2, 13, '#6b4a2c');
+      g.rect(7, 11, 6, 1, '#4a3320');
+      g.rect(18, 11, 6, 1, '#4a3320');
       break;
     }
     case 'rug': {

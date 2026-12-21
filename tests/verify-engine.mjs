@@ -2878,7 +2878,7 @@ check('entering the Diner keeps the farmer inside even when Down is held — no 
     drive(engine, 1);
     assert.equal(session.activeLocationKey, 'Overworld');
     // Walk down into the Diner with the key held: the held Down is swallowed on arrival, so the
-    // farmer stops at the arrival tile (8,9) instead of walking back out through the bottom door.
+    // farmer stops at the arrival tile (7,7) instead of walking back out through the bottom door.
     keys.down('KeyS');
     let entered = -1;
     const trace = [];
@@ -2888,7 +2888,7 @@ check('entering the Diner keeps the farmer inside even when Down is held — no 
       if (entered < 0 && session.activeLocationKey === 'Diner') entered = i;
     }
     assert.ok(entered >= 0, 'holding Down from the Diner landing must walk in through the door');
-    assert.deepEqual({ x: player.tilePoint.x, y: player.tilePoint.y }, { x: 8, y: 9 }, 'the farmer stops two tiles inside the Diner door');
+    assert.deepEqual({ x: player.tilePoint.x, y: player.tilePoint.y }, { x: 7, y: 7 }, 'the farmer stops two tiles inside the Diner door');
     for (let i = entered; i < trace.length; i++) {
       assert.equal(trace[i], 'Diner', `tick ${i}: the farmer must stay inside the Diner while Down is held (got ${trace[i]})`);
     }
@@ -3095,8 +3095,9 @@ check('Milestone 9: Clinic cot and Greenhouse bed work through tryInteract, the 
     keys.up('Enter');
     drive(engine, 2);
     assert.equal(game.state.screen, 'playing');
-    // 1. The Clinic cot (10,2), faced from (10,3): clears exhaustion and refills stamina, once.
-    session.dispatch({ type: 'WARP_LOCATION', key: 'Clinic', x: 10, y: 3, facing: 0 });
+    // 1. The Clinic cot (10,2), faced from (9,2) (Q-169: the 2x2 cot covers 10..11 x 2..3): clears
+    //    exhaustion and refills stamina, once.
+    session.dispatch({ type: 'WARP_LOCATION', key: 'Clinic', x: 9, y: 2, facing: 1 });
     drive(engine, 1);
     player.stamina = 12;
     player.exhausted = true;
@@ -3138,9 +3139,10 @@ check('Milestone 9: Clinic cot and Greenhouse bed work through tryInteract, the 
     drive(engine, 2);
     assert.equal(session.state.stations.greenhouse[0], null, 'the mature bed is harvested and cleared');
     assert.ok(player.items.items.some((s) => s?.qualifiedItemId === '(O)950'), 'the Greenhouse harvest lands a Turnip');
-    // 3. The outpost bunk (8,2), faced from (8,3): sleeps to the cabin landing (79,13), not the porch.
+    // 3. The outpost bunk (8,2), faced from (7,2) (Q-169: the 2x2 bunk covers 8..9 x 2..3): sleeps to the
+    //    cabin landing (79,13), not the porch.
     assert.equal(session.state.daysPlayed, 3);
-    session.dispatch({ type: 'WARP_LOCATION', key: 'CabinTwo', x: 8, y: 3, facing: 0 });
+    session.dispatch({ type: 'WARP_LOCATION', key: 'CabinTwo', x: 7, y: 2, facing: 1 });
     drive(engine, 2);
     keys.down('KeyX');
     drive(engine, 1);

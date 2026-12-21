@@ -403,9 +403,23 @@ function interiorPropCell(prop) {
   const h = prop.h ?? 1;
   if (prop.kind === 'bed' && w >= 2 && h >= 2) return 'bedBig';
   if (prop.kind === 'table' && w >= 2 && h >= 2) return 'tableBig';
-  if (prop.kind === 'counter' && w >= 2) return 'counterWide';
-  if (prop.kind === 'window' && w >= 2) return 'windowWide';
+  if (prop.kind === 'counter') {
+    if (w >= 3) return 'counterLong';
+    if (w >= 2) return 'counterWide';
+  }
+  if (prop.kind === 'window' && w >= 2) return prop.variant === 1 ? 'windowChapel' : 'windowWide';
+  if (prop.kind === 'stove' && w >= 2 && h >= 2) return 'hearthBig';
+  if (prop.kind === 'furnace' && w >= 2 && h >= 2) return 'furnaceBig';
+  if (prop.kind === 'anvil' && w >= 2) return 'anvilWide';
+  if (prop.kind === 'rack' && w >= 2) return 'rackWide';
+  if (prop.kind === 'press' && w >= 2 && h >= 2) return 'pressBig';
+  if (prop.kind === 'booth' && w >= 2 && h >= 2) return 'boothBig';
+  if (prop.kind === 'altar' && w >= 3) return 'altarBig';
+  if (prop.kind === 'millstone' && w >= 2) return 'millstoneBig';
+  if (prop.kind === 'sacks' && w >= 2) return 'sacksWide';
+  if (prop.kind === 'bench' && w >= 2) return 'benchWide';
   if (prop.kind === 'rug') return 'rug';
+  if (prop.kind === 'bedClinic') return 'bedClinic';
   return prop.kind;
 }
 
@@ -425,14 +439,16 @@ function paintProp(ctx, prop, atlases = null) {
   // (HollowProp.update ticks it down; the axe and pickaxe set it on a hit - Q-166).
   const jitter = prop.shakeTimer > 0 ? (Math.floor(prop.shakeTimer / 40) % 2 === 0 ? 1 : -1) : 0;
 
-  // Q-167/Q-168 Stage C: `interiors.png` carries the single-tile furniture, station and landmark
-  // prop cells (bed, table, counter, cabinet, bench, pew, altar, stove, furnace, anvil, rack,
-  // press, planter, booth, jukebox, board, rope, window, millstone, sacks, ladder, waterwheel,
+  // Q-167/Q-168/Q-169 Stage C: `interiors.png` carries the single-tile furniture, station and
+  // landmark prop cells (bed, table, counter, cabinet, bench, pew, altar, stove, furnace, anvil,
+  // rack, press, planter, booth, jukebox, board, rope, window, millstone, sacks, ladder, waterwheel,
   // signpost, lamp, flower, moonBloom, fence, log, bin, nightstand, chair, plantPot, coatRack,
-  // picture) and `interior_big.png` the multi-tile Farmhouse cells (bedBig, tableBig, counterWide,
-  // windowWide, rug) selected from the prop's footprint. A kind neither sheet carries (tree, rock,
-  // beacon, ghostCap, chest, ...) falls through to its own branch below, and a missing sheet/cell
-  // keeps the procedural stub.
+  // picture) and `interior_big.png` the multi-tile Cozy Pass cells (Farmhouse bedBig/tableBig/
+  // windowWide/counterWide/rug plus Q-169's furnaceBig, pressBig, hearthBig, millstoneBig, boothBig,
+  // bedClinic, counterLong, altarBig, sacksWide, anvilWide, rackWide, benchWide, windowChapel)
+  // selected from the prop's footprint. A kind neither sheet carries (tree, rock, beacon, ghostCap,
+  // chest, ...) falls through to its own branch below, and a missing sheet/cell keeps the
+  // procedural stub.
   const propCellName = interiorPropCell(prop);
   const propCell = spriteFrame('interiors', propCellName) ?? spriteFrame('interior_big', propCellName);
   if (propCell && drawSpriteFrame(ctx, propCell, atlases, x + jitter, y)) {
@@ -631,8 +647,9 @@ function paintProp(ctx, prop, atlases = null) {
     ctx.fillRect(x + 6, y + 5, 4, 4);
     ctx.fillStyle = '#3a2c1a';
     ctx.fillRect(x + 7, y + 6, 2, 2);
-  } else if (prop.kind === 'bed') {
-    // A wooden bed: headboard, white pillow and a coloured blanket (variant picks the colour).
+  } else if (prop.kind === 'bed' || prop.kind === 'bedClinic') {
+    // A wooden bed: headboard, white pillow and a coloured blanket (variant picks the colour). The
+    // Clinic cot (Q-169) shares this stub when the atlas bundle is missing.
     const blanket = ['#7a4a3a', '#4a6a8a', '#8a6a2a'][(prop.variant ?? 0) % 3];
     ctx.fillStyle = 'rgba(0,0,0,0.20)';
     ctx.fillRect(x + 1, y + 13, 14, 2);
