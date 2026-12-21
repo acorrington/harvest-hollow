@@ -34,7 +34,7 @@ const SNOW_COUNT = 70;
  *   weather is drawn under it)
  * @returns {{ id: string, target: string, order: number, draw: (ctx: CanvasRenderingContext2D, eng: object) => void }}
  */
-export function createPrecipitationLayer({ session, world, state }) {
+export function createPrecipitationLayer({ session, world, state, storm = () => false }) {
   /** @type {Array<{x: number, y: number, speed: number, len: number}>|null} */
   let rain = null;
   /** @type {Array<{x: number, y: number, speed: number, drift: number, phase: number}>|null} */
@@ -78,7 +78,10 @@ export function createPrecipitationLayer({ session, world, state }) {
       // any future outdoor location) draws weather — the source's own indoor exclusion.
       if (loc.isOutdoors !== true) return;
       const w = session.state;
-      const raining = w.isRaining === true || w.isGreenRain === true;
+      // M13 (Q-192): Storm Nights bring their own driving rain + strong wind lean even on a
+      // forecast-Sun day (session weather flags stay untouched; this is presentation).
+      const storming = typeof storm === 'function' && storm() === true;
+      const raining = w.isRaining === true || w.isGreenRain === true || storming;
       const snowing = w.isSnowing === true;
       if (!raining && !snowing) return;
 
@@ -94,20 +97,21 @@ export function createPrecipitationLayer({ session, world, state }) {
       if (snow == null) seedSnow(hud.w, hud.h);
 
       if (raining) {
-        // Slanted streaks: a slight wind lean, the same readable shape the source's rain passes give.
-        ctx.strokeStyle = 'rgba(168,198,232,0.55)';
+        // Slanted streaks: a slight wind lean on ordinary rain; Storm Night drives it hard sideways.
+        const lean = storming ? 0.34 : 0.12;
+        ctx.strokeStyle = storming ? 'rgba(178,206,238,0.72)' : 'rgba(168,198,232,0.55)';
         ctx.lineWidth = 1;
         ctx.beginPath();
         for (const drop of rain) {
-          drop.y += drop.speed * dt;
-          drop.x += drop.speed * 0.12 * dt; // the lean: ~12% horizontal drift per second of fall
+          drop.y += drop.speed * (storming ? 1.25 : 1) * dt;
+          drop.x += drop.speed * lean * dt;
           if (drop.y > hud.h) {
             drop.y = -drop.len;
             drop.x = Math.random() * hud.w;
           }
           if (drop.x > hud.w) drop.x -= hud.w;
           ctx.moveTo(drop.x, drop.y);
-          ctx.lineTo(drop.x - drop.len * 0.12, drop.y - drop.len);
+          ctx.lineTo(drop.x - drop.len * lean, drop.y - drop.len);
         }
         ctx.stroke();
       }

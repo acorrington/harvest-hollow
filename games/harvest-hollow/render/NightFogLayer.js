@@ -117,6 +117,7 @@ function drawFogLobe(ctx, cx, cy, radius, scaleX, scaleY, alpha) {
  */
 export function createNightFogLayer({
   session, world, state, camera, isDarkLocation = () => false, fogBoost = () => false, fogThin = () => 0,
+  fogWall = () => false,
 }) {
   return {
     id: 'fog',
@@ -132,9 +133,11 @@ export function createNightFogLayer({
       // M10 Fog Night: the banks thicken (and their alpha rises ~55%) when the evening is a fog night.
       // M11: every relit Beacon thins the fog a little (10% per flame, max 30% at 3/3).
       const boosted = typeof fogBoost === 'function' && fogBoost() === true;
+      // M13 (Q-192): Fog-Wall Nights thicken the M10 fog banks another 22% (a wall, not a veil).
+      const wall = typeof fogWall === 'function' && fogWall() === true;
       const thinRaw = typeof fogThin === 'function' ? Number(fogThin()) : 0;
       const thin = Number.isFinite(thinRaw) ? Math.max(0, Math.min(1, thinRaw)) : 0;
-      const strength = (boosted ? 1.55 : 1) * (1 - 0.30 * thin);
+      const strength = (boosted ? 1.55 : 1) * (wall ? 1.22 : 1) * (1 - 0.30 * thin);
       const view = eng?.view ?? { logicalWidth: 0, logicalHeight: 0 };
       const W = view.logicalWidth;
       const H = view.logicalHeight;

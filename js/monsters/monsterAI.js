@@ -221,6 +221,19 @@ function tickBlightCrawler(monster, worldCtx, dt, event) {
   }
   // Staying on the episode tile: a no-op — destruction requires leaving and re-arriving.
 
+  // M13 (Q-192) Fog-Wall: a surface Crawler with a lit lantern on the field chases the lantern
+  // carrier directly (ungated). The crop-blight episode above still applies, and the M10 fog-wave
+  // Crawlers (`fogNightCrawler`) keep their crop/torch targeting so the farm-defense loop holds.
+  if (worldCtx.fogWall === true && worldCtx.lantern != null && monster.fogNightCrawler !== true) {
+    const player = monster.findPlayer();
+    if (player) {
+      ai.channelMs = 0;
+      stepToward(monster, player.tile);
+      monster.movePosition(deltaMs);
+      return;
+    }
+  }
+
   // ---- Torch channel: standing on the torch being snuffed → channel, halt, snuff at 3s. ----
   const torchHere = ai.torchTarget
     ? lightsFor(worldCtx.registry, worldCtx.locationKey).find((l) => l.id === ai.torchTarget)

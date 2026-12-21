@@ -78,6 +78,8 @@ import { createIntroOverlay } from './render/IntroOverlay.js';
 // M11 (Q-188): the Beacon relight vision card and the Field Notes journal.
 import { createBeaconVisionOverlay } from './render/BeaconVisionOverlay.js';
 import { createFieldNotesOverlay } from './render/FieldNotesOverlay.js';
+// Q-191: the in-game Field Guide monster codex (L hotkey / pause row).
+import { createFieldGuideOverlay } from './render/FieldGuideOverlay.js';
 import { buildFieldNotes } from '../../js/progression/fieldNotes.js';
 import { createPrecipitationLayer } from './render/PrecipitationLayer.js';
 // Q-171: the night fog layer — cool haze bands, creeping edge veils and slow world-space fog banks
@@ -125,6 +127,16 @@ import {
   swingBufferAfterPress, swingBufferStep, hapticPattern,
 } from '../../js/combat/combatFeel.js';
 import { createCombatFeelLayer } from './render/CombatFeelLayer.js';
+// M13 (Signature Nights, Q-192): the pure night-rhythm/pressure-room rules and the presentation
+// layer for fog-wall landmark veils, storm lightning, watcher whispers and the relic halo.
+import {
+  STORM_NIGHT_EVERY, STORM_NIGHT_FIRST, WATCHER_STAGE, FIRST_CRY,
+  stormNightAt, fogWallNightAt, firstCryAt, signatureNightAt, watcherWhisperPulse,
+  stormLampRadiusScale, pressureRoomAt, BRIDGE_ROOM, PITCH_DARK_ROOM, RELIC_ROOM, GUARDIAN_ROOM,
+  isOnBridgeSpan, bridgeQuakeAt, bridgeCollapseDue, lightGuardianDamage, relicClaimReady,
+} from '../../js/monsters/signatureNights.js';
+import { createSignatureNightLayer } from './render/SignatureNightLayer.js';
+import { DeepDweller } from '../../js/characters/DeepDweller.js';
 // Milestone 4 (Chunk 5): the Cozy Fail State resolver — one headless `resolveCozyFail` both fail
 // triggers route through (0 HP and the 2:00 AM pass-out). It applies the penalty and the rescue
 // heal; the wake (porch warp, 50/100 stamina) is the shell's `beginSleep`, fed `wakeStamina`.
@@ -518,6 +530,52 @@ export function registerGame(engine, options = {}) {
     }).active;
   }
 
+  /** M13 (Q-192): the shared pure input read for the signature-night rules. */
+  function signatureNightInput() {
+    return {
+      daysPlayed: session.state.daysPlayed,
+      day1IntroDone: session.state.progression?.day1IntroDone === true,
+      beacons: session.state.beacons,
+    };
+  }
+  /** M13: tonight's signature identity (watcher / firstCry / storm / fogWall / quiet / lifted). */
+  function signatureNightNow() { return signatureNightAt(signatureNightInput()); }
+  /** M13: is tonight's calendar a Storm Night (days 4, 10, 16, ... — every 6th from Night 4)? */
+  function isStormNightNow() { return stormNightAt(signatureNightInput()).active; }
+  /** M13: is tonight's calendar a Fog-Wall Night (every M10 Fog Night)? */
+  function isFogWallNightNow() { return fogWallNightAt(signatureNightInput()).active; }
+  /** M13: is tonight the Night-2 First Cry? */
+  function isFirstCryNow() { return firstCryAt(signatureNightInput()).active; }
+  /**
+   * M13 review fix: Storm and Fog-Wall effects are NIGHT-time events only. The calendar helpers
+   * above decide the night's identity; these runtime gates add `isNight(world.clock)` so the
+   * storm rain/lightning and fog-wall veils/lantern-chasing never leak into the 6:00–18:00 day.
+   */
+  function isStormEffectNow() { return isStormNightNow() && isNight(world.clock); }
+  function isFogWallEffectNow() { return isFogWallNightNow() && isNight(world.clock); }
+
+  /** M13: clear every runtime Signature Nights field (title, load, KeyR, dawn). */
+  function resetSignatureNights() {
+    state.stormActive = false;
+    state.fogWallActive = false;
+    state.firstCryDoneDay = 0;
+    state.torchFlickerMs = 0;
+    state.lightningFlash = 0;
+    state.lightningTimerMs = 3200;
+    state.watcherWhisperMs = 0;
+    state.watcherFlinchMs = 0;
+    state.watcherElapsedMs = 0;
+    state.watcherWhisperPulse = null;
+    state.watcherHinted = false;
+    state.pressureRoomKey = '';
+    state.bridgeMs = 0;
+    state.bridgeWarned = false;
+    state.bridgeQuake = false;
+    state.relicClaimed = false;
+    state.relicWarned = false;
+    state.guardianHintCd = 0;
+  }
+
   /**
    * Parks every townsfolk actor at the tile its routine says it belongs at this minute: `work`
    * (morning), `errand` (midday, the Crossroads) or `indoor` (evening, behind the locked door).
@@ -853,6 +911,7 @@ export function registerGame(engine, options = {}) {
       // two-day afterglow (it is never serialized).
       beaconVisionOverlay?.close();
       fieldNotesOverlay?.close();
+      fieldGuideOverlay?.close();
       state.beaconAfterglow = null;
       // M12 (Q-189): the runtime town-life markers never survive a load.
       state.wailerLastNight = false;
@@ -860,6 +919,8 @@ export function registerGame(engine, options = {}) {
       state.townChatKey = null;
       // M14 (Q-190): combat-feel transients (hitstop, flash, swing/bash arcs, dodge, buffer) reset.
       resetCombatFeel();
+      // M13 (Q-192): signature-night / pressure-room transients reset on load.
+      resetSignatureNights();
       // M11 review fix: the runtime-only Long Watch marker never survives a load.
       if (session.state.progression != null) delete session.state.progression.ending;
       // Milestone 5: the zone topology rebuilds IN PLACE off the RESTORED beacon bag — the
@@ -1065,6 +1126,28 @@ export function registerGame(engine, options = {}) {
     bellRippleTotalMs: BELL_RIPPLE_MS,
     lastHealth: Number.isFinite(player.health) ? player.health : 0,
     lastHaptic: null,
+    // M13 (Q-192): Signature Nights runtime state — never serialized. Storm/fog-wall flags, the
+    // first-cry / storm-warning latches, torch flicker, lightning flash/timer, Night-1 watcher
+    // whisper/flinch timers, pressure-room tracking (bridge cycle warn/collapse, relic claim,
+    // guardian hint cooldown).
+    stormActive: false,
+    fogWallActive: false,
+    firstCryDoneDay: 0,
+    torchFlickerMs: 0,
+    lightningFlash: 0,
+    lightningTimerMs: 3200,
+    watcherWhisperMs: 0,
+    watcherFlinchMs: 0,
+    watcherElapsedMs: 0,
+    watcherWhisperPulse: null,
+    watcherHinted: false,
+    pressureRoomKey: '',
+    bridgeMs: 0,
+    bridgeWarned: false,
+    bridgeQuake: false,
+    relicClaimed: false,
+    relicWarned: false,
+    guardianHintCd: 0,
   };
   /** @type {ReturnType<typeof setTimeout>|null} the real-time hitstop resume timer */
   let hitstopTimer = null;
@@ -1532,6 +1615,7 @@ export function registerGame(engine, options = {}) {
     // two-day afterglow clears on a return to title.
     beaconVisionOverlay?.close();
     fieldNotesOverlay?.close();
+    fieldGuideOverlay?.close();
     state.beaconAfterglow = null;
     // M12 (Q-189): the runtime town-life markers clear on a return to title too.
     state.wailerLastNight = false;
@@ -1539,6 +1623,8 @@ export function registerGame(engine, options = {}) {
     state.townChatKey = null;
     // M14 (Q-190): combat-feel transients clear and any hitstop hold releases on the title return.
     resetCombatFeel();
+    // M13 (Q-192): signature-night / pressure-room transients clear on the title return too.
+    resetSignatureNights();
     // Milestone 6: the DOM pause menu closes like the rest — its `close()` is the
     // idempotent no-op if it was never up — and the touch strip hides with the card:
     // it owns the play screen, and the title owns this one.
@@ -1888,6 +1974,38 @@ export function registerGame(engine, options = {}) {
     recipes: [...(player.craftingRecipes?.keys?.() ?? [])],
   });
   const fieldNotesOverlay = createFieldNotesOverlay({ engine, readNotes: readFieldNotes });
+  // Q-191: the Field Guide monster codex (DOM-safe null headless; pauses under 'guide').
+  const fieldGuideOverlay = createFieldGuideOverlay({ engine });
+
+  /** Q-191: is a live-play guard satisfied for opening a codex/journal card? */
+  function canOpenCodexCard() {
+    return state.screen === 'playing' && !state.sleeping && state.fadeTarget === 0;
+  }
+
+  /** Q-191: open the Field Guide from the pause menu (opens the card first, then closes pause). */
+  function openFieldGuide(tab = null) {
+    if (fieldGuideOverlay == null) return false;
+    if (fieldGuideOverlay.isOpen()) {
+      fieldGuideOverlay.close();
+      return true;
+    }
+    if (!canOpenCodexCard()) return false;
+    fieldGuideOverlay.open(tab);
+    pauseOverlay?.close();
+    touchControls?.setEnabled(false);
+    return true;
+  }
+
+  /** Q-191: L hotkey toggle from live play; refuses over pause, sleep, fade or another modal. */
+  function toggleFieldGuide() {
+    if (fieldGuideOverlay == null) return false;
+    if (fieldGuideOverlay.isOpen()) {
+      fieldGuideOverlay.close();
+      return true;
+    }
+    if (!canOpenCodexCard() || engine.paused) return false;
+    return openFieldGuide();
+  }
 
   /** M11: is a Beacon afterglow (two-day town dialogue shift) active right now? */
   function beaconAfterglowActive() {
@@ -2316,6 +2434,7 @@ export function registerGame(engine, options = {}) {
     onCraftTorch: () => craftTorch(),
     onMuteToggle: () => toggleMute(),
     onReplayIntro: () => replayIntro(),
+    onFieldGuide: () => openFieldGuide(),
     onFieldNotes: () => openFieldNotes(),
     onTitle: () => showTitle(),
     settings,
@@ -3064,6 +3183,12 @@ export function registerGame(engine, options = {}) {
         toggleFieldNotes();
         return true;
       }
+      case 'KeyL': {
+        // Q-191: L toggles the Field Guide monster codex from live play (pause menu row too).
+        event.preventDefault?.();
+        toggleFieldGuide();
+        return true;
+      }
       case 'Escape':
       case 'KeyP': {
         // Milestone 9: a map that is up takes Escape/KeyP first (close, never open the pause menu
@@ -3278,6 +3403,8 @@ export function registerGame(engine, options = {}) {
         state.townChatKey = null;
         // M14 (Q-190): combat-feel transients clear on the fresh run.
         resetCombatFeel();
+        // M13 (Q-192): signature-night / pressure-room transients clear on the fresh run.
+        resetSignatureNights();
         // Milestone 5: the Beacons go dark again and the Day-1 story bag rolls back to beat 0 —
         // both IN PLACE, so the bag identities the closures and the serializer hold survive the
         // reset. The fresh `foragedToday` empties with the rest (commands.js's ADVANCE_DAY clears
@@ -3574,10 +3701,14 @@ export function registerGame(engine, options = {}) {
         if (curfewEveEdge({ prevMinute, minute })) {
           audio.cue('curfewBell');
           ringBellRipple(); // M14 (Q-190): the 5:30 eve bell gets the same visual ripple
-          // M10: a Fog Night gets an early warning at the eve bell so the player can light the field.
-          toast(isFogNightNow()
-            ? 'The 5:30 bell rings - the town closes up, and fog is gathering. Light your crops before dark.'
-            : 'The 5:30 bell — the town is closing up. Doors lock at six.');
+          // M10/M13: Fog-Wall and Storm Nights get an early warning at the eve bell.
+          if (isStormNightNow()) {
+            toast('The 5:30 bell rings — wind is rising. A storm is coming with the dark; keep your own light close.');
+          } else if (isFogNightNow()) {
+            toast('The 5:30 bell rings - the town closes up, and fog is gathering into a wall. Light your crops before dark.');
+          } else {
+            toast('The 5:30 bell - the town is closing up. Doors lock at six.');
+          }
         }
         audio.setCricket(cricketAmbient({ minute, isOutdoors: outdoors, nearestHollowedTiles: nearestLiveHollowedTiles(loc) }));
         // Q-172: The Wailer is due once per night after midnight (Night 2+, outdoors, Beacon #3 unlit).
@@ -3661,9 +3792,13 @@ export function registerGame(engine, options = {}) {
             }
           }
           else if (phase === 'night') {
-            toast(isFogNightNow()
-              ? 'Nightfall — a fog night. Blight-Crawlers will crawl for unlit crops.'
-              : 'Nightfall — the dark rolls in, and the fog with it.');
+            if (isStormNightNow()) {
+              toast('Nightfall — a storm breaks over the valley. Rain lashes the lamps and streetlamps sputter.');
+            } else if (isFogNightNow()) {
+              toast('Nightfall — a fog-wall night. Blight-Crawlers will crawl for unlit crops and hunt your lantern.');
+            } else {
+              toast('Nightfall — the dark rolls in, and the fog with it.');
+            }
             // Milestone 4 (Q-154): the outdoor raid spawns on the night edge — surface locations
             // only, capped, and cleared again at dawn (the sleep callback) / KeyR / a load.
             spawnNightThreats();
@@ -4114,6 +4249,9 @@ export function registerGame(engine, options = {}) {
           dark: isDarkLocation(session.activeLocationKey),
           indoor: loc.isOutdoors === false,
           location: loc,
+          // M13 (Q-192): Fog-Wall Nights make surface Crawlers chase the lit lantern. Night +
+          // outdoors only (never leaks into daytime or the Mine).
+          fogWall: loc.isOutdoors === true && isFogWallEffectNow(),
         };
         for (const event of tickMonsters(monsters, worldCtx, dt)) {
           handleMonsterEvent(event, loc);
@@ -4137,6 +4275,244 @@ export function registerGame(engine, options = {}) {
       },
     },
     12,
+  );
+
+  /** M13 (Q-192): the active mine floor number, or null outside a shaft. */
+  function activeMineLevel() {
+    const key = session.activeLocationKey;
+    if (typeof key === 'string') {
+      const match = /^UndergroundMine(\d+)$/.exec(key);
+      if (match) return Number(match[1]);
+    }
+    const loc = session.activeLocation;
+    return Number.isInteger(loc?.mineLevel) ? loc.mineLevel : null;
+  }
+
+  /**
+   * M13 (Q-192): F14's light-reactive guardian. Promotes a live Deep-Dweller on the floor (or
+   * spawns one at the room's guardian tile when the band rolled none) and wraps its takeDamage so
+   * light pierces its shell (1.5×) while shadow armours it (0.5×). Idempotent per monster.
+   */
+  function wireLightGuardian(guardian) {
+    if (guardian == null || guardian.lightReactiveWired === true) return guardian;
+    guardian.lightReactive = true;
+    guardian.lightReactiveWired = true;
+    const baseTakeDamage = guardian.takeDamage.bind(guardian);
+    guardian.takeDamage = (damage, xTraj, yTraj, isBomb, addedPrecision, who, hitContext) => {
+      // M13 review fix: respect the lantern's actual radius/fuel by letting getSafetyState merge the
+      // lantern light (with tier/repels) instead of treating any lit lantern as exposing anywhere.
+      const night = session.state.night;
+      const registry = night?.lightRegistry ?? null;
+      const lantern = night?.lantern ?? null;
+      const key = session.activeLocationKey;
+      let exposed = false;
+      if (registry != null) {
+        const extraLights = [];
+        if (lantern?.isOn === true && (Number(lantern.fuel) || 0) > 0) {
+          extraLights.push({
+            x: player.tilePoint.x,
+            y: player.tilePoint.y,
+            radius: lanternRadius(lantern),
+            kind: 'lantern',
+            tier: 'soft',
+            repels: lanternRepels(lantern),
+          });
+        }
+        exposed = getSafetyState(registry, key, guardian.tilePoint.x, guardian.tilePoint.y, { extraLights }).tier !== 'none';
+      }
+      if (!exposed && state.guardianHintCd <= 0) {
+        // M13 review fix: 6,000 ms (the system decays guardianHintCd by dtMs, not seconds).
+        state.guardianHintCd = 6000;
+        toast('The dark shields the guardian — shine a light on it.');
+      }
+      return baseTakeDamage(lightGuardianDamage(damage, exposed), xTraj, yTraj, isBomb, addedPrecision, who, hitContext);
+    };
+    return guardian;
+  }
+
+  function ensureLightGuardian(loc) {
+    if (loc == null || !Array.isArray(loc.characters)) return null;
+    // M13 review fix: latch once per shaft instance — killing the guardian (or any band
+    // Deep-Dweller promoted to it) must never respawn a fresh one every frame.
+    if (loc._lightGuardianSeeded === true) return loc._lightGuardian && loc._lightGuardian.health > 0 ? loc._lightGuardian : null;
+    let guardian = loc.characters.find((c) => c != null && c.isMonster === true && c.lightReactive === true && c.health > 0);
+    if (guardian == null) {
+      guardian = loc.characters.find((c) => c != null && c.isMonster === true && c.archetype === 'deepDweller' && c.health > 0);
+    }
+    if (guardian == null) {
+      guardian = new DeepDweller({
+        game1Random: loc.mineRandom ?? loc.game1Random ?? null,
+        mineMonster: true,
+      });
+      const tile = GUARDIAN_ROOM.guardianTile;
+      guardian.setTilePosition(tile.x, tile.y);
+      if (typeof loc.addCharacter === 'function') loc.addCharacter(guardian);
+      guardian._refreshCache?.();
+    }
+    loc._lightGuardianSeeded = true;
+    loc._lightGuardian = guardian;
+    wireLightGuardian(guardian);
+    return guardian;
+  }
+
+  engine.addSystem(
+    {
+      id: 'signatureNights',
+      /**
+       * M13 (Q-192): the shell-side signature-night stage manager. Runs after the monster feed
+       * (order 12) and before combat feel (14): storm/flags + lightning pulses, Night-2 first cry,
+       * Night-1 watcher whisper/flinch pulses, and the four deeper-mine pressure rooms (F7 bridge,
+       * F8 pitch dark via the light pass, F13 relic claim, F14 light-reactive guardian).
+       */
+      update(dt) {
+        if (state.sleeping) return;
+        const dtMs = dt * 1000;
+        const loc = session.activeLocation ?? world;
+        const sig = signatureNightNow();
+        // M13 review fix: runtime flags are NIGHT-gated (isNight), never the calendar alone — no
+        // storm rain/lightning at 6 AM and no fog-wall veil/lantern-chasing in daylight.
+        state.stormActive = sig.storm && isNight(world.clock);
+        state.fogWallActive = sig.fogWall && isNight(world.clock);
+        if (state.torchFlickerMs > 0) state.torchFlickerMs = Math.max(0, state.torchFlickerMs - dtMs);
+        if (state.watcherWhisperMs > 0) state.watcherWhisperMs = Math.max(0, state.watcherWhisperMs - dtMs);
+        if (state.watcherFlinchMs > 0) state.watcherFlinchMs = Math.max(0, state.watcherFlinchMs - dtMs);
+        if (state.guardianHintCd > 0) state.guardianHintCd = Math.max(0, state.guardianHintCd - dtMs);
+        if (state.lightningFlash > 0) state.lightningFlash = Math.max(0, state.lightningFlash - dt * 2.8);
+
+        // Storm Night: deterministic lightning flashes + thunder while outdoors and night.
+        if (state.stormActive && loc.isOutdoors === true) {
+          state.lightningTimerMs -= dtMs;
+          if (state.lightningTimerMs <= 0) {
+            const day = session.state.daysPlayed ?? 1;
+            state.lightningTimerMs = 4200 + ((day * 977 + Math.floor(state.drift * 10)) % 3600);
+            // Reduced motion: thunder still sounds, but no strobing full-screen flash or shake.
+            state.lightningFlash = reducedMotion() ? 0 : 1;
+            audio.cue('thunder', { volume: 0.45 });
+            if (!reducedMotion()) camera.shake = Math.max(camera.shake, 0.35);
+          }
+        } else if (!state.stormActive) {
+          state.lightningTimerMs = 3200;
+        }
+
+        // Night 2 — the first Wailer cry at nightfall, with a torch-flicker beat.
+        if (isFirstCryNow() && isNight(world.clock) && state.firstCryDoneDay !== session.state.daysPlayed) {
+          state.firstCryDoneDay = session.state.daysPlayed;
+          state.torchFlickerMs = FIRST_CRY.torchFlickerMs;
+          audio.cue('wailerScream', { volume: FIRST_CRY.volume });
+          toast('Far past the treeline, something cries for the first time. The torches gutter.');
+        }
+
+        // Night 1 — the watcher whispers and flinches as the farmer nears, but never moves.
+        const watcher = state.railWatcher;
+        if (watcher != null && watcher.currentLocation === loc) {
+          state.watcherElapsedMs += dtMs;
+          // M13 review fix: the rail watcher is skipped by the monsters feed, so set the animTime
+          // the painter's flinch offset reads (and honour reduced motion for the shudder).
+          watcher.animTime = state.drift;
+          if (watcher.flinch > 0) watcher.flinch = Math.max(0, watcher.flinch - dt * 2);
+          const dist = Math.hypot(watcher.tilePoint.x - player.tilePoint.x, watcher.tilePoint.y - player.tilePoint.y);
+          const pulse = watcherWhisperPulse({ elapsedMs: state.watcherElapsedMs, distanceTiles: dist, stage: WATCHER_STAGE });
+          if (pulse.pulse != null && pulse.pulse !== state.watcherWhisperPulse) {
+            state.watcherWhisperPulse = pulse.pulse;
+            state.watcherWhisperMs = WATCHER_STAGE.whisperPulseMs;
+            state.watcherFlinchMs = WATCHER_STAGE.flinchMs;
+            watcher.flinch = reducedMotion() ? 0 : 1;
+            audio.cue('watcherWhisper', { volume: 0.55 });
+            if (!state.watcherHinted) {
+              state.watcherHinted = true;
+              toast('A dry whisper drifts from the treeline — the watcher flinches, but does not move.');
+            }
+          }
+        } else {
+          state.watcherElapsedMs = 0;
+          state.watcherWhisperPulse = null;
+        }
+
+        // Deeper-mine pressure rooms (F7 bridge, F8 pitch dark, F13 relic, F14 guardian).
+        const level = activeMineLevel();
+        const room = level == null ? null : pressureRoomAt(level);
+        const roomKey = room == null ? '' : `${session.activeLocationKey}|${room.id}`;
+        if (roomKey !== state.pressureRoomKey) {
+          state.pressureRoomKey = roomKey;
+          state.bridgeMs = 0;
+          state.bridgeWarned = false;
+          state.bridgeQuake = false;
+          // M13 review fix: the F13 relic claim persists on the cached shaft instance, so leaving
+          // and re-entering F13 the same day cannot re-grant the reward; a fresh shaft resets it.
+          state.relicClaimed = room?.id === 'relicRoom' && loc._relicClaimed === true;
+          state.relicWarned = false;
+          if (room != null) toast(room.hint);
+        }
+        if (room == null) return;
+        if (room.id === 'collapsingBridge') {
+          state.bridgeMs += dtMs;
+          if (bridgeCollapseDue(state.bridgeMs, BRIDGE_ROOM)) {
+            const onSpan = isOnBridgeSpan(player.tilePoint, BRIDGE_ROOM);
+            if (onSpan) {
+              if (player.canBeDamaged()) player.takeDamage(BRIDGE_ROOM.damage, false, null);
+              camera.shake = Math.max(camera.shake, 1.6);
+              const feet = camera.worldToLogical(player.feetPoint().x, player.feetPoint().y);
+              particles.burst(feet.x, feet.y, '#b8b0a0', 14, 52);
+              toast('The stone bridge gives way — you scramble clear!');
+            } else {
+              toast('Behind you, the old bridge crashes into the dark.');
+              camera.shake = Math.max(camera.shake, 0.4);
+            }
+            state.bridgeMs = 0;
+            state.bridgeWarned = false;
+            state.bridgeQuake = false;
+          } else if (!state.bridgeWarned && bridgeQuakeAt(state.bridgeMs, BRIDGE_ROOM)) {
+            state.bridgeWarned = true;
+            state.bridgeQuake = true;
+            toast('The south span groans — it will not hold much longer!');
+            camera.shake = Math.max(camera.shake, 0.45);
+          }
+        } else if (room.id === 'relicRoom') {
+          const alive = (loc.characters ?? []).filter((c) => c != null && c.isMonster === true && c.health > 0).length;
+          const near = Math.abs(player.tilePoint.x - room.relicTile.x) <= room.claimRadius
+            && Math.abs(player.tilePoint.y - room.relicTile.y) <= room.claimRadius;
+          if (!near) {
+            state.relicWarned = false;
+          } else if (!state.relicClaimed) {
+            if (!relicClaimReady({ aliveMonsters: alive, claimed: state.relicClaimed })) {
+              if (!state.relicWarned) {
+                state.relicWarned = true;
+                toast('The relic is sealed while the chamber guardians stir.');
+              }
+            } else {
+              // M13 review fix: never destroy the items on a full pack — check room first and leave
+              // the relic unclaimed (the gold is also withheld until everything fits).
+              const outputs = Object.fromEntries(room.reward.items.map((item) => [item.itemId, item.stack]));
+              if (!hasRoomForOutputs(player.items, player.maxItems, outputs, {})) {
+                if (!state.relicWarned) {
+                  state.relicWarned = true;
+                  toast('Your pack is full — the relic waits.');
+                }
+              } else {
+                state.relicClaimed = true;
+                loc._relicClaimed = true;
+                player.money = (player.money ?? 0) + room.reward.gold;
+                for (const item of room.reward.items) {
+                  const made = createDebrisItem(item.itemId, item.stack);
+                  if (made != null) player.addItemToInventoryBool(made);
+                }
+                audio.cue('pickup');
+                camera.shake = Math.max(camera.shake, 0.5);
+                const center = camera.worldToLogical(
+                  (room.relicTile.x + 0.5) * (loc.tileSize ?? SIM_TILE),
+                  (room.relicTile.y + 0.5) * (loc.tileSize ?? SIM_TILE),
+                );
+                particles.burst(center.x, center.y, '#ffe89a', 16, 54);
+                toast(`The relic answers your lantern — ${room.reward.gold}g and 2 Shadow Dust.`);
+              }
+            }
+          }
+        } else if (room.id === 'lightGuardian') {
+          ensureLightGuardian(loc);
+        }
+      },
+    },
+    13,
   );
 
   engine.addSystem(
@@ -5522,8 +5898,14 @@ export function registerGame(engine, options = {}) {
         state.wailerLastNight = state.wailerSpawnedTonight === true;
         state.townRitualKey = null;
         state.townChatKey = null;
+        // M13 (Q-192): remember whether the Night-1 watcher survived to dawn (it melts with the
+        // sunrise — no fight, no loot) before despawnNightThreats clears the handle.
+        const watcherVanished = state.railWatcher != null;
+        const watcherNote = watcherVanished ? ' The watcher is gone with the dawn.' : '';
         // M14 (Q-190): dawn clears the day's combat-feel transients too (hitstop released).
         resetCombatFeel();
+        // M13 (Q-192): dawn clears the signature-night / pressure-room transients.
+        resetSignatureNights();
         // Milestone 4 (Q-154): the raid ends at dawn — every outdoor party leaves with the night.
         // The phase re-sync above means the time system's edge never sees night -> day, so this
         // callback is where the despawn lives (KeyR and SNAPSHOT_IMPORTED carry the same call).
@@ -5584,13 +5966,13 @@ export function registerGame(engine, options = {}) {
         // The overnight sale's take (Game1.cs L8061) is reported here: gold only ever enters the farm
         // through the bin, so a night that shipped nothing sells nothing and says so by omission.
         const soldNote = farmSummary?.sold > 0 ? ` · shipped goods sold for ${farmSummary.sold}g` : '';
-        toast(`Day ${day} — ${farmSummary?.ready ?? 0} ready to harvest${soldNote}.`);
+        toast(`Day ${day} — ${farmSummary?.ready ?? 0} ready to harvest${soldNote}.${watcherNote}`);
         // Milestone 4 (Chunk 5): the Cozy Fail State's rescue beat. Vance carried the farmer home;
         // the resolver's penalty is reported here, and the pendingFail guard's window closes with
         // the wake. A plain bed / debug rollover (no `fromFail`) keeps the day toast as the last word.
         if (options.fromFail) {
           state.pendingFail = null;
-          toast(options.failNote ?? 'Vance found you passed out and carried you home.');
+          toast((options.failNote ?? 'Vance found you passed out and carried you home.') + watcherNote);
         }
         // Milestone 9: the morning lead — from Day 2 on, the wake toast names the next concrete
         // step (the first unlit beacon's recipe) unless a fail note already had the last word.
@@ -5600,7 +5982,7 @@ export function registerGame(engine, options = {}) {
             beacons: session.state.beacons,
             daysPlayed: session.state.daysPlayed,
           });
-          if (morningLead != null) toast(`Lead: ${morningLead}`);
+          if (morningLead != null) toast(`Lead: ${morningLead}${watcherNote}`);
         }
         // Phase 15: the night is the save point — the demo writes the `'auto'` slot through the
         // same command the save menu drives, after the rollover, the warp-home and the refill
@@ -5762,8 +6144,12 @@ export function registerGame(engine, options = {}) {
         // whatever the clock says, so the Mine is dark at noon and a lit lantern is the only light down
         // there. The outdoor zones take the clock's curve untouched.
         let darkness = darknessAt(world.clock);
-        if (isDarkLocation(key)) darkness = Math.max(darkness, NIGHT_DARKNESS);
-        else if (loc.isOutdoors === false) darkness = 0;
+        // M13 (Q-192): F8's Pitch-Dark Chamber drains even the mine's usual ambient light.
+        const mineLevel = activeMineLevel();
+        const pressure = mineLevel == null ? null : pressureRoomAt(mineLevel);
+        if (isDarkLocation(key)) {
+          darkness = Math.max(darkness, pressure?.id === 'pitchDark' ? pressure.darkness : NIGHT_DARKNESS);
+        } else if (loc.isOutdoors === false) darkness = 0;
         if (darkness <= 0.01) return;
 
         ctx.save();
@@ -5826,6 +6212,15 @@ export function registerGame(engine, options = {}) {
             radiusPx *= 0.92 + 0.08 * Math.sin(state.drift * 2.2 + light.x * 1.3 + light.y * 0.7);
           } else if (light.kind === 'wickReed') {
             radiusPx *= 0.95 + 0.05 * Math.sin(state.drift * 5 + light.x * 1.1);
+          }
+          // M13 (Q-192) light-pass beats: Pitch-Dark shrinks every glow; Night 2's first cry makes
+          // torches gutter; Storm Nights make streetlamps sputter on their own rhythm.
+          if (pressure?.id === 'pitchDark') radiusPx *= pressure.lightScale;
+          if (light.kind === 'torch' && state.torchFlickerMs > 0) {
+            radiusPx *= 0.62 + 0.24 * Math.abs(Math.sin(state.drift * 24 + light.x * 1.7));
+          }
+          if (light.kind === 'streetlamp' && state.stormActive) {
+            radiusPx *= stormLampRadiusScale({ kind: light.kind, x: light.x, drift: state.drift });
           }
           // Punch: solid at the core, soft at the rim — the light fully clears the tint near its centre.
           const punch = ctx.createRadialGradient(c.x, c.y, radiusPx * 0.15, c.x, c.y, radiusPx);
@@ -5892,6 +6287,8 @@ export function registerGame(engine, options = {}) {
     session, world, state, camera, isDarkLocation,
     // M10: Fog Nights thicken the drifting banks (opt-in read so ordinary nights are unchanged).
     fogBoost: () => isFogNightNow(),
+    // M13 (Q-192): Fog-Wall Nights thicken them another 22% on top (night-gated).
+    fogWall: () => isFogWallEffectNow(),
     // M11: every relit Beacon thins the valley fog a little (10% per flame). Count the persisted
     // beacon bag directly (Beacon #3 lives in Mine F15 and has no overworld zone light row).
     fogThin: () => {
@@ -5904,7 +6301,17 @@ export function registerGame(engine, options = {}) {
   // Step 5: the three UI draw layers, built by their deps-injected factories.
 
   // Phase 14: the outdoor rain/snow visual, screen-space over the scene and under the HUD.
-  engine.addDrawLayer(createPrecipitationLayer({ session, world, state }), 20);
+  engine.addDrawLayer(createPrecipitationLayer({
+    session, world, state,
+    // M13 (Q-192): Storm Nights drive heavy, wind-leaned rain even on a forecast-Sun day (night only).
+    storm: () => isStormEffectNow(),
+  }), 20);
+  // M13 (Q-192): fog-wall landmark veils, storm lightning, watcher whispers and the relic halo —
+  // UI layer order 24 (above precipitation 20, below combat feel 28 and HUD 30).
+  engine.addDrawLayer(createSignatureNightLayer({
+    session, world, state, camera,
+    fogWall: () => isFogWallEffectNow(),
+  }), 24);
 
   // Milestone 3: the HUD's beacon tracker — the two seeded beacons and whether the farmer stands
   // near one right now (`beaconNear`, the same proximity the dialogue selector's beacon pool reads).
@@ -5958,6 +6365,7 @@ export function registerGame(engine, options = {}) {
         introOverlay?.isOpen() === true ||
         beaconVisionOverlay?.isOpen() === true ||
         fieldNotesOverlay?.isOpen() === true ||
+        fieldGuideOverlay?.isOpen() === true ||
         dialogueOverlay?.isOpen() === true ||
         npcShopOverlay?.isOpen() === true ||
         shopOverlay?.isOpen() === true ||
@@ -6001,10 +6409,21 @@ export function registerGame(engine, options = {}) {
   game.tryDodge = tryDodge;
   game.tryLanternBash = tryLanternBash;
   game.haptic = haptic;
+  // M13 (Q-192): Signature Nights seams for QA/tests.
+  game.signatureNightNow = signatureNightNow;
+  game.isStormNightNow = isStormNightNow;
+  game.isFogWallNightNow = isFogWallNightNow;
+  game.isStormEffectNow = isStormEffectNow;
+  game.isFogWallEffectNow = isFogWallEffectNow;
+  game.isFirstCryNow = isFirstCryNow;
+  game.activeMineLevel = activeMineLevel;
   game.beaconVisionOverlay = beaconVisionOverlay;
   game.fieldNotesOverlay = fieldNotesOverlay;
   game.openFieldNotes = openFieldNotes;
   game.toggleFieldNotes = toggleFieldNotes;
+  game.fieldGuideOverlay = fieldGuideOverlay;
+  game.openFieldGuide = openFieldGuide;
+  game.toggleFieldGuide = toggleFieldGuide;
   game.beaconAfterglowActive = beaconAfterglowActive;
   game.saves = saves;
   game.settings = settings;

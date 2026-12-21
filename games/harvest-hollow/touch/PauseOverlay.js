@@ -38,6 +38,8 @@
  * @param {() => void} options.onTitle the shell's `showTitle()` — which closes this overlay
  * @param {(() => void)|null} [options.onReplayIntro] Q-179: replays the story intro over the live
  *   run (the shell closes this menu and opens IntroOverlay); omitted -> no row is rendered
+ * @param {(() => void)|null} [options.onFieldGuide] Q-191: opens the Field Guide monster codex
+ *   (the shell opens FieldGuideOverlay first, then closes this menu); omitted -> no row
  * @param {(() => void)|null} [options.onFieldNotes] M11 (Q-188): opens the Field Notes journal
  *   (the shell opens FieldNotesOverlay first, then closes this menu); omitted -> no row
  * @param {(text: string) => void} [options.toast] the shell's toast, for action feedback
@@ -47,7 +49,7 @@
  *            isOpen: () => boolean, setMuted: (muted: boolean) => void,
  *            destroy: () => void }|null}
  */
-export function createPauseOverlay({ engine, onSaveLoad, onCraftTorch, onMuteToggle, onTitle, onReplayIntro = null, onFieldNotes = null, settings = null }) {
+export function createPauseOverlay({ engine, onSaveLoad, onCraftTorch, onMuteToggle, onTitle, onReplayIntro = null, onFieldGuide = null, onFieldNotes = null, settings = null }) {
   if (typeof document === 'undefined' || !document.body || typeof document.createElement !== 'function') {
     return null;
   }
@@ -174,7 +176,9 @@ export function createPauseOverlay({ engine, onSaveLoad, onCraftTorch, onMuteTog
     refreshLabels();
   });
 
-  // M11 (Q-188): Field Notes — the player's "what now?" journal (also on the N hotkey), rendered
+  // Q-191: Field Guide - the monster codex (also on the L hotkey), rendered only when wired.
+  if (typeof onFieldGuide === 'function') makeRow('Field Guide', () => onFieldGuide());
+  // M11 (Q-188): Field Notes - the player's "what now?" journal (also on the N hotkey), rendered
   // only when the shell wires the callback.
   if (typeof onFieldNotes === 'function') makeRow('Field Notes', () => onFieldNotes());
 

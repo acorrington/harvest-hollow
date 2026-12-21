@@ -426,7 +426,7 @@ const COLORS = Object.freeze({
 // Every code handled in the hotkey switch below must appear here: the listener early-returns on codes
 // that are absent, so a case without an entry here is dead code (this once silently ate `KeyP`).
 // Milestone 9: 'Tab' toggles Vance's road map (guarded so it only opens from live play).
-const HOTKEY_CODES = ['Escape', 'KeyP', 'Tab', 'KeyN', 'F2', 'F3', 'F4', 'F5', 'F6', 'F8', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Minus', 'Equal', 'Digit0', 'Backquote', 'KeyR', 'KeyB', 'KeyT', 'KeyM', 'KeyF', 'KeyG', 'KeyH', 'KeyO', 'KeyQ', 'KeyZ'];
+const HOTKEY_CODES = ['Escape', 'KeyP', 'Tab', 'KeyN', 'F2', 'F3', 'F4', 'F5', 'F6', 'F8', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Minus', 'Equal', 'Digit0', 'Backquote', 'KeyR', 'KeyB', 'KeyT', 'KeyM', 'KeyF', 'KeyG', 'KeyH', 'KeyO', 'KeyQ', 'KeyZ', 'KeyL'];
 
 /** Movement + tool codes, polled through `InputManager`'s action bindings. */
 const POLLED_CODES = [

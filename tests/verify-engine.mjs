@@ -3686,6 +3686,68 @@ check('M14 Combat Feel: dodge-step costs stamina and moves, lantern bash repels 
   }
 });
 
+check('Q-191/Q-192 Field Guide headless null + Signature Nights shell beats: Storm Night lightning/toast, Fog-Wall flag, Night-2 first cry torch flicker', () => {
+  const canvas = makeCanvas({ parentWidth: 2560, parentHeight: 1440 });
+  const savedGetElementById = doc.getElementById;
+  const savedDocumentElement = doc.documentElement;
+  doc.getElementById = (id) => (id === 'game' ? canvas : null);
+  doc.documentElement = { setAttribute() {}, dataset: {} };
+  try {
+    const game = mainModule.startGame({ canvas });
+    const engine = game.engine;
+    const { session } = game;
+    engine.stop();
+    own(engine);
+    engine.start();
+    keys.down('Enter');
+    keys.up('Enter');
+    drive(engine, 2);
+    // Q-191: headless has no document.body -> the Field Guide overlay is null and safe.
+    assert.equal(game.fieldGuideOverlay, null, 'Field Guide overlay is null headless');
+    assert.equal(game.openFieldGuide(), false, 'openFieldGuide is a safe no-op headless');
+    assert.equal(game.toggleFieldGuide(), false, 'toggleFieldGuide is a safe no-op headless');
+    // Q-192: Storm Night (Day 4) — identity, nightfall toast, lightning pulse + storm flag.
+    session.state.progression.beatIndex = 1;
+    session.state.progression.day1IntroDone = true;
+    session.state.daysPlayed = 4;
+    session.state.beacons = { homestead: false, woods: false, mine: false };
+    assert.equal(game.signatureNightNow().id, 'storm');
+    assert.equal(game.isStormNightNow(), true);
+    assert.equal(game.isStormEffectNow(), false, 'storm effects are night-gated (not during the day)');
+    assert.equal(game.state.stormActive, false, 'daytime day-4 run has no storm visuals/audio');
+    game.state.phase = 'dusk';
+    game.world.clock = hollowClockModule.NIGHTFALL_MINUTE - 0.5;
+    drive(engine, 1);
+    game.world.clock = hollowClockModule.NIGHTFALL_MINUTE + 0.1;
+    drive(engine, 1);
+    assert.ok(String(game.state.toast).includes('storm'), `storm nightfall toast, got "${game.state.toast}"`);
+    assert.equal(game.state.stormActive, true, 'signature system marks stormActive at night');
+    assert.equal(game.isStormEffectNow(), true, 'storm effects active once night falls');
+    game.state.lightningTimerMs = 0;
+    drive(engine, 1);
+    assert.ok(game.state.lightningFlash > 0.5, `storm lightning flashes (${game.state.lightningFlash})`);
+    // Fog-Wall (Day 3 = Fog Night) and First Cry (Day 2) identities via the shell helper.
+    session.state.daysPlayed = 3;
+    assert.equal(game.signatureNightNow().id, 'fogWall');
+    assert.equal(game.isFogWallNightNow(), true);
+    session.state.daysPlayed = 2;
+    assert.equal(game.signatureNightNow().id, 'firstCry');
+    assert.equal(game.isFirstCryNow(), true);
+    // Night-2 first cry fires once at night and starts the torch flicker beat.
+    game.world.clock = 1200;
+    game.state.phase = 'dusk';
+    drive(engine, 1);
+    assert.equal(game.state.firstCryDoneDay, 2, 'first cry latched for Night 2');
+    assert.ok(game.state.torchFlickerMs > 0, 'torch flicker beat armed');
+    const flicker = game.state.torchFlickerMs;
+    drive(engine, 1);
+    assert.ok(game.state.torchFlickerMs <= flicker, 'torch flicker decays over time');
+  } finally {
+    doc.getElementById = savedGetElementById;
+    doc.documentElement = savedDocumentElement;
+  }
+});
+
 check('Q-186 living town: townsfolk stroll their afternoon errand loops instead of standing frozen at their posts', () => {
   const canvas = makeCanvas({ parentWidth: 2560, parentHeight: 1440 });
   const savedGetElementById = doc.getElementById;

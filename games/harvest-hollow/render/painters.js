@@ -157,8 +157,11 @@ function paintMonsterArt(ctx, monster, atlases = null) {
   const ax = pos.x + size / 2;
   const ay = pos.y + size - 8;
 
+  // M13 (Q-192): a flinching monster (Night-1 watcher whisper) shudders sideways briefly.
+  const flinch = Number.isFinite(monster.flinch) && monster.flinch > 0 ? monster.flinch : 0;
+  const flinchShift = flinch > 0 ? Math.sin((monster.animTime ?? 0) * 52) * 5 * flinch : 0;
   ctx.save();
-  ctx.translate(Math.round(ax), Math.round(ay));
+  ctx.translate(Math.round(ax + flinchShift), Math.round(ay));
   ctx.scale(PIXEL_ZOOM, PIXEL_ZOOM);
 
   // Shadow first, then the body — the same ART-scale primitives as the farmer. The Wisp-Lure

@@ -550,6 +550,18 @@ export function createAudioManager({ backend = null, onUnknownCue = null } = {})
           tone(ctx, master, { t0: t0 + 0.05, freq: 90, type: 'sine', dur: 0.5, peak: 0.24 * volume, glideTo: 32 });
           return;
         }
+        // Q-192: the Night-1 watcher's dry whisper — a short band-passed breath with a thin tone.
+        case 'watcherWhisper': {
+          noiseVoice(ctx, master, noise, { t0, dur: 0.85, peak: 0.085 * volume, filter: 'bandpass', filterFreq: 950, filterEnd: 320, Q: 5 });
+          tone(ctx, master, { t0: t0 + 0.08, freq: 238, type: 'sine', dur: 0.5, peak: 0.03 * volume, glideTo: 188, partial: 2.02 });
+          return;
+        }
+        // Q-192: Storm Night thunder — a low-passed rumble rolling off into sub.
+        case 'thunder': {
+          noiseVoice(ctx, master, noise, { t0, dur: 1.6, peak: 0.2 * volume, filter: 'lowpass', filterFreq: 420, filterEnd: 90 });
+          tone(ctx, master, { t0: t0 + 0.06, freq: 64, type: 'sine', dur: 1.4, peak: 0.26 * volume, glideTo: 32 });
+          return;
+        }
         // Unreachable: ONE_SHOT_CUES guards the switch.
         default:
           return;

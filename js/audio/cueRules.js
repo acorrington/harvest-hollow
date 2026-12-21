@@ -78,6 +78,8 @@ export const AUDIO_CUES = Object.freeze([
   'wailerScream', // Q-172: The Wailer's distant ambient night scream
   'wailerWindup', // Q-172: the 1.3 s rising wail wind-up (the fair warning)
   'wailerBurst', // Q-172: the scream burst release
+  'watcherWhisper', // Q-192: Night-1 rail watcher whisper/flinch
+  'thunder', // Q-192: Storm Night lightning roll
 ]);
 
 // ---------------------------------------------------------------------------
