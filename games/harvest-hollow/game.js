@@ -73,6 +73,8 @@ import { createMapOverlay } from './render/MapOverlay.js';
 // DialogueOverlay (DOM-safe factory, own engine-pause reason, raw key listener). The headless half
 // (`chooseEpilogue`, the auto-save) stays in game.js's callbacks; the card only presents.
 import { createEpilogueOverlay } from './render/EpilogueOverlay.js';
+// Q-176: the fresh-run story intro (skippable DOM storybook between the title card and play).
+import { createIntroOverlay } from './render/IntroOverlay.js';
 import { createPrecipitationLayer } from './render/PrecipitationLayer.js';
 // Q-171: the night fog layer — cool haze bands, creeping edge veils and slow world-space fog banks
 // that roll in as darkness falls (curfew -> nightfall), outdoors only.
@@ -725,6 +727,8 @@ export function registerGame(engine, options = {}) {
       state.fallenTreeInspected = false;
       state.epilogueOpen = false;
       state.f15GuardiansDown = 0;
+      // Q-176: a loaded run never replays the fresh-run story intro.
+      state.introSeen = true;
       // Milestone 5: the zone topology rebuilds IN PLACE off the RESTORED beacon bag — the
       // relight/unlight/highway flips are all idempotent (Q-7), so a load lands a world identical
       // to the one the save describes, whether the save was taken mid-run or across a beacon
@@ -873,6 +877,9 @@ export function registerGame(engine, options = {}) {
     // up (Drive Out / Stay / Return to Title). Runtime-only; a load always lands post-choice
     // (the `gameWon` save resumes endless), so it never restores open.
     epilogueOpen: false,
+    // Q-176: runtime latch so the fresh-run story intro plays once per session (skipped on
+    // continue/load and never replayed after Return to Title); never serialized.
+    introSeen: false,
     // Milestone 5: Beacon #3's guardian gate counter — how many of the finale chamber's
     // FINALE_MONSTER_PLAN guardians have fallen this session. At the plan's length the persisted
     // `session.state.progression.mineGuardiansCleared` flips (the brazier's relight gate). The
@@ -1106,6 +1113,8 @@ export function registerGame(engine, options = {}) {
     // an open card would swallow the title's keys. Its own `close()` is the idempotent no-op if
     // the card was never up.
     epilogueOverlay?.close();
+    // Q-176: the story intro closes too (idempotent), releasing its `'intro'` pause reason.
+    introOverlay?.close();
     // Milestone 6: the DOM pause menu closes like the rest — its `close()` is the
     // idempotent no-op if it was never up — and the touch strip hides with the card:
     // it owns the play screen, and the title owns this one.
@@ -1197,7 +1206,7 @@ export function registerGame(engine, options = {}) {
       continueFromTitle();
       return true;
     }
-    if (TITLE_KEYS.includes(event.code)) startPlaying();
+    if (TITLE_KEYS.includes(event.code)) beginNewRun();
     // Everything else is swallowed too: on a title screen a stray `W` should not queue a step the
     // farmer takes the instant the card lifts.
     return true;
@@ -1317,6 +1326,35 @@ export function registerGame(engine, options = {}) {
     },
     onReturnToTitle: () => showTitle(),
   });
+
+  // Q-176: the fresh-run story intro. In a real browser a new game opens this skippable storybook
+  // (what happened on the highway, the Fallen Tree, the fog and its watchers, the three Beacons,
+  // and Vance at the crash site) before starting play; closing it returns to the title screen
+  // state and runs the normal startPlaying() path. Headless runs have no document.body, so the
+  // factory answers null and beginNewRun falls straight through to startPlaying (no test drift).
+  const introOverlay = createIntroOverlay({
+    engine,
+    onDone: () => {
+      if (state.screen === 'intro') state.screen = 'title';
+      startPlaying();
+    },
+  });
+
+  /** Title-card "new game" entry: shows the Q-176 intro once per fresh session, else starts play. */
+  function beginNewRun() {
+    if (state.screen !== 'title') return false;
+    const progression = session.state.progression;
+    const freshRun = (progression?.beatIndex ?? 0) === 0
+      && progression?.day1IntroDone !== true
+      && progression?.starterChestClaimed !== true;
+    if (introOverlay != null && state.introSeen !== true && freshRun) {
+      state.introSeen = true;
+      state.screen = 'intro';
+      introOverlay.open();
+      return true;
+    }
+    return startPlaying();
+  }
 
   // -------------------------------------------------------------------------
   // Milestone 6 (Gate-1 Q1/Q3/Q7): the touch layer — the DOM control strip, the
@@ -1716,7 +1754,7 @@ export function registerGame(engine, options = {}) {
       if (state.screen !== 'title') return;
       // Milestone 6 (Gate-1 Q7): the title card's click unlocks audio too — not only the key path.
       audio.unlock();
-      if ((event.button ?? 0) === 0) startPlaying();
+      if ((event.button ?? 0) === 0) beginNewRun();
     });
   }
 
@@ -4846,6 +4884,7 @@ export function registerGame(engine, options = {}) {
       state,
       isOverlayOpen: () =>
         pauseOverlay?.isOpen() === true ||
+        introOverlay?.isOpen() === true ||
         dialogueOverlay?.isOpen() === true ||
         npcShopOverlay?.isOpen() === true ||
         shopOverlay?.isOpen() === true ||
@@ -4878,6 +4917,8 @@ export function registerGame(engine, options = {}) {
   game.npcShopOverlay = npcShopOverlay;
   game.noticeBoardOverlay = noticeBoardOverlay;
   game.epilogueOverlay = epilogueOverlay;
+  game.introOverlay = introOverlay;
+  game.beginNewRun = beginNewRun;
   game.saves = saves;
   game.settings = settings;
   game.audio = audio;

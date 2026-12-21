@@ -510,6 +510,7 @@ check('Section 2: tileName discriminates HoeDirt / Tree / Grass — the hover re
 // re-decide).
 // ---------------------------------------------------------------------------
 import { createAudioManager } from '../games/harvest-hollow/audio/AudioManager.js';
+import { INTRO_SLIDES, createIntroOverlay } from '../games/harvest-hollow/render/IntroOverlay.js';
 
 /** A recording stand-in for the AudioContext: counts node creation, records ramps and starts. */
 function makeAudioBackend() {
@@ -648,13 +649,20 @@ check('Section 3: the cricket loop is built on the first active tick and rides t
 
 check('Q-174 soundtrackAt: day / night / mine mood plus the 12→3 tile monster-threat ramp and duck', () => {
   // Mood: day outdoors and all interiors, night outdoors from nightfall, mine at any hour.
-  assert.deepEqual(soundtrackAt({ minute: 600, isOutdoors: true }), { mood: 'day', threat: 0, moodDuck: 1 });
+  assert.deepEqual(soundtrackAt({ minute: 600, isOutdoors: true }), { mood: 'day', threat: 0, moodDuck: 1, birds: true });
   assert.equal(soundtrackAt({ minute: NIGHTFALL_MINUTE - 1, isOutdoors: true }).mood, 'day');
   assert.equal(soundtrackAt({ minute: NIGHTFALL_MINUTE, isOutdoors: true }).mood, 'night');
   assert.equal(soundtrackAt({ minute: 1320, isOutdoors: true }).mood, 'night');
   assert.equal(soundtrackAt({ minute: 1320, isOutdoors: false }).mood, 'day', 'interiors stay cozy day');
   assert.equal(soundtrackAt({ minute: 600, isOutdoors: true, isMine: true }).mood, 'mine', 'mine at noon');
   assert.equal(soundtrackAt({ minute: 1320, isOutdoors: false, isMine: true }).mood, 'mine', 'mine at night');
+  // Q-177 birds rule: outdoor daytime only (not interiors/night/mine).
+  assert.equal(soundtrackAt({ minute: 600, isOutdoors: true }).birds, true, 'day outdoors: birds');
+  assert.equal(soundtrackAt({ minute: 600, isOutdoors: false }).birds, false, 'day interior: no birds');
+  assert.equal(soundtrackAt({ minute: 1320, isOutdoors: true }).birds, false, 'night: no birds');
+  assert.equal(soundtrackAt({ minute: 600, isOutdoors: true, isMine: true }).birds, false, 'mine: no birds');
+  assert.equal(soundtrackAt({ minute: 600, isOutdoors: true, nearestMonsterTiles: 1, nearestMonsterArchetype: 'wailer' }).birds, true,
+    'birds rule is independent of the threat layer (AudioManager silences them near danger)');
   assert.deepEqual([...MUSIC_MOODS].sort(), ['day', 'mine', 'night']);
   assert.equal(MUSIC_THREAT_START_TILES, 12);
   assert.equal(MUSIC_THREAT_FULL_TILES, 3);
@@ -684,12 +692,14 @@ check('Q-174 AudioManager: music buses build once, crossfade day→night→mine,
   const { ctx, log } = makeAudioBackend();
   const m = createAudioManager({ backend: ctx });
   m.unlock();
-  // First setMusic builds the four-bus graph (master + 4 buses + 30 pad/env nodes / 30 oscillators).
+  // First setMusic builds the four-bus graph. Q-177: the day bus has NO continuous pad oscillator —
+  // the 24 oscillators are the night (5 pads) + mine (4) + threat (3) pads, 2 oscillators each.
   m.setMusic({ mood: 'day', threat: 0, moodDuck: 1 });
   const oscsAfterBuild = log.oscs;
   const gainsAfterBuild = log.gains;
-  assert.ok(oscsAfterBuild >= 30, `pads built on first setMusic (${oscsAfterBuild} oscillators)`);
-  assert.ok(gainsAfterBuild >= 35, 'bus + pad gain nodes exist');
+  assert.equal(oscsAfterBuild, 24, `pads built once, none on the day bus (${oscsAfterBuild} oscillators)`);
+  assert.equal(gainsAfterBuild, 29, 'master + 4 buses + 24 pad env/depth gains');
+  assert.equal(log.starts, 24, '24 continuous pad/LFO oscillators started (day has none)');
   assert.deepEqual(log.ramps.slice(-4), [0.55, 0.0001, 0.0001, 0.0001], 'day bus up, night/mine/threat down');
   // Same quantized targets: no new ramps (per-tick dedupe), no rebuild.
   const rampsBefore = log.ramps.length;
@@ -717,14 +727,14 @@ check('Q-174 AudioManager: music buses build once, crossfade day→night→mine,
   m.tickMusic(5);
   // Step 1 is a rest in the mine melody and an odd step (no heartbeat): no new voices.
   assert.equal(log.oscs, oscsBeforeTick + 3, 'rest step + odd step = silence');
-  // Without threat, the day melody step plays just the note (no heartbeat).
+  // Without threat, the first day step plays the melody note + a soft short bass note (no pad).
   const day = makeAudioBackend();
   const md = createAudioManager({ backend: day.ctx });
   md.unlock();
   md.setMusic({ mood: 'day', threat: 0, moodDuck: 1 });
   const dayOscs = day.log.oscs;
   md.tickMusic(MUSIC_STEP_SECONDS);
-  assert.equal(day.log.oscs, dayOscs + 1, 'day melody note only');
+  assert.equal(day.log.oscs, dayOscs + 2, 'day phrase note + soft bass note (no heartbeat, no pad)');
   // New Wailer cues synthesize voices and honour the optional volume multiplier.
   const full = makeAudioBackend();
   const mf = createAudioManager({ backend: full.ctx });
@@ -743,9 +753,71 @@ check('Q-174 AudioManager: music buses build once, crossfade day→night→mine,
   // dispose stops every music oscillator/LFO and drops the graph.
   const stopsBefore = log.stops;
   m.dispose();
-  assert.ok(log.stops - stopsBefore >= 30, 'dispose stopped the music sources');
+  assert.ok(log.stops - stopsBefore >= 24, 'dispose stopped the music sources');
   m.setMusic({ mood: 'day', threat: 1, moodDuck: 0.6 });
   m.tickMusic(1);
+});
+
+check('Q-177 day music: phrases with real silent breaks (no drone) and occasional bird chirps outdoors', () => {
+  // The day melody is a 32-step loop: 12-step phrase then 20 steps of rest.
+  const dayPattern = MUSIC_MELODIES.day;
+  assert.equal(dayPattern.length, 32, 'day loop is 32 steps');
+  assert.equal(dayPattern.slice(0, 12).filter((n) => n != null).length, 9, '9-note phrase in the first 12 steps');
+  assert.ok(dayPattern.slice(12).every((n) => n == null), 'last 20 steps are a true silent break');
+  // No day pad oscillators exist after unlock/setMusic (Q-177 removed the continuous note).
+  const day = makeAudioBackend();
+  const md = createAudioManager({ backend: day.ctx });
+  md.unlock();
+  md.setMusic({ mood: 'day', threat: 0, moodDuck: 1, birds: true });
+  assert.equal(day.log.oscs, 24, 'only night/mine/threat pads exist — the day bus has no drone');
+  // Walk to step 14 (the first rest step with a bird chirp): compare birds off vs on.
+  const runSteps = (manager, backend, steps) => {
+    for (let i = 0; i < steps; i++) manager.tickMusic(MUSIC_STEP_SECONDS);
+    return backend.log.oscs + backend.log.sources;
+  };
+  const a = makeAudioBackend();
+  const ma = createAudioManager({ backend: a.ctx });
+  ma.unlock();
+  ma.setMusic({ mood: 'day', threat: 0, moodDuck: 1, birds: true });
+  runSteps(ma, a, 14); // steps 0..13 (phrase + rests)
+  const beforeChirp = a.log.oscs + a.log.sources;
+  runSteps(ma, a, 1); // step 14: rest + bird chirp
+  const afterChirp = a.log.oscs + a.log.sources;
+  assert.ok(afterChirp > beforeChirp, 'birds chirp during the day track break');
+
+  const b = makeAudioBackend();
+  const mb = createAudioManager({ backend: b.ctx });
+  mb.unlock();
+  mb.setMusic({ mood: 'day', threat: 0, moodDuck: 1, birds: false });
+  runSteps(mb, b, 14);
+  const beforeSilentRest = b.log.oscs + b.log.sources;
+  runSteps(mb, b, 1); // step 14 without birds and without threat
+  assert.equal(b.log.oscs + b.log.sources, beforeSilentRest, 'day break is genuinely silent when birds are off');
+
+  // Birds quiet down when a monster is near (threat >= 0.35): threat=1 at step 14 only adds the two heartbeat thumps.
+  const c = makeAudioBackend();
+  const mc = createAudioManager({ backend: c.ctx });
+  mc.unlock();
+  mc.setMusic({ mood: 'day', threat: 1, moodDuck: 0.6, birds: true });
+  runSteps(mc, c, 14);
+  const beforeThreatRest = c.log.oscs + c.log.sources;
+  runSteps(mc, c, 1); // step 14: even step -> heartbeat double-thump, no bird chirp
+  assert.equal(c.log.oscs + c.log.sources, beforeThreatRest + 2, 'threat suppresses bird chirps (heartbeat only)');
+});
+
+check('Q-176 intro storybook: five story panels and a headless-safe DOM factory', () => {
+  assert.equal(INTRO_SLIDES.length, 5, 'five intro panels');
+  for (const [i, slide] of INTRO_SLIDES.entries()) {
+    assert.ok(typeof slide.kicker === 'string' && slide.kicker.length > 0, `slide ${i + 1} kicker`);
+    assert.ok(typeof slide.title === 'string' && slide.title.length > 0, `slide ${i + 1} title`);
+    assert.ok(typeof slide.body === 'string' && slide.body.length > 40, `slide ${i + 1} body`);
+    assert.ok(slide.art.includes('<svg') && slide.art.includes('</svg>'), `slide ${i + 1} inline pixel-art`);
+  }
+  assert.ok(INTRO_SLIDES.some((s) => /fallen tree|tree came down/i.test(`${s.title} ${s.body}`)), 'explains the fallen tree');
+  assert.ok(INTRO_SLIDES.some((s) => /Beacon/i.test(`${s.title} ${s.body}`)), 'explains the three Beacons');
+  // Headless (no document in verify-milestone6): the factory answers null and never throws.
+  assert.equal(typeof document, 'undefined', 'this suite is headless here');
+  assert.equal(createIntroOverlay({ engine: {} }), null, 'intro overlay is DOM-safe / null headless');
 });
 
 // ---------------------------------------------------------------------------

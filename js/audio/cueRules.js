@@ -113,9 +113,12 @@ export const MUSIC_MOODS = Object.freeze(['day', 'night', 'mine']);
  * @type {Readonly<Record<string, ReadonlyArray<number|null>>>}
  */
 export const MUSIC_MELODIES = Object.freeze({
+  // Q-177: the day track is a 12-step gentle phrase followed by 20 steps of silence (a real break
+  // between tunes, with soft bird chirps filling the rests in the AudioManager) — never a
+  // continuous drone note underneath.
   day: Object.freeze([
-    261.63, null, 329.63, 392.0, null, 329.63, 293.66, null,
-    349.23, null, 392.0, 440.0, null, 392.0, 329.63, null,
+    261.63, null, 329.63, 392.0, 440.0, null, 392.0, 329.63, 293.66, 349.23, 392.0, null,
+    null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
   ]),
   night: Object.freeze([
     220.0, null, null, 207.65, null, null, 261.63, null,
@@ -138,6 +141,9 @@ export const MUSIC_MELODIES = Object.freeze({
  *     the lighter monsters 0.75).
  *   - `moodDuck`: the active mood bus multiplier — `1 - 0.4 * threat`, so music pulls back as the
  *     threat layer comes up.
+ *   - `birds` (Q-177): true only on the outdoor daytime surface, where the AudioManager sprinkles
+ *     occasional bird chirps into the day track's silent breaks; false in interiors, at night and
+ *     in the Mine.
  *
  * @param {object} [state]
  * @param {number} [state.minute=0] absolute minute-of-day
@@ -145,7 +151,7 @@ export const MUSIC_MELODIES = Object.freeze({
  * @param {boolean} [state.isMine=false] active location is the Mine or a shaft
  * @param {number|null} [state.nearestMonsterTiles=null] tiles to nearest live monster
  * @param {string|null} [state.nearestMonsterArchetype=null] its archetype tag
- * @returns {{ mood: 'day'|'night'|'mine', threat: number, moodDuck: number }}
+ * @returns {{ mood: 'day'|'night'|'mine', threat: number, moodDuck: number, birds: boolean }}
  */
 export function soundtrackAt({
   minute = 0,
@@ -167,7 +173,8 @@ export function soundtrackAt({
     threat = Math.max(0, Math.min(1, threat * weight));
   }
   const moodDuck = 1 - MUSIC_DUCK_FACTOR * threat;
-  return { mood, threat, moodDuck };
+  const birds = mood === 'day' && isOutdoors === true && isMine !== true;
+  return { mood, threat, moodDuck, birds };
 }
 
 // ---------------------------------------------------------------------------

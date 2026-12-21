@@ -140,6 +140,26 @@ function noiseVoice(ctx, master, noise, { t0, dur, peak, filter = 'lowpass', fil
 }
 
 /**
+ * Q-177: a short procedural bird chirp — two to four quick high sine/triangle glides with a tiny
+ * high-pass breath tick, scheduled into the day bus during the track's silent breaks. Three
+ * deterministic patterns cycle so the occasional chirp never sounds like a looped sample.
+ */
+function birdChirp(ctx, bus, noise, t0, variant) {
+  const patterns = [
+    [[3000, 3650, 0.06, 0], [3450, 3950, 0.05, 0.09], [3100, 3500, 0.05, 0.17]],
+    [[3600, 3100, 0.07, 0], [3300, 3750, 0.05, 0.12]],
+    [[2800, 3350, 0.05, 0], [3150, 3800, 0.06, 0.08], [3500, 4050, 0.05, 0.17], [3200, 3600, 0.05, 0.25]],
+  ];
+  const notes = patterns[variant % patterns.length];
+  for (const [freq, glideTo, dur, offset] of notes) {
+    tone(ctx, bus, { t0: t0 + offset, freq, type: 'sine', dur, peak: 0.085, glideTo, partial: 1.5 });
+    noiseVoice(ctx, bus, noise, {
+      t0: t0 + offset, dur: dur * 0.7, peak: 0.028, filter: 'highpass', filterFreq: 4200,
+    });
+  }
+}
+
+/**
  * One second of mono white noise, shared by every noise voice (created once per context).
  * @param {object} ctx
  * @returns {object} the AudioBuffer
@@ -289,10 +309,9 @@ export function createAudioManager({ backend = null, onUnknownCue = null } = {})
         lfo.start();
         sources.push(osc, lfo);
       };
-      // day: warm C-major pad; night: cold minor/diminished drone; mine: hollow low cave drone.
-      pad(day, 130.81, 'sine', 0.055, 0.09);
-      pad(day, 196.0, 'triangle', 0.035, 0.07);
-      pad(day, 329.63, 'sine', 0.022, 0.11);
+      // Q-177: the day bus deliberately has NO sustained pad/drone — it plays a short phrase
+      // (melody + soft bass notes scheduled by tickMusic) and then real silence / bird chirps.
+      // night: cold minor/diminished drone; mine: hollow low cave drone.
       pad(night, 55.0, 'sine', 0.07, 0.05);
       pad(night, 82.41, 'sine', 0.045, 0.06);
       pad(night, 110.0, 'triangle', 0.035, 0.08);
@@ -312,6 +331,7 @@ export function createAudioManager({ backend = null, onUnknownCue = null } = {})
         mood: null,
         threat: -1,
         duck: -1,
+        birds: false,
         stepClock: 0,
         step: 0,
         primed: false,
@@ -333,10 +353,12 @@ export function createAudioManager({ backend = null, onUnknownCue = null } = {})
       const mood = state.mood === 'night' || state.mood === 'mine' ? state.mood : 'day';
       const threatRaw = Number.isFinite(state.threat) ? Math.max(0, Math.min(1, state.threat)) : 0;
       const duckRaw = Number.isFinite(state.moodDuck) ? Math.max(0, Math.min(1, state.moodDuck)) : 1;
+      const birds = state.birds === true;
       // Quantize so continuous movement only re-ramps at audible steps (Q-174 guardrail).
       const threat = Math.round(threatRaw * 20) / 20;
       const duck = Math.round(duckRaw * 50) / 50;
-      if (m.primed && m.mood === mood && Math.abs(m.threat - threat) < 0.001 && Math.abs(m.duck - duck) < 0.001) return;
+      if (m.primed && m.mood === mood && m.birds === birds &&
+        Math.abs(m.threat - threat) < 0.001 && Math.abs(m.duck - duck) < 0.001) return;
       const t = ctx.currentTime;
       const moodChanged = !m.primed || m.mood !== mood;
       const prevMood = m.mood;
@@ -344,6 +366,7 @@ export function createAudioManager({ backend = null, onUnknownCue = null } = {})
       m.mood = mood;
       m.threat = threat;
       m.duck = duck;
+      m.birds = birds;
       if (moodChanged) {
         for (const name of ['day', 'night', 'mine']) {
           const bus = m.buses[name].gain;
@@ -386,7 +409,8 @@ export function createAudioManager({ backend = null, onUnknownCue = null } = {})
       m.stepClock = Math.max(0, m.stepClock - MUSIC_STEP_SECONDS);
       const step = m.step++;
       const pattern = MUSIC_MELODIES[m.mood] ?? MUSIC_MELODIES.day;
-      const freq = pattern[step % pattern.length];
+      const slot = step % pattern.length;
+      const freq = pattern[slot];
       const t0 = ctx.currentTime + 0.01;
       if (freq != null) {
         tone(ctx, m.buses[m.mood], {
@@ -396,6 +420,17 @@ export function createAudioManager({ backend = null, onUnknownCue = null } = {})
           dur: m.mood === 'mine' ? 1.4 : 0.8,
           peak: MUSIC_NOTE_PEAK * (m.mood === 'day' ? 1 : 0.9),
         });
+      }
+      if (m.mood === 'day') {
+        // Q-177: soft short bass notes under the phrase (no continuous pad); the back half of the
+        // 32-step day loop is real silence, filled only by occasional bird chirps when outdoors
+        // and nothing dangerous is near.
+        if (slot === 0) tone(ctx, m.buses.day, { t0, freq: 130.81, type: 'sine', dur: 1.2, peak: 0.055 });
+        if (slot === 6) tone(ctx, m.buses.day, { t0, freq: 196.0, type: 'sine', dur: 1.0, peak: 0.042 });
+        const chirpAt = slot === 14 ? 0 : slot === 19 ? 1 : slot === 24 ? 2 : slot === 28 ? 1 : -1;
+        if (m.birds && m.threat < 0.35 && chirpAt >= 0) {
+          birdChirp(ctx, m.buses.day, noise, t0, chirpAt + Math.floor(step / pattern.length));
+        }
       }
       if (m.threat > 0.05 && step % 2 === 0) {
         const peak = 0.16 * m.threat;
