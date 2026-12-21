@@ -99,7 +99,7 @@ check('Stage C layout: variable cells, the foliage + farmer_walk sheets, and com
   }
   assert.deepEqual(spriteSheetSize('interiors'), { width: 128, height: 80 }, '8 x 5 16px furniture cells');
   assert.deepEqual(spriteSheetSize('interior_big'), { width: 144, height: 192 }, '3 x 6 48x32 grid for multi-tile furniture (Q-168 + Q-169)');
-  assert.deepEqual(spriteSheetSize('monster_anim'), { width: 64, height: 80 }, '4 frames x 5 archetype rows');
+  assert.deepEqual(spriteSheetSize('monster_anim'), { width: 128, height: 192 }, 'Q-173: 4 frames x 6 archetype rows of 32px cells');
   assert.deepEqual(spriteSheetSize('npc_walk'), { width: 256, height: 64 }, '16 columns (4 NPCs x 4 frames) x 4 rows');
   assert.deepEqual(spriteSheetSize('foliage'), { width: 128, height: 32 }, '4 x 32px cells');
   assert.deepEqual(spriteSheetSize('farmer_walk'), { width: 64, height: 64 }, '4 x 4 16px cells');
@@ -222,7 +222,7 @@ check('Stage C layout: variable cells, the foliage + farmer_walk sheets, and com
     for (let frame = 0; frame < MONSTER_ANIM_FRAME_COUNT; frame++) {
       assert.deepEqual(
         spriteFrame('monster_anim', `${arch}${frame}`),
-        { sheet: 'monster_anim', sx: frame * 16, sy: row * 16, sw: 16, sh: 16 },
+        { sheet: 'monster_anim', sx: frame * 32, sy: row * 32, sw: 32, sh: 32 },
         `monster_anim/${arch}${frame}`,
       );
     }
@@ -701,17 +701,21 @@ check('Stage C farmer walk: paintPlayerArt picks facing/frame cells, drops the b
 check('Stage C animated actors: monster loops and townsfolk walk frames draw with Stage B and procedural fallbacks', () => {
   // --- selector helpers ---
   MONSTER_ANIM_ARCHETYPES.forEach((arch, row) => {
-    assert.deepEqual(monsterAnimFrame(arch, 0), { sheet: 'monster_anim', sx: 0, sy: row * 16, sw: 16, sh: 16 });
+    assert.deepEqual(monsterAnimFrame(arch, 0), { sheet: 'monster_anim', sx: 0, sy: row * 32, sw: 32, sh: 32 });
     assert.equal(monsterAnimFrame(arch, -1).sheet, 'monster_anim', 'negative time stays on the sheet');
   });
-  // slime 5 fps: 0.2s → frame 1, 0.4s → 2, 0.6s → 3, 0.8s → 0.
-  assert.deepEqual([0.2, 0.4, 0.6, 0.8].map((t) => monsterAnimFrame('slime', t).sx / 16), [1, 2, 3, 0]);
+  // Q-173: six rows incl. wailer; slime 5 fps: 0.2s → frame 1, 0.4s → 2, 0.6s → 3, 0.8s → 0.
+  assert.equal(MONSTER_ANIM_ARCHETYPES.length, 6, 'five prior archetypes + wailer');
+  assert.equal(MONSTER_ANIM_ARCHETYPES[5], 'wailer', 'wailer owns row 5');
+  assert.deepEqual([0.2, 0.4, 0.6, 0.8].map((t) => monsterAnimFrame('slime', t).sx / 32), [1, 2, 3, 0]);
   // hollowed 2.5 fps: 0.4s → frame 1 (row 3).
-  assert.deepEqual(monsterAnimFrame('hollowed', 0.4), { sheet: 'monster_anim', sx: 16, sy: 48, sw: 16, sh: 16 });
+  assert.deepEqual(monsterAnimFrame('hollowed', 0.4), { sheet: 'monster_anim', sx: 32, sy: 96, sw: 32, sh: 32 });
+  // wailer 1.8 fps: 0.6s → frame 1 (row 5).
+  assert.deepEqual(monsterAnimFrame('wailer', 0.6), { sheet: 'monster_anim', sx: 32, sy: 160, sw: 32, sh: 32 });
   assert.equal(monsterAnimFrame('ghost', 0).sy, 0, 'unknown archetype → slime row');
   assert.equal(monsterAnimFrame('slime', NaN).sx, 0, 'NaN time → frame 0');
   assert.equal(monsterAnimFrame('slime', Infinity).sx, 0, 'Infinity time → frame 0');
-  assert.equal(monsterAnimFrame('slime', -0.2).sx, 48, 'negative time wraps to the last frame');
+  assert.equal(monsterAnimFrame('slime', -0.2).sx, 96, 'negative time wraps to the last frame');
   // Townsfolk walk: clara is NPC index 1 → columns 4..7; facing right row 1.
   assert.deepEqual(npcWalkFrame('clara', 1, true, 0), { sheet: 'npc_walk', sx: 64, sy: 16, sw: 16, sh: 16 });
   assert.deepEqual(
@@ -737,20 +741,38 @@ check('Stage C animated actors: monster loops and townsfolk walk frames draw wit
   assert.equal(mc.draws.length, 1, 'monster draws one anim cell');
   assert.deepEqual(
     { image: mc.draws[0].image, sx: mc.draws[0].sx, sy: mc.draws[0].sy, sw: mc.draws[0].sw, sh: mc.draws[0].sh, dx: mc.draws[0].dx, dy: mc.draws[0].dy },
-    { image: animImg, sx: 16, sy: 48, sw: 16, sh: 16, dx: -8, dy: -18 },
+    { image: animImg, sx: 32, sy: 96, sw: 32, sh: 32, dx: -16, dy: -34 },
+    'Q-173: 32px cell draws bottom-centre at -16/-34',
   );
   assert.ok(mc.rects.length >= 2, 'health bar + telegraph still paint');
-  // Missing monster_anim sheet → the Stage B cell (hollowed = col 3, row 0).
+  assert.equal(mc.rects.some((r) => r[0] === -10 && r[1] === -38 && r[2] === 20 && r[3] === 3), true, 'Q-173: health bar anchors above the 32px cell');
+  // Wailer wind-up: pale scream rings paint around the maw plus the dynamic bar anchor.
+  const wailCtx = makeMockCtx();
+  paintMonsterArt(wailCtx, { ...monster, archetype: 'wailer', wailing: true, wailPulse: 0.5, animTime: 0 }, { monster_anim: animImg, monsters_items: itemsImg });
+  assert.equal(wailCtx.draws[0].sy, 160, 'wailer frame uses row 5');
+  assert.ok(wailCtx.rects.length > mc.rects.length, 'wailing adds the expanding scream rings');
+  // Missing monster_anim sheet → the Stage B cell (hollowed = col 3, row 0), 16px anchor kept.
   const mb = makeMockCtx();
   paintMonsterArt(mb, monster, { monsters_items: itemsImg });
   assert.deepEqual(
-    { image: mb.draws[0].image, sx: mb.draws[0].sx, sy: mb.draws[0].sy },
-    { image: itemsImg, sx: 48, sy: 0 },
+    { image: mb.draws[0].image, sx: mb.draws[0].sx, sy: mb.draws[0].sy, dx: mb.draws[0].dx, dy: mb.draws[0].dy },
+    { image: itemsImg, sx: 48, sy: 0, dx: -8, dy: -18 },
+    'Q-173: 16px fallback keeps the old anchor',
   );
+  assert.equal(mb.rects.some((r) => r[0] === -8 && r[1] === -22 && r[2] === 16 && r[3] === 3), true, 'fallback health bar anchors to the 16px cell');
   const mp = makeMockCtx();
   paintMonsterArt(mp, monster, null);
   assert.equal(mp.draws.length, 0);
   assert.ok(mp.rects.length >= 4, 'procedural monster body painted');
+  const mpW = makeMockCtx();
+  paintMonsterArt(mpW, { ...monster, archetype: 'wailer' }, null);
+  assert.ok(mpW.rects.length >= 12, 'procedural Wailer fallback paints');
+  const mpAll = MONSTER_ANIM_ARCHETYPES.map((arch) => {
+    const c = makeMockCtx();
+    paintMonsterArt(c, { ...monster, archetype: arch }, null);
+    return c.rects.length;
+  });
+  assert.ok(mpAll.every((n) => n >= 8), `Q-173: every procedural fallback is detailed (${mpAll.join(',')})`);
 
   // NPC draw: clara walking right, then idle down, then Stage B fallback, then procedural.
   const npc = {

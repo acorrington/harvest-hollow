@@ -53,6 +53,11 @@ import { BlightCrawler } from '../js/characters/BlightCrawler.js';
 import { WispLure } from '../js/characters/WispLure.js';
 import { Hollowed } from '../js/characters/Hollowed.js';
 import { DeepDweller } from '../js/characters/DeepDweller.js';
+import {
+  Wailer, WAILER_SCREAM_COOLDOWN_MS, WAILER_FIRST_SCREAM_MS, WAILER_WAIL_RANGE_TILES,
+  WAILER_WAIL_WINDUP_MS, WAILER_WAIL_RADIUS_TILES, WAILER_WAIL_DAMAGE, WAILER_WAIL_STAMINA_DRAIN,
+} from '../js/characters/Wailer.js';
+import { wailerSpawnAt } from '../js/monsters/nightSpawnPlan.js';
 import { GreenSlime } from '../js/characters/GreenSlime.js';
 import { Farmer } from '../js/characters/Farmer.js';
 import { MeleeWeapon } from '../js/tools/MeleeWeapon.js';
@@ -65,6 +70,7 @@ import { GameLocation } from '../js/locations/GameLocation.js';
 import {
   createLightRegistry,
   placeLight,
+  seedStaticLight,
   removeLight,
   lightsFor,
   getSafetyStateExcluding,
@@ -1265,6 +1271,165 @@ check('resolveCozyFail: the loss nulls slots in place — grid length, slot indi
     }
   }
   assert.equal(player.items.items.slice(0, 6).filter(Boolean).length, 6, 'the starter gear never moves');
+});
+
+// ---------------------------------------------------------------------------
+// Q-172: The Wailer — the midnight outdoor stalker.
+// ---------------------------------------------------------------------------
+
+check('Q-172 The Wailer: 160 HP / 26 dmg / 0.78x walk / 0.6 knockback, wail numbers, drops and base fields', () => {
+  const wailer = new Wailer();
+  assert.equal(wailer.archetype, 'wailer');
+  assert.equal(wailer.health, 160);
+  assert.equal(wailer.maxHealth, 160);
+  assert.equal(wailer.damageToFarmer, 26);
+  assert.equal(wailer.knockbackMultiplier, 0.6);
+  assert.ok(Math.abs(effectiveSpeed(wailer) - 1.56) < 1e-9, 'speed 1 + added 0.56 = 1.56');
+  assert.equal(wailer.speed, 1);
+  assert.ok(Math.abs(wailer.addedSpeed - 0.56) < 1e-9);
+  assert.equal(wailer.screamCooldownMs, WAILER_SCREAM_COOLDOWN_MS);
+  assert.equal(wailer.firstScreamMs, WAILER_FIRST_SCREAM_MS);
+  assert.equal(wailer.wailRangeTiles, WAILER_WAIL_RANGE_TILES);
+  assert.equal(wailer.wailWindupMs, WAILER_WAIL_WINDUP_MS);
+  assert.equal(wailer.wailRadiusTiles, WAILER_WAIL_RADIUS_TILES);
+  assert.equal(wailer.wailDamage, WAILER_WAIL_DAMAGE);
+  assert.equal(wailer.wailStaminaDrain, WAILER_WAIL_STAMINA_DRAIN);
+  assert.equal(wailer.wailing, false);
+  assert.equal(wailer.wailPulse, 0);
+  assert.equal(wailer.requiresWardedWeapon, undefined, 'not warded-immune — all swords hurt it');
+  assert.equal(WAILER_SCREAM_COOLDOWN_MS, 12000);
+  assert.equal(WAILER_FIRST_SCREAM_MS, 5000);
+  assert.equal(WAILER_WAIL_RANGE_TILES, 7);
+  assert.equal(WAILER_WAIL_WINDUP_MS, 1300);
+  assert.equal(WAILER_WAIL_RADIUS_TILES, 5);
+  assert.equal(WAILER_WAIL_DAMAGE, 14);
+  assert.equal(WAILER_WAIL_STAMINA_DRAIN, 15);
+  // Drops: 3 Shadow Dust @ 100% + 1 Moon-Bloom @ 50%.
+  assert.equal(wailer.dropTable.length, 2);
+  const all = rollMonsterDrops(wailer, scriptedRandom({ doubles: [0.0, 0.7], ints: [3, 1] }));
+  assert.deepEqual(all, [
+    { itemId: ITEM_SHADOW_DUST, stack: 1 },
+    { itemId: ITEM_SHADOW_DUST, stack: 1 },
+    { itemId: ITEM_SHADOW_DUST, stack: 1 },
+  ]);
+  const bonus = rollMonsterDrops(wailer, scriptedRandom({ doubles: [0.0, 0.4], ints: [3, 1] }));
+  assert.equal(bonus.filter((d) => d.itemId === ITEM_MOON_BLOOM).length, 1, 'Moon-Bloom at 50%');
+  // Kill math stays in the ordinary ladder: Rusty 20, Steel 9, Warded 6 hits.
+  for (const [tier, hits] of [['rusty', 20], ['steel', 9], ['warded', 6]]) {
+    assert.equal(Math.ceil(160 / SWORD_TIERS[tier].damage), hits, `${tier} hits to kill the Wailer`);
+  }
+});
+
+check('Q-172 Wailer AI: stalks, halts only at absolute light, cries from afar, winds up and wails', () => {
+  // Ambient scream beyond 7 tiles, then keeps stalking.
+  {
+    const registry = createLightRegistry();
+    const player = makePlayerStub(30, 10);
+    const ctx = makeWorldCtx(registry, makeLocationStub(player));
+    const wailer = new Wailer({ x: 10 * SIM_TILE, y: 10 * SIM_TILE });
+    const events = tickMonsters([wailer], ctx, 5.1); // crosses the 5 s first-scream mark
+    assert.equal(events.filter((e) => e.type === 'wailerScream').length, 1, 'ambient scream far away');
+    assert.equal(events.filter((e) => e.type === 'wailerWindup').length, 0);
+    assert.equal(wailer.wailing, false);
+    assert.equal(wailer.ai.screamTimerMs, 12000, 'cooldown resets to 12 s');
+    assert.equal(wailer.moveRight, true, 'keeps stalking toward the player');
+    assert.ok(wailer.position.x > 10 * SIM_TILE, 'moved toward the farmer');
+  }
+  // Within 7 tiles: 1.3 s wind-up, then the wail burst event + cooldown; position held.
+  {
+    const registry = createLightRegistry();
+    const player = makePlayerStub(14, 10); // 4 tiles away
+    const ctx = makeWorldCtx(registry, makeLocationStub(player));
+    const wailer = new Wailer({ x: 10 * SIM_TILE, y: 10 * SIM_TILE });
+    const startX = wailer.position.x;
+    const windup = tickMonsters([wailer], ctx, 5.1);
+    assert.equal(windup.filter((e) => e.type === 'wailerWindup').length, 1, 'wind-up starts');
+    assert.equal(wailer.wailing, true, 'painter ring state on');
+    assert.equal(wailer.wailPulse, 0);
+    assert.equal(wailer.position.x, startX, 'halts during the wind-up');
+    const mid = tickMonsters([wailer], ctx, 0.7);
+    assert.equal(mid.filter((e) => e.type === 'wailerWailed').length, 0, 'still winding up');
+    assert.ok(wailer.wailPulse > 0.5 && wailer.wailPulse < 0.6, 'wind-up pulses 0..1');
+    const burst = tickMonsters([wailer], ctx, 0.7);
+    const wailed = burst.find((e) => e.type === 'wailerWailed');
+    assert.ok(wailed, 'wail burst fires after 1.3 s');
+    assert.deepEqual(
+      { radiusTiles: wailed.radiusTiles, damage: wailed.damage, staminaDrain: wailed.staminaDrain },
+      { radiusTiles: 5, damage: 14, staminaDrain: 15 },
+    );
+    assert.equal(wailer.wailing, false, 'painter state clears on the burst');
+    assert.equal(wailer.wailPulse, 0);
+    assert.equal(wailer.ai.screamTimerMs, 12000, 'cooldown resets');
+    // Cooldown: a 5.1 s tick leaves 6.9 s and no new scream yet.
+    const quiet = tickMonsters([wailer], ctx, 5.1);
+    assert.equal(quiet.filter((e) => e.type === 'wailerWindup' || e.type === 'wailerScream').length, 0);
+    assert.ok(Math.abs(wailer.ai.screamTimerMs - 6900) < 1);
+  }
+  // Stun freezes the wind-up (existing timer gate): the burst waits for the stun to clear.
+  {
+    const ctx = makeWorldCtx(createLightRegistry(), makeLocationStub(makePlayerStub(14, 10)));
+    const wailer = new Wailer({ x: 10 * SIM_TILE, y: 10 * SIM_TILE });
+    tickMonsters([wailer], ctx, 5.1);
+    assert.equal(wailer.wailing, true);
+    wailer.stunTime = 500;
+    const frozen = tickMonsters([wailer], ctx, 0.6); // stun decays + skips dispatch
+    assert.equal(frozen.filter((e) => e.type === 'wailerWailed').length, 0, 'stunned: no burst');
+    assert.equal(wailer.wailing, true, 'wind-up remains armed');
+    const finish = tickMonsters([wailer], ctx, 0.7);
+    assert.equal(finish.filter((e) => e.type === 'wailerWailed').length, 0, 'only 0.7 s of the 1.3 s elapsed');
+    const done = tickMonsters([wailer], ctx, 0.7);
+    assert.equal(done.filter((e) => e.type === 'wailerWailed').length, 1, 'completes once unstunned');
+  }
+  // Absolute light blocks the stride; hard Ward and torch light do NOT.
+  {
+    const registry = createLightRegistry();
+    seedStaticLight(registry, 'farm', 14, 10, 'porch'); // absolute, radius 7.0
+    const ctx = makeWorldCtx(registry, makeLocationStub(makePlayerStub(14, 10)));
+    const wailer = new Wailer({ x: 6 * SIM_TILE, y: 10 * SIM_TILE }); // next tile (7,10) is 7.0 from the porch
+    const before = wailer.position.x;
+    tickMany([wailer], ctx, 10);
+    assert.equal(wailer.position.x, before, 'absolute porch light halts the Wailer');
+    assert.equal(wailer.facingDirection, FACING.RIGHT, 'faces the farmer');
+  }
+  {
+    const registry = createLightRegistry();
+    placeLight(registry, { locationKey: 'farm', x: 14, y: 10, kind: 'ward' }); // hard, radius 5.5
+    const ctx = makeWorldCtx(registry, makeLocationStub(makePlayerStub(14, 10)));
+    const wailer = new Wailer({ x: 8 * SIM_TILE, y: 10 * SIM_TILE }); // next tile (9,10) is 5.0 from the ward (hard cover)
+    const before = wailer.position.x;
+    tickMany([wailer], ctx, 10);
+    assert.ok(wailer.position.x > before, 'a Ward Post (hard) does not stop the Wailer');
+  }
+  {
+    const registry = createLightRegistry();
+    placeLight(registry, { locationKey: 'farm', x: 12, y: 10, kind: 'torch' });
+    const ctx = makeWorldCtx(registry, makeLocationStub(makePlayerStub(14, 10)));
+    const wailer = new Wailer({ x: 10 * SIM_TILE, y: 10 * SIM_TILE });
+    const before = wailer.position.x;
+    tickMany([wailer], ctx, 10);
+    assert.ok(wailer.position.x > before, 'a torch (small) does not stop the Wailer');
+  }
+});
+
+check('Q-172 wailerSpawnAt: midnight, Night 2+, outdoors, Beacon #3 unlit, once per night only', () => {
+  const base = {
+    minute: 1440, daysPlayed: 2, day1IntroDone: true, beacons: { homestead: false, woods: false, mine: false },
+    isOutdoors: true, isMine: false, alreadySpawnedTonight: false,
+  };
+  assert.deepEqual(wailerSpawnAt(base), { spawn: true, reason: 'midnight-wailer' });
+  assert.equal(wailerSpawnAt({ ...base, minute: 1439 }).spawn, false, 'before midnight');
+  assert.equal(wailerSpawnAt({ ...base, minute: 1439 }).reason, 'not-midnight');
+  assert.equal(wailerSpawnAt({ ...base, minute: 1559 }).spawn, true, 'still due before 2 AM');
+  assert.equal(wailerSpawnAt({ ...base, minute: 1560 }).spawn, false, 'day end');
+  assert.equal(wailerSpawnAt({ ...base, daysPlayed: 1 }).spawn, false, 'Night 1 safety rail untouched');
+  assert.equal(wailerSpawnAt({ ...base, day1IntroDone: false }).spawn, false, 'Day-1 intro not closed');
+  assert.equal(wailerSpawnAt({ ...base, beacons: { ...base.beacons, mine: true } }).reason, 'beacon-3-highway-open');
+  assert.equal(wailerSpawnAt({ ...base, isOutdoors: false }).reason, 'indoors');
+  assert.equal(wailerSpawnAt({ ...base, isMine: true }).reason, 'mine-bands');
+  assert.equal(wailerSpawnAt({ ...base, alreadySpawnedTonight: true }).reason, 'already-spawned');
+  assert.equal(wailerSpawnAt({ ...base, beacons: { ...base.beacons, homestead: true } }).spawn, true,
+    'Beacon #1 does not suppress the Wailer');
+  assert.deepEqual(wailerSpawnAt(), { spawn: false, reason: 'night-1-rail' }, 'defaults are safe');
 });
 
 // ---------------------------------------------------------------------------

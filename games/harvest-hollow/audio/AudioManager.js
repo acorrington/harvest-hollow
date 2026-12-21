@@ -20,7 +20,9 @@
  * Mute is SESSION-ONLY (Q3): `setMuted` ramps the master gain, never touches the serializer.
  */
 
-import { AUDIO_CUES, CURFEW_BELL_TOLLS } from '../../../js/audio/cueRules.js';
+import {
+  AUDIO_CUES, CURFEW_BELL_TOLLS, MUSIC_MELODIES, MUSIC_STEP_SECONDS,
+} from '../../../js/audio/cueRules.js';
 
 // ---------------------------------------------------------------------------
 // Tuning — the manager's own sound design; the RULES live in cueRules.js
@@ -37,6 +39,12 @@ const CRICKET_LEVEL = 0.045;
 const CRICKET_RAMP_SECONDS = 0.35;
 /** Spacing between the three curfew tolls, in seconds — slow, heavy, bronze. */
 const BELL_TOLL_SPACING = 1.15;
+// Q-174: adaptive soundtrack levels and ramps (conservative headroom under the master bus).
+const MUSIC_MOOD_LEVEL = 0.55;
+const MUSIC_THREAT_LEVEL = 0.7;
+const MUSIC_CROSSFADE_SECONDS = 1.1;
+const MUSIC_RAMP_SECONDS = 0.35;
+const MUSIC_NOTE_PEAK = 0.1;
 
 /** The cue names that take no arguments and are one-shot synths. */
 const ONE_SHOT_CUES = new Set(AUDIO_CUES);
@@ -167,6 +175,8 @@ export function createAudioManager({ backend = null, onUnknownCue = null } = {})
   let noise = null;
   /** @type {object|null} the sustained cricket loop: { source, target } once first activated */
   let crickets = null;
+  /** @type {object|null} Q-174 adaptive soundtrack graph (built lazily by setMusic). */
+  let music = null;
 
   const manager = {
     /** True once `unlock()` has run — even in silent mode (the gesture was honored). */
@@ -241,18 +251,173 @@ export function createAudioManager({ backend = null, onUnknownCue = null } = {})
     },
 
     /**
+     * Q-174: build the adaptive soundtrack graph lazily on the first setMusic after unlock. Four
+     * buses through the master: day, night, mine and threat. Each mood bus carries a pentatonic
+     * pad / drone (oscillators + slow LFO gain wobble) tuned for the mood; the threat bus carries
+     * a cold dissonant whine and sub throb that rise as a monster gets close. No audio assets.
+     */
+    _ensureMusic() {
+      if (music) return music;
+      if (!ctx || !master) return null;
+      const mkBus = () => {
+        const g = ctx.createGain();
+        g.gain.value = 0.0001;
+        g.connect(master);
+        return g;
+      };
+      const day = mkBus();
+      const night = mkBus();
+      const mine = mkBus();
+      const threat = mkBus();
+      const sources = [];
+      const pad = (bus, freq, type, peak, lfoRate) => {
+        const osc = ctx.createOscillator();
+        osc.type = type;
+        osc.frequency.value = freq;
+        const env = ctx.createGain();
+        env.gain.value = peak;
+        const lfo = ctx.createOscillator();
+        lfo.type = 'sine';
+        lfo.frequency.value = lfoRate;
+        const depth = ctx.createGain();
+        depth.gain.value = peak * 0.35;
+        lfo.connect(depth);
+        depth.connect(env.gain);
+        osc.connect(env);
+        env.connect(bus);
+        osc.start();
+        lfo.start();
+        sources.push(osc, lfo);
+      };
+      // day: warm C-major pad; night: cold minor/diminished drone; mine: hollow low cave drone.
+      pad(day, 130.81, 'sine', 0.055, 0.09);
+      pad(day, 196.0, 'triangle', 0.035, 0.07);
+      pad(day, 329.63, 'sine', 0.022, 0.11);
+      pad(night, 55.0, 'sine', 0.07, 0.05);
+      pad(night, 82.41, 'sine', 0.045, 0.06);
+      pad(night, 110.0, 'triangle', 0.035, 0.08);
+      pad(night, 130.81, 'sine', 0.018, 0.04);
+      pad(night, 155.56, 'sine', 0.012, 0.09);
+      pad(mine, 43.65, 'sine', 0.075, 0.04);
+      pad(mine, 65.41, 'triangle', 0.04, 0.06);
+      pad(mine, 87.31, 'sine', 0.022, 0.05);
+      pad(mine, 98.0, 'sine', 0.012, 0.07);
+      // threat: dissonant high whine + sub throb.
+      pad(threat, 466.16, 'sawtooth', 0.014, 0.8);
+      pad(threat, 493.88, 'sawtooth', 0.014, 0.9);
+      pad(threat, 73.42, 'sine', 0.055, 1.6);
+      music = {
+        buses: { day, night, mine, threat },
+        sources,
+        mood: null,
+        threat: -1,
+        duck: -1,
+        stepClock: 0,
+        step: 0,
+        primed: false,
+      };
+      return music;
+    },
+
+    /**
+     * Q-174: steer the adaptive soundtrack. Called every tick by the shell with the pure
+     * `soundtrackAt(...)` answer; unchanged (quantized) targets are ignored so a slowly moving
+     * monster does not schedule a ramp on every frame. Mood changes crossfade the four buses;
+     * the active mood bus scales by `moodDuck`; the threat bus rises with `threat`.
+     * @param {{ mood?: 'day'|'night'|'mine', threat?: number, moodDuck?: number }} state
+     */
+    setMusic(state = {}) {
+      if (manager.silent || !ctx || !master) return;
+      const m = manager._ensureMusic();
+      if (!m) return;
+      const mood = state.mood === 'night' || state.mood === 'mine' ? state.mood : 'day';
+      const threatRaw = Number.isFinite(state.threat) ? Math.max(0, Math.min(1, state.threat)) : 0;
+      const duckRaw = Number.isFinite(state.moodDuck) ? Math.max(0, Math.min(1, state.moodDuck)) : 1;
+      // Quantize so continuous movement only re-ramps at audible steps (Q-174 guardrail).
+      const threat = Math.round(threatRaw * 20) / 20;
+      const duck = Math.round(duckRaw * 50) / 50;
+      if (m.primed && m.mood === mood && Math.abs(m.threat - threat) < 0.001 && Math.abs(m.duck - duck) < 0.001) return;
+      const t = ctx.currentTime;
+      const moodChanged = !m.primed || m.mood !== mood;
+      const prevMood = m.mood;
+      const prevDuck = m.duck;
+      m.mood = mood;
+      m.threat = threat;
+      m.duck = duck;
+      if (moodChanged) {
+        for (const name of ['day', 'night', 'mine']) {
+          const bus = m.buses[name].gain;
+          const target = name === mood ? Math.max(0.0001, MUSIC_MOOD_LEVEL * duck) : 0.0001;
+          bus.cancelScheduledValues?.(t);
+          bus.setValueAtTime(bus.value ?? 0.0001, t);
+          bus.linearRampToValueAtTime(target, t + MUSIC_CROSSFADE_SECONDS);
+        }
+        if (prevMood != null && prevMood !== mood) m.step = 0;
+      } else if (prevDuck !== duck) {
+        const bus = m.buses[mood].gain;
+        const target = Math.max(0.0001, MUSIC_MOOD_LEVEL * duck);
+        bus.cancelScheduledValues?.(t);
+        bus.setValueAtTime(bus.value ?? 0.0001, t);
+        bus.linearRampToValueAtTime(target, t + MUSIC_RAMP_SECONDS);
+      }
+      m.primed = true;
+      const tbus = m.buses.threat.gain;
+      const tTarget = Math.max(0.0001, MUSIC_THREAT_LEVEL * threat);
+      tbus.cancelScheduledValues?.(t);
+      tbus.setValueAtTime(tbus.value ?? 0.0001, t);
+      tbus.linearRampToValueAtTime(tTarget, t + MUSIC_RAMP_SECONDS);
+    },
+
+    /**
+     * Q-174: advance the tiny deterministic step sequencer for the active mood. Called each tick
+     * with the engine dt; dt is clamped so a tab-switch gap can advance at most one step, never a
+     * burst of simultaneous notes. Plays one sparse melody note per 0.42 s step into the active
+     * mood bus and a low double-thump heartbeat into the threat bus when a monster is near.
+     * @param {number} dt seconds since the last tick
+     */
+    tickMusic(dt) {
+      if (manager.silent || !ctx || !master) return;
+      const m = music;
+      if (!m || !m.primed) return;
+      const delta = Number.isFinite(dt) && dt > 0 ? Math.min(dt, MUSIC_STEP_SECONDS) : 0;
+      if (!(delta > 0)) return;
+      m.stepClock += delta;
+      if (m.stepClock + 1e-9 < MUSIC_STEP_SECONDS) return;
+      m.stepClock = Math.max(0, m.stepClock - MUSIC_STEP_SECONDS);
+      const step = m.step++;
+      const pattern = MUSIC_MELODIES[m.mood] ?? MUSIC_MELODIES.day;
+      const freq = pattern[step % pattern.length];
+      const t0 = ctx.currentTime + 0.01;
+      if (freq != null) {
+        tone(ctx, m.buses[m.mood], {
+          t0,
+          freq,
+          type: m.mood === 'day' ? 'triangle' : 'sine',
+          dur: m.mood === 'mine' ? 1.4 : 0.8,
+          peak: MUSIC_NOTE_PEAK * (m.mood === 'day' ? 1 : 0.9),
+        });
+      }
+      if (m.threat > 0.05 && step % 2 === 0) {
+        const peak = 0.16 * m.threat;
+        tone(ctx, m.buses.threat, { t0, freq: 64, type: 'sine', dur: 0.18, peak, glideTo: 42 });
+        tone(ctx, m.buses.threat, { t0: t0 + 0.17, freq: 56, type: 'sine', dur: 0.2, peak: peak * 0.75, glideTo: 38 });
+      }
+    },
+
+    /**
      * Dispatch one one-shot cue by name. Unknown names never throw (cueRules' contract): the
      * `onUnknownCue` hook gets the shell bug, the graph stays untouched. The curfew bell schedules
      * {@link CURFEW_BELL_TOLLS} slow tolls from `CURFEW_BELL_TOLLS`'s count — the manager owns the
      * spacing, the rules own the count.
      * @param {string} name a name from `AUDIO_CUES`
      */
-    cue(name) {
+    cue(name, options = {}) {
       if (!ONE_SHOT_CUES.has(name)) {
         if (onUnknownCue) onUnknownCue(name);
         return;
       }
       if (manager.silent || !ctx || !master) return;
+      const volume = Number.isFinite(options?.volume) ? Math.max(0, Math.min(1.5, options.volume)) : 1;
       const t0 = ctx.currentTime + 0.005;
       switch (name) {
         // 6:00 PM: three slow bronze tolls — a low fundamental with a bronze partial, long decay.
@@ -305,6 +470,29 @@ export function createAudioManager({ backend = null, onUnknownCue = null } = {})
         // The Highway Loop Warp's soft wind swell.
         case 'warpWhoosh': {
           noiseVoice(ctx, master, noise, { t0, dur: 0.6, peak: 0.18, filter: 'bandpass', filterFreq: 380, filterEnd: 900, Q: 1.4 });
+          return;
+        }
+        // Q-172: The Wailer's distant night scream — a rising moan cracking into a sawtooth shriek.
+        case 'wailerScream': {
+          tone(ctx, master, { t0, freq: 96, type: 'sawtooth', dur: 0.9, peak: 0.08 * volume, glideTo: 150 });
+          tone(ctx, master, { t0: t0 + 0.35, freq: 190, type: 'sawtooth', dur: 1.15, peak: 0.15 * volume, glideTo: 720, partial: 1.5 });
+          tone(ctx, master, { t0: t0 + 1.0, freq: 640, type: 'sawtooth', dur: 0.8, peak: 0.1 * volume, glideTo: 260 });
+          noiseVoice(ctx, master, noise, { t0: t0 + 0.2, dur: 1.5, peak: 0.09 * volume, filter: 'bandpass', filterFreq: 520, filterEnd: 2300, Q: 2.5 });
+          return;
+        }
+        // Q-172: the 1.3 s wail wind-up — two inharmonic saws climbing with rising air noise.
+        case 'wailerWindup': {
+          tone(ctx, master, { t0, freq: 220, type: 'sawtooth', dur: 1.25, peak: 0.2 * volume, glideTo: 980 });
+          tone(ctx, master, { t0, freq: 331, type: 'sawtooth', dur: 1.25, peak: 0.12 * volume, glideTo: 1460 });
+          noiseVoice(ctx, master, noise, { t0, dur: 1.2, peak: 0.12 * volume, filter: 'bandpass', filterFreq: 700, filterEnd: 3000, Q: 4 });
+          return;
+        }
+        // Q-172: the scream burst — harsh descending screech, a square shard and a sub drop.
+        case 'wailerBurst': {
+          tone(ctx, master, { t0, freq: 1100, type: 'sawtooth', dur: 0.55, peak: 0.26 * volume, glideTo: 170, partial: 1.5 });
+          tone(ctx, master, { t0, freq: 1090, type: 'square', dur: 0.5, peak: 0.09 * volume, glideTo: 180 });
+          noiseVoice(ctx, master, noise, { t0, dur: 0.5, peak: 0.15 * volume, filter: 'highpass', filterFreq: 1400, filterEnd: 380 });
+          tone(ctx, master, { t0: t0 + 0.05, freq: 90, type: 'sine', dur: 0.5, peak: 0.24 * volume, glideTo: 32 });
           return;
         }
         // Unreachable: ONE_SHOT_CUES guards the switch.
@@ -377,6 +565,14 @@ export function createAudioManager({ backend = null, onUnknownCue = null } = {})
           crickets.source.stop();
         } catch { /* an already-stopped source is fine */ }
         crickets = null;
+      }
+      if (music && ctx) {
+        for (const source of music.sources) {
+          try {
+            source.stop();
+          } catch { /* an already-stopped source is fine */ }
+        }
+        music = null;
       }
       if (ctx && typeof ctx.close === 'function') ctx.close();
       ctx = null;

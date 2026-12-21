@@ -35,6 +35,14 @@ import {
   cricketAmbient,
   curfewBellEdge,
   syncBellLatch,
+  soundtrackAt,
+  MUSIC_THREAT_START_TILES,
+  MUSIC_THREAT_FULL_TILES,
+  MUSIC_DUCK_FACTOR,
+  MUSIC_STEP_SECONDS,
+  MUSIC_MOODS,
+  MUSIC_MELODIES,
+  MUSIC_ARCHETYPE_THREAT_WEIGHT,
 } from '../js/audio/cueRules.js';
 import {
   CURFEW_MINUTE,
@@ -196,6 +204,7 @@ check('Section 1: the cue vocabulary is frozen, complete, and carries no ambient
   const expected = [
     'curfewBell', 'torchSnuff', 'torchBurnout',
     'till', 'chop', 'clink', 'slash', 'pickup', 'doorCreak', 'warpWhoosh',
+    'wailerScream', 'wailerWindup', 'wailerBurst',
   ];
   assert.deepEqual([...AUDIO_CUES].sort(), [...expected].sort());
   // The cricket loop is a sustained STATE (cricketAmbient), never a one-shot cue name.
@@ -504,7 +513,7 @@ import { createAudioManager } from '../games/harvest-hollow/audio/AudioManager.j
 
 /** A recording stand-in for the AudioContext: counts node creation, records ramps and starts. */
 function makeAudioBackend() {
-  const log = { gains: 0, oscs: 0, buffers: 0, sources: 0, filters: 0, starts: 0, ramps: [], connects: 0 };
+  const log = { gains: 0, oscs: 0, buffers: 0, sources: 0, filters: 0, starts: 0, stops: 0, ramps: [], connects: 0 };
   const param = (value = 0) => ({
     value,
     setValueAtTime(v) { this.value = v; },
@@ -521,9 +530,9 @@ function makeAudioBackend() {
     resume() { ctx.state = 'running'; },
     close() { ctx.state = 'closed'; },
     createGain() { log.gains++; return node({ gain: param(1) }); },
-    createOscillator() { log.oscs++; return node({ type: 'sine', frequency: param(440), start() { log.starts++; }, stop() {} }); },
+    createOscillator() { log.oscs++; return node({ type: 'sine', frequency: param(440), start() { log.starts++; }, stop() { log.stops++; } }); },
     createBuffer(_ch, len) { log.buffers++; return { length: len, getChannelData: () => new Float32Array(len) }; },
-    createBufferSource() { log.sources++; return node({ buffer: null, loop: false, start() { log.starts++; }, stop() {} }); },
+    createBufferSource() { log.sources++; return node({ buffer: null, loop: false, start() { log.starts++; }, stop() { log.stops++; } }); },
     createBiquadFilter() { log.filters++; return node({ type: 'lowpass', frequency: param(350), Q: param(1) }); },
   };
   return { ctx, log };
@@ -635,6 +644,108 @@ check('Section 3: the cricket loop is built on the first active tick and rides t
   assert.equal(log.filters, filtersBefore, 'the loop was reused, not rebuilt');
   assert.ok(log.ramps.at(-1) < 0.001, 'the silence rule rides the gain to zero');
   m.dispose();
+});
+
+check('Q-174 soundtrackAt: day / night / mine mood plus the 12→3 tile monster-threat ramp and duck', () => {
+  // Mood: day outdoors and all interiors, night outdoors from nightfall, mine at any hour.
+  assert.deepEqual(soundtrackAt({ minute: 600, isOutdoors: true }), { mood: 'day', threat: 0, moodDuck: 1 });
+  assert.equal(soundtrackAt({ minute: NIGHTFALL_MINUTE - 1, isOutdoors: true }).mood, 'day');
+  assert.equal(soundtrackAt({ minute: NIGHTFALL_MINUTE, isOutdoors: true }).mood, 'night');
+  assert.equal(soundtrackAt({ minute: 1320, isOutdoors: true }).mood, 'night');
+  assert.equal(soundtrackAt({ minute: 1320, isOutdoors: false }).mood, 'day', 'interiors stay cozy day');
+  assert.equal(soundtrackAt({ minute: 600, isOutdoors: true, isMine: true }).mood, 'mine', 'mine at noon');
+  assert.equal(soundtrackAt({ minute: 1320, isOutdoors: false, isMine: true }).mood, 'mine', 'mine at night');
+  assert.deepEqual([...MUSIC_MOODS].sort(), ['day', 'mine', 'night']);
+  assert.equal(MUSIC_THREAT_START_TILES, 12);
+  assert.equal(MUSIC_THREAT_FULL_TILES, 3);
+  assert.equal(MUSIC_DUCK_FACTOR, 0.4);
+  assert.ok(MUSIC_STEP_SECONDS > 0 && MUSIC_STEP_SECONDS < 1);
+  for (const mood of MUSIC_MOODS) assert.ok(Array.isArray(MUSIC_MELODIES[mood]) && MUSIC_MELODIES[mood].length >= 8);
+
+  // Threat: 0 at null/12+ tiles, linear ramp 12 -> 3, full at <= 3, scaled by archetype weight.
+  assert.equal(soundtrackAt({ minute: 1320, isOutdoors: true, nearestMonsterTiles: null }).threat, 0);
+  assert.equal(soundtrackAt({ minute: 1320, isOutdoors: true, nearestMonsterTiles: 12, nearestMonsterArchetype: 'wailer' }).threat, 0);
+  assert.equal(soundtrackAt({ minute: 1320, isOutdoors: true, nearestMonsterTiles: 12.01, nearestMonsterArchetype: 'wailer' }).threat, 0);
+  const midLure = soundtrackAt({ minute: 1320, isOutdoors: true, nearestMonsterTiles: 7.5, nearestMonsterArchetype: 'blightCrawler' });
+  assert.ok(Math.abs(midLure.threat - (0.5 * MUSIC_ARCHETYPE_THREAT_WEIGHT.blightCrawler)) < 1e-9, 'halfway = half ramp * weight');
+  const midWailer = soundtrackAt({ minute: 1320, isOutdoors: true, nearestMonsterTiles: 7.5, nearestMonsterArchetype: 'wailer' });
+  assert.ok(Math.abs(midWailer.threat - 0.5) < 1e-9, 'wailer weight 1.0');
+  assert.ok(midWailer.threat > midLure.threat, 'the Wailer raises more threat than a light monster');
+  assert.ok(Math.abs(midWailer.moodDuck - (1 - 0.4 * midWailer.threat)) < 1e-9, 'duck formula');
+  assert.ok(Math.abs(soundtrackAt({ minute: 1320, isOutdoors: true, nearestMonsterTiles: 3, nearestMonsterArchetype: 'hollowed' }).threat - 0.9) < 1e-9);
+  assert.ok(Math.abs(soundtrackAt({ minute: 1320, isOutdoors: true, nearestMonsterTiles: 1, nearestMonsterArchetype: 'deepDweller' }).threat - 0.85) < 1e-9);
+  assert.equal(soundtrackAt({ minute: 1320, isOutdoors: true, nearestMonsterTiles: 0, nearestMonsterArchetype: 'wailer' }).threat, 1);
+  assert.equal(soundtrackAt({ minute: 1320, isOutdoors: true, nearestMonsterTiles: 4, nearestMonsterArchetype: 'unknown' }).threat, (12 - 4) / 9 * 0.75);
+  assert.equal(soundtrackAt({ minute: 1320, isOutdoors: true, nearestMonsterTiles: NaN }).threat, 0, 'NaN distance = no threat');
+  assert.equal(soundtrackAt({ minute: 600, isOutdoors: true, isMine: true, nearestMonsterTiles: 1, nearestMonsterArchetype: 'wailer' }).moodDuck, 0.6, 'full threat ducks to 0.6');
+});
+
+check('Q-174 AudioManager: music buses build once, crossfade day→night→mine, dedupe ramps, tick notes + threat heartbeat', () => {
+  const { ctx, log } = makeAudioBackend();
+  const m = createAudioManager({ backend: ctx });
+  m.unlock();
+  // First setMusic builds the four-bus graph (master + 4 buses + 30 pad/env nodes / 30 oscillators).
+  m.setMusic({ mood: 'day', threat: 0, moodDuck: 1 });
+  const oscsAfterBuild = log.oscs;
+  const gainsAfterBuild = log.gains;
+  assert.ok(oscsAfterBuild >= 30, `pads built on first setMusic (${oscsAfterBuild} oscillators)`);
+  assert.ok(gainsAfterBuild >= 35, 'bus + pad gain nodes exist');
+  assert.deepEqual(log.ramps.slice(-4), [0.55, 0.0001, 0.0001, 0.0001], 'day bus up, night/mine/threat down');
+  // Same quantized targets: no new ramps (per-tick dedupe), no rebuild.
+  const rampsBefore = log.ramps.length;
+  m.setMusic({ mood: 'day', threat: 0.02, moodDuck: 0.99 });
+  assert.equal(log.ramps.length, rampsBefore, 'unchanged quantized state is a no-op');
+  // Mood switches crossfade the existing buses without rebuilding.
+  m.setMusic({ mood: 'night', threat: 0, moodDuck: 1 });
+  assert.equal(log.oscs, oscsAfterBuild, 'mood switch reuses the graph');
+  assert.equal(log.gains, gainsAfterBuild);
+  assert.deepEqual(log.ramps.slice(-4), [0.0001, 0.55, 0.0001, 0.0001], 'night bus up');
+  m.setMusic({ mood: 'mine', threat: 0, moodDuck: 1 });
+  assert.equal(log.oscs, oscsAfterBuild);
+  assert.deepEqual(log.ramps.slice(-4), [0.0001, 0.0001, 0.55, 0.0001], 'mine bus up');
+  // Threat raises the threat bus (0.7 at full) and ducks the active mood bus (0.55 * 0.6 = 0.33).
+  m.setMusic({ mood: 'mine', threat: 1, moodDuck: 0.6 });
+  assert.deepEqual(log.ramps.slice(-2), [0.33, 0.7], 'mood bus ducks, threat bus rises');
+  // step sequencer: dt clamps to at most one 0.42 s step; mine step 0 = 110 Hz + threat heartbeat (2 thumps).
+  const oscsBeforeTick = log.oscs;
+  m.tickMusic(0.2);
+  assert.equal(log.oscs, oscsBeforeTick, 'no step before 0.42 s');
+  m.tickMusic(0.2);
+  assert.equal(log.oscs, oscsBeforeTick, 'still below the step threshold');
+  m.tickMusic(5); // big dt clamps to one step
+  assert.equal(log.oscs, oscsBeforeTick + 3, 'one melody note + two heartbeat thumps (never a multi-step burst)');
+  m.tickMusic(5);
+  // Step 1 is a rest in the mine melody and an odd step (no heartbeat): no new voices.
+  assert.equal(log.oscs, oscsBeforeTick + 3, 'rest step + odd step = silence');
+  // Without threat, the day melody step plays just the note (no heartbeat).
+  const day = makeAudioBackend();
+  const md = createAudioManager({ backend: day.ctx });
+  md.unlock();
+  md.setMusic({ mood: 'day', threat: 0, moodDuck: 1 });
+  const dayOscs = day.log.oscs;
+  md.tickMusic(MUSIC_STEP_SECONDS);
+  assert.equal(day.log.oscs, dayOscs + 1, 'day melody note only');
+  // New Wailer cues synthesize voices and honour the optional volume multiplier.
+  const full = makeAudioBackend();
+  const mf = createAudioManager({ backend: full.ctx });
+  mf.unlock();
+  for (const name of ['wailerScream', 'wailerWindup', 'wailerBurst']) {
+    const before = full.log.oscs + full.log.sources;
+    mf.cue(name);
+    assert.ok(full.log.oscs + full.log.sources > before, `${name} synthesizes at least one voice`);
+  }
+  const quiet = makeAudioBackend();
+  const mq = createAudioManager({ backend: quiet.ctx });
+  mq.unlock();
+  mq.cue('wailerScream', { volume: 0.5 });
+  const maxRamp = (logObj) => Math.max(...logObj.ramps.filter((v) => v > 0.001));
+  assert.ok(maxRamp(quiet.log) < maxRamp(full.log), 'volume option scales the Wailer cue peaks');
+  // dispose stops every music oscillator/LFO and drops the graph.
+  const stopsBefore = log.stops;
+  m.dispose();
+  assert.ok(log.stops - stopsBefore >= 30, 'dispose stopped the music sources');
+  m.setMusic({ mood: 'day', threat: 1, moodDuck: 0.6 });
+  m.tickMusic(1);
 });
 
 // ---------------------------------------------------------------------------

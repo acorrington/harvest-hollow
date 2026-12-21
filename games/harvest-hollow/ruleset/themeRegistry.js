@@ -179,6 +179,7 @@ export const demoThemeRegistry = {
     wispLure: { label: 'Wisp-Lure', sprite: spriteFrame('monsters_items', 'wispLure') },
     hollowed: { label: 'The Hollowed', sprite: spriteFrame('monsters_items', 'hollowed') },
     deepDweller: { label: 'Deep-Dweller', sprite: spriteFrame('monsters_items', 'deepDweller') },
+    wailer: { label: 'The Wailer', sprite: spriteFrame('monsters_items', 'wailer') },
   },
 
   /**

@@ -34,6 +34,7 @@
  */
 
 import { OVERWORLD_KEY } from '../world/overworld.js';
+import { MIDNIGHT_MINUTE, DAY_END_MINUTE } from '../lighting/HollowClock.js';
 
 /** The night-1 rail's scripted pieces: crawler count range, the dormant-stare geometry. */
 export const NIGHT1_RAIL = Object.freeze({
@@ -134,4 +135,39 @@ export function getNightSpawnPlan({
     surgeActive: isMidnightSurge,
     reason: 'standard-raid',
   };
+}
+
+/**
+ * Q-172: is The Wailer due right now? The midnight stalker (a slow, hard-to-kill outdoor night
+ * monster) spawns once per night after midnight from Night 2 onward, outside the Mine, while
+ * Beacon #3 has not opened the highway, only on the surface and only if it has not already risen
+ * tonight. Night 1's safety rail (and its suppressed surge) is untouched; the shell owns the tile
+ * pick and the once-per-night latch. Pure over its inputs.
+ *
+ * @param {object} [state]
+ * @param {number} [state.minute=0] absolute minute-of-day (the world clock)
+ * @param {number} [state.daysPlayed=1] 1-based day counter
+ * @param {boolean} [state.day1IntroDone=false] the Day-1 onboarding's closed flag
+ * @param {{ homestead: boolean, woods: boolean, mine: boolean }|null} [state.beacons=null]
+ * @param {boolean} [state.isOutdoors=false] the active location is an outdoor surface
+ * @param {boolean} [state.isMine=false] the active location is the Mine or a shaft
+ * @param {boolean} [state.alreadySpawnedTonight=false] runtime once-per-night latch
+ * @returns {{ spawn: boolean, reason: string }}
+ */
+export function wailerSpawnAt({
+  minute = 0,
+  daysPlayed = 1,
+  day1IntroDone = false,
+  beacons = null,
+  isOutdoors = false,
+  isMine = false,
+  alreadySpawnedTonight = false,
+} = {}) {
+  if (isMine === true) return { spawn: false, reason: 'mine-bands' };
+  if (beacons?.mine === true) return { spawn: false, reason: 'beacon-3-highway-open' };
+  if (daysPlayed < 2 || day1IntroDone !== true) return { spawn: false, reason: 'night-1-rail' };
+  if (isOutdoors !== true) return { spawn: false, reason: 'indoors' };
+  if (alreadySpawnedTonight === true) return { spawn: false, reason: 'already-spawned' };
+  if (!(minute >= MIDNIGHT_MINUTE && minute < DAY_END_MINUTE)) return { spawn: false, reason: 'not-midnight' };
+  return { spawn: true, reason: 'midnight-wailer' };
 }

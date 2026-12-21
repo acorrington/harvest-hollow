@@ -100,12 +100,12 @@ import {
   tickLantern, toggleLantern, maybeAutoOn, refillLantern, lanternTier, lanternRadius, lanternRepels,
   LANTERN_MAX_FUEL, OIL_REFILL,
 } from '../../js/lighting/Lantern.js';
-import { seedStaticLight, placeLight, getSafetyState, lightsFor } from '../../js/lighting/LightRegistry.js';
+import { seedStaticLight, placeLight, getSafetyState, lightsFor, removeLight } from '../../js/lighting/LightRegistry.js';
 // Milestone 6 (Gate-1 Q2): the headless audio rules — the curfew bell's crossing edge and its
 // re-syncable latch, the dusk cricket ambient's window, and the Hollowed silence radius. Pure state
 // arithmetic: the shell feeds them the clock, the outdoors answer and the live-Hollowed distance,
 // and the `AudioManager` renders whatever comes back.
-import { curfewBellEdge, syncBellLatch, cricketAmbient } from '../../js/audio/cueRules.js';
+import { curfewBellEdge, syncBellLatch, cricketAmbient, soundtrackAt } from '../../js/audio/cueRules.js';
 // Milestone 4: the headless monster layer — the AI tick loop (`tickMonsters`), the melee swing
 // resolver (`resolveMonsterSwing`, the single combat driver per Q-152), the two outdoor raid
 // archetypes the nightfall seam spawns, and the weapon-type table the sword wrapper replicates.
@@ -120,6 +120,8 @@ import { WispLure } from '../../js/characters/WispLure.js';
 // Milestone 5: the Night-1 rail watcher — a scripted, dormant Hollowed that never joins the
 // `tickMonsters` feed; it stands 8 tiles beyond the porch light and melts on approach or swing.
 import { Hollowed } from '../../js/characters/Hollowed.js';
+// Q-172: The Wailer — the midnight outdoor stalker (slow, 160 HP, screams every 12 s).
+import { Wailer } from '../../js/characters/Wailer.js';
 // Milestone 5: the finale chamber's two constants — the floor number the guardian kill path
 // checks and the fixed guardian plan whose length is the gate's kill count. The band module's
 // own suite pins the two floor constants equal (Q-155), so the shell reads the layout file's.
@@ -150,7 +152,7 @@ import {
 import { checkBeaconRecipe, relightBeacon, isBeaconLit } from '../../js/lighting/beacons.js';
 // Gate-2: `NIGHT1_RAIL` rides with the plan — Q-163 keeps the rail's distances (standoff, melt)
 // in the plan's own table, and the shell's watcher tile and melt radius read them from there.
-import { getNightSpawnPlan, NIGHT1_RAIL } from '../../js/monsters/nightSpawnPlan.js';
+import { getNightSpawnPlan, wailerSpawnAt, NIGHT1_RAIL } from '../../js/monsters/nightSpawnPlan.js';
 import { canHarvestCrop, harvestBlockReason } from '../../js/crops/harvestGates.js';
 // Milestone 6: the touch layer — the pure virtual-code input state machine, the pointer-coarse
 // mode detector and the two DOM overlays (the control strip and the pause menu). All four are
@@ -864,6 +866,9 @@ export function registerGame(engine, options = {}) {
     // feed (its dormant pose is scripted, never AI-driven) and the melt check finds it in O(1).
     // Never serialized; dawn (despawn), KeyR and a load all clear it.
     railWatcher: null,
+    // Q-172: runtime once-per-night latch for The Wailer's midnight spawn. Cleared in
+    // despawnNightThreats (dawn, KeyR, load) — never serialized.
+    wailerSpawnedTonight: false,
     // Milestone 5: the epilogue card's open flag — `true` while the Highway Exit's credits card is
     // up (Drive Out / Stay / Return to Title). Runtime-only; a load always lands post-choice
     // (the `gameWon` save resumes endless), so it never restores open.
@@ -1763,6 +1768,17 @@ export function registerGame(engine, options = {}) {
     return best;
   }
 
+  /** Q-174: nearest live monster (any archetype) in the active location, for the soundtrack threat layer. */
+  function nearestLiveMonster(loc) {
+    let best = null;
+    for (const c of loc.characters ?? []) {
+      if (c.isMonster !== true || !(c.health > 0)) continue;
+      const d = Math.hypot(c.tilePoint.x - player.tilePoint.x, c.tilePoint.y - player.tilePoint.y);
+      if (best === null || d < best.tiles) best = { tiles: d, archetype: c.archetype ?? null };
+    }
+    return best;
+  }
+
   // -------------------------------------------------------------------------
   // Milestone 4: the monster seams — the AI tick feed, the sword combat driver and the
   // outdoor night raid.
@@ -1781,6 +1797,7 @@ export function registerGame(engine, options = {}) {
     wispLure: COLORS.wispGlow,
     hollowed: COLORS.hollowedEye,
     deepDweller: COLORS.dwellerBody,
+    wailer: COLORS.wailerBody,
   });
 
   /**
@@ -1830,6 +1847,8 @@ export function registerGame(engine, options = {}) {
       // changes a monster's state; the report is the read-only answer the sweep already gave.
       if (report.killed.length > 0) {
         for (const monster of report.killed) {
+          monster.wailing = false;
+          monster.wailPulse = 0;
           const color = KILL_BURST_COLORS[monster.archetype] ?? COLORS.rockHi;
           particles.burst(monster.position.x + 32, monster.position.y + 32, color, 10, 42);
         }
@@ -2025,6 +2044,42 @@ export function registerGame(engine, options = {}) {
   }
 
   /**
+   * Q-172: draw the midnight Wailer into the active outdoor location — one per night on Night 2+,
+   * at an in-bounds, unlit, clear tile 12–22 tiles from the farmer (seeded world.game1Random, 40
+   * attempts). Tagged `outdoorRaid` so despawnNightThreats clears it at dawn/KeyR/load; plays the
+   * distant spawn scream when it lands. The pure rule (`wailerSpawnAt`) decided it is due.
+   */
+  function spawnMidnightWailer(loc, night, key) {
+    if (night?.lightRegistry == null) return null;
+    const rng = world.game1Random;
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const angle = rng.NextDouble() * Math.PI * 2;
+      const dist = 12 + rng.NextDouble() * 10;
+      const tx = Math.round(player.tilePoint.x + Math.cos(angle) * dist);
+      const ty = Math.round(player.tilePoint.y + Math.sin(angle) * dist);
+      const onMap = typeof loc.isTileOnMap === 'function'
+        ? loc.isTileOnMap(tx, ty)
+        : tx >= 0 && ty >= 0 && tx < loc.width && ty < loc.height;
+      if (!onMap) continue;
+      const dx = tx - player.tilePoint.x;
+      const dy = ty - player.tilePoint.y;
+      if (dx * dx + dy * dy < 144) continue; // 12 tiles, squared — spawns out in the dark
+      if (getSafetyState(night.lightRegistry, key, tx, ty, {}).tier !== 'none') continue;
+      const box = { x: tx * loc.tileSize + 8, y: ty * loc.tileSize + 16, width: 48, height: 32 };
+      if (loc.isCollidingPosition(box, player)) continue;
+      const wailer = new Wailer();
+      wailer.setTilePosition(tx, ty);
+      wailer.outdoorRaid = true;
+      loc.addCharacter(wailer);
+      wailer._refreshCache();
+      state.wailerSpawnedTonight = true;
+      audio.cue('wailerScream', { volume: 0.65 });
+      return wailer;
+    }
+    return null;
+  }
+
+  /**
    * Milestone 5 (Q-6): the watcher melts. Approach (< 2.5 tiles, checked each frame by the monster
    * system) and a landed swing (the sword driver scans `report.hits`) both route here — the
    * watcher leaves every location's character map, the handle clears, and the atmospheric line
@@ -2052,6 +2107,8 @@ export function registerGame(engine, options = {}) {
       for (let i = loc.characters.length - 1; i >= 0; i--) {
         const character = loc.characters[i];
         if (character.isMonster === true && character.outdoorRaid === true) {
+          character.wailing = false;
+          character.wailPulse = 0;
           loc.removeCharacter(character);
         }
       }
@@ -2060,6 +2117,8 @@ export function registerGame(engine, options = {}) {
     // removes it), but the shell's O(1) handle goes too — dawn, KeyR and a load are exactly the
     // three points the plan pins for nulling it, and this is the one function all three call.
     state.railWatcher = null;
+    // Q-172: the midnight Wailer's once-per-night latch resets with the same three events.
+    state.wailerSpawnedTonight = false;
   }
 
   /**
@@ -2087,6 +2146,46 @@ export function registerGame(engine, options = {}) {
       toast('The blight crawler destroyed your crop.');
     } else if (event.type === 'wispLunged') {
       particles.burst(cx, cy, COLORS.wispGlow, 10, 40);
+    } else if (event.type === 'wailerScream') {
+      // Q-172: the ambient night scream, attenuated by how far the Wailer is from the farmer.
+      const m = event.monster;
+      const dist = m ? Math.hypot(m.tilePoint.x - player.tilePoint.x, m.tilePoint.y - player.tilePoint.y) : 12;
+      audio.cue('wailerScream', { volume: Math.max(0.25, Math.min(1, 1.2 - dist / 26)) });
+    } else if (event.type === 'wailerWindup') {
+      audio.cue('wailerWindup');
+      camera.shake = Math.max(camera.shake ?? 0, 0.6);
+      particles.burst(cx, cy, COLORS.wailerMaw, 8, 26);
+    } else if (event.type === 'wailerWailed') {
+      audio.cue('wailerBurst');
+      camera.shake = Math.max(camera.shake ?? 0, 1.2);
+      particles.burst(cx, cy, COLORS.wailerBody, 18, 60);
+      const key = session.activeLocationKey;
+      const night = session.state.night;
+      const radius = event.radiusTiles ?? 5;
+      const dist = Math.hypot(event.tile.x - player.tilePoint.x, event.tile.y - player.tilePoint.y);
+      if (dist <= radius) {
+        // Q-172: cover is evaluated BEFORE any torch snuff so the light that shields you counts.
+        const cover = getSafetyState(night?.lightRegistry, key, player.tilePoint.x, player.tilePoint.y, {});
+        const shielded = cover.tier === 'hard' || cover.tier === 'absolute';
+        if (shielded) {
+          toast('The Wailer screams — the light holds the sound at bay.');
+        } else {
+          const hitLands = typeof player.canBeDamaged === 'function' ? player.canBeDamaged() : true;
+          player.takeDamage(event.damage ?? 14, false, event.monster);
+          if (hitLands && (event.staminaDrain ?? 0) > 0) player.drainStamina(event.staminaDrain);
+          toast('The Wailer’s scream claws at your ears.');
+        }
+      }
+      // Only placed torches are snuffed (statics, wards and the carried lantern are never touched);
+      // the demo's torches are registry-only (Q-149), so removeLight is the whole visual state.
+      if (night?.lightRegistry) {
+        for (const light of lightsFor(night.lightRegistry, key)) {
+          if (light.kind !== 'torch') continue;
+          if (Math.hypot(light.x - event.tile.x, light.y - event.tile.y) <= radius) {
+            removeLight(night.lightRegistry, light);
+          }
+        }
+      }
     }
   }
 
@@ -2582,6 +2681,29 @@ export function registerGame(engine, options = {}) {
           toast('The 5:30 bell — the town is closing up. Doors lock at six.');
         }
         audio.setCricket(cricketAmbient({ minute, isOutdoors: outdoors, nearestHollowedTiles: nearestLiveHollowedTiles(loc) }));
+        // Q-172: The Wailer is due once per night after midnight (Night 2+, outdoors, Beacon #3 unlit).
+        const key = session.activeLocationKey;
+        const isMineLoc = key === 'Mine' || /^UndergroundMine\d+$/.test(key ?? '');
+        const wailerRule = wailerSpawnAt({
+          minute,
+          daysPlayed: session.state.daysPlayed,
+          day1IntroDone: session.state.progression?.day1IntroDone === true,
+          beacons: session.state.beacons,
+          isOutdoors: outdoors,
+          isMine: isMineLoc,
+          alreadySpawnedTonight: state.wailerSpawnedTonight,
+        });
+        if (wailerRule.spawn) spawnMidnightWailer(loc, session.state.night, key);
+        // Q-174: adaptive soundtrack — day / night / mine mood plus the monster-proximity threat layer.
+        const nearest = nearestLiveMonster(loc);
+        audio.setMusic(soundtrackAt({
+          minute,
+          isOutdoors: loc.isOutdoors === true && !isMineLoc,
+          isMine: isMineLoc,
+          nearestMonsterTiles: nearest?.tiles ?? null,
+          nearestMonsterArchetype: nearest?.archetype ?? null,
+        }));
+        audio.tickMusic(dt);
         // Milestone 3: the townsfolk re-park off the fresh clock — four actors, four `routineAt`
         // lookups, no per-frame work worth skipping. The sleep path returns above and re-parks in
         // `beginSleep`'s morning callback instead.

@@ -29,6 +29,7 @@
  * @module js/audio/cueRules
  */
 import { CURFEW_MINUTE, NIGHTFALL_MINUTE, DAY_END_MINUTE } from '../lighting/HollowClock.js';
+// (Q-174 note: DAY_END_MINUTE bounds the night soundtrack mood; the mine mood ignores the clock.)
 
 // ---------------------------------------------------------------------------
 // Tuning constants (the shell's constants.js stays out of reach — js/ boundary)
@@ -74,7 +75,100 @@ export const AUDIO_CUES = Object.freeze([
   'pickup', // debris/forage into the pack
   'doorCreak', // entering a door / building
   'warpWhoosh', // the Highway Loop Warp's soft wind
+  'wailerScream', // Q-172: The Wailer's distant ambient night scream
+  'wailerWindup', // Q-172: the 1.3 s rising wail wind-up (the fair warning)
+  'wailerBurst', // Q-172: the scream burst release
 ]);
+
+// ---------------------------------------------------------------------------
+// Q-174: the adaptive soundtrack rules (mood + monster threat)
+// ---------------------------------------------------------------------------
+
+/** Tiles at which a nearby monster starts raising the threat layer. */
+export const MUSIC_THREAT_START_TILES = 12;
+/** Tiles at which the threat layer reaches full strength. */
+export const MUSIC_THREAT_FULL_TILES = 3;
+/** How much the active mood bus ducks at full threat (1 - factor * threat). */
+export const MUSIC_DUCK_FACTOR = 0.4;
+/** Step length of the AudioManager's procedural note sequencer, seconds. */
+export const MUSIC_STEP_SECONDS = 0.42;
+
+/** Per-archetype threat weight: the Wailer is felt earliest/strongest, then the heavier Hollowed/Dweller. */
+export const MUSIC_ARCHETYPE_THREAT_WEIGHT = Object.freeze({
+  wailer: 1.0,
+  hollowed: 0.9,
+  deepDweller: 0.85,
+  blightCrawler: 0.75,
+  wispLure: 0.75,
+  slime: 0.75,
+});
+
+/** The three mood buses (day outdoors/interiors, night outdoors, mine/shafts). */
+export const MUSIC_MOODS = Object.freeze(['day', 'night', 'mine']);
+
+/**
+ * Q-174: the sparse procedural melody per mood (one note per {@link MUSIC_STEP_SECONDS} step;
+ * `null` is a rest). Day is a warm C-major pentatonic phrase; night is a colder minor/diminished
+ * line; the mine is a hollow low drone line with long silences.
+ * @type {Readonly<Record<string, ReadonlyArray<number|null>>>}
+ */
+export const MUSIC_MELODIES = Object.freeze({
+  day: Object.freeze([
+    261.63, null, 329.63, 392.0, null, 329.63, 293.66, null,
+    349.23, null, 392.0, 440.0, null, 392.0, 329.63, null,
+  ]),
+  night: Object.freeze([
+    220.0, null, null, 207.65, null, null, 261.63, null,
+    233.08, null, null, 196.0, null, null, 174.61, null,
+  ]),
+  mine: Object.freeze([
+    110.0, null, null, null, 146.83, null, null, 155.56,
+    null, null, null, 98.0, null, null, 116.54, null,
+  ]),
+});
+
+/**
+ * Q-174: what the adaptive soundtrack should be doing right now. Pure over its inputs.
+ *
+ *   - `mood`: `'mine'` for the Mine lobby and every shaft (whatever the clock); otherwise `'night'`
+ *     when outdoors from nightfall to the 2:00 AM pass-out; otherwise `'day'` (day outdoors and
+ *     all cozy interiors).
+ *   - `threat`: 0 with no live monster, ramping linearly from 0 at 12 tiles to 1 at 3 tiles,
+ *     scaled by the nearest archetype's weight (the Wailer 1.0, Hollowed 0.9, Deep-Dweller 0.85,
+ *     the lighter monsters 0.75).
+ *   - `moodDuck`: the active mood bus multiplier — `1 - 0.4 * threat`, so music pulls back as the
+ *     threat layer comes up.
+ *
+ * @param {object} [state]
+ * @param {number} [state.minute=0] absolute minute-of-day
+ * @param {boolean} [state.isOutdoors=false] active location is an outdoor surface
+ * @param {boolean} [state.isMine=false] active location is the Mine or a shaft
+ * @param {number|null} [state.nearestMonsterTiles=null] tiles to nearest live monster
+ * @param {string|null} [state.nearestMonsterArchetype=null] its archetype tag
+ * @returns {{ mood: 'day'|'night'|'mine', threat: number, moodDuck: number }}
+ */
+export function soundtrackAt({
+  minute = 0,
+  isOutdoors = false,
+  isMine = false,
+  nearestMonsterTiles = null,
+  nearestMonsterArchetype = null,
+} = {}) {
+  const night = isOutdoors === true && minute >= NIGHTFALL_MINUTE && minute < DAY_END_MINUTE;
+  const mood = isMine === true ? 'mine' : (night ? 'night' : 'day');
+  let threat = 0;
+  if (nearestMonsterTiles != null && Number.isFinite(nearestMonsterTiles)) {
+    const d = Math.max(0, nearestMonsterTiles);
+    if (d <= MUSIC_THREAT_FULL_TILES) threat = 1;
+    else if (d < MUSIC_THREAT_START_TILES) {
+      threat = (MUSIC_THREAT_START_TILES - d) / (MUSIC_THREAT_START_TILES - MUSIC_THREAT_FULL_TILES);
+    }
+    const weight = MUSIC_ARCHETYPE_THREAT_WEIGHT[nearestMonsterArchetype] ?? 0.75;
+    threat = Math.max(0, Math.min(1, threat * weight));
+  }
+  const moodDuck = 1 - MUSIC_DUCK_FACTOR * threat;
+  return { mood, threat, moodDuck };
+}
 
 // ---------------------------------------------------------------------------
 // The dusk cricket ambient and the Hollowed silence rule

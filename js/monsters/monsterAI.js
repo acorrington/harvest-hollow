@@ -38,9 +38,9 @@ import { tileKey } from '../constants.js';
  */
 export const WISP_LUNGE_IMPULSE = 3.2;
 
-/** Lazily attach (or reuse) the per-monster AI state. Monsters are never serialized, so these
+/** Lazily attach/reuse the per-monster AI state. Monsters are never serialized, so these
  *  fields are safe (Q-147). `retargetMs` throttles the torch/crop scan; the rest are the
- *  episode/standoff/lunge hysteresis flags the archetype rules need. */
+ *  episode/standoff/lunge/wail hysteresis flags the archetype rules need. */
 function ensureAi(monster) {
   if (!monster.ai) {
     monster.ai = {
@@ -53,6 +53,9 @@ function ensureAi(monster) {
       standoff: false,       // Hollowed: the one-shot standoff event fired
       lunged: false,         // Wisp-Lure: the lunge has been released
       retargetMs: 0,         // throttle for the Blight-Crawler's nearest-target scan
+      screamTimerMs: null,   // Wailer: ms until the next ambient scream / wail (Q-172)
+      wailing: false,        // Wailer: in the 1.3 s wail wind-up
+      wailMs: 0,             // Wailer: wind-up remaining, ms
     };
   }
   return monster.ai;
@@ -378,12 +381,93 @@ function tickDeepDweller(monster, worldCtx, dt, event) {
   }
 }
 
+/**
+ * Q-172: The Wailer's tick. It always stalks the player across the active outdoor location
+ * (dominant-axis steering like the others). It probes the next tile with
+ * {@link getSafetyStateExcluding} and is stopped ONLY by tier `absolute` light (porch, streetlamp,
+ * beacon) — hard Ward Posts, torches and the lantern do not hold it. Its scream timer runs every
+ * tick: when it fires within `wailRangeTiles` (7) the Wailer halts, faces the player and enters a
+ * `wailWindupMs` (1.3 s) wind-up (`wailerWindup` event, `monster.wailing = true` + `wailPulse`
+ * for the painter), then emits `wailerWailed` and resets the 12 s cooldown. Outside 7 tiles the
+ * scream is the ambient `wailerScream` event (no wind-up) and it keeps stalking. The shell
+ * resolves the burst (damage/stamina/torch snuff). The first scream lands `firstScreamMs` (5 s)
+ * after spawn; existing stun gates skip the tick and freeze the wind-up.
+ */
+function tickWailer(monster, worldCtx, dt, event) {
+  const ai = ensureAi(monster);
+  const deltaMs = dt * 1000;
+  const player = monster.findPlayer();
+  if (ai.screamTimerMs == null) ai.screamTimerMs = monster.firstScreamMs ?? 5000;
+
+  if (ai.wailing) {
+    monster.halt();
+    if (player) faceTowards(monster, player.tile);
+    ai.wailMs = Math.max(0, ai.wailMs - deltaMs);
+    const windup = Math.max(1, monster.wailWindupMs ?? 1300);
+    monster.wailing = true;
+    monster.wailPulse = Math.max(0, Math.min(1, 1 - ai.wailMs / windup));
+    if (ai.wailMs <= 0) {
+      ai.wailing = false;
+      monster.wailing = false;
+      monster.wailPulse = 0;
+      ai.screamTimerMs = monster.screamCooldownMs ?? 12000;
+      event.push({
+        type: 'wailerWailed',
+        monster,
+        tile: { x: monster.tile.x, y: monster.tile.y },
+        radiusTiles: monster.wailRadiusTiles ?? 5,
+        damage: monster.wailDamage ?? 14,
+        staminaDrain: monster.wailStaminaDrain ?? 15,
+      });
+    }
+    return;
+  }
+
+  ai.screamTimerMs = Math.max(0, ai.screamTimerMs - deltaMs);
+  if (!player) return;
+  const dx = player.tile.x - monster.tile.x;
+  const dy = player.tile.y - monster.tile.y;
+  const dist = Math.hypot(dx, dy);
+
+  if (ai.screamTimerMs <= 0) {
+    if (dist <= (monster.wailRangeTiles ?? 7)) {
+      ai.wailing = true;
+      ai.wailMs = monster.wailWindupMs ?? 1300;
+      monster.wailing = true;
+      monster.wailPulse = 0;
+      monster.halt();
+      faceTowards(monster, player.tile);
+      event.push({ type: 'wailerWindup', monster, tile: { x: monster.tile.x, y: monster.tile.y } });
+      return;
+    }
+    ai.screamTimerMs = monster.screamCooldownMs ?? 12000;
+    event.push({ type: 'wailerScream', monster, tile: { x: monster.tile.x, y: monster.tile.y } });
+  }
+
+  if (dx === 0 && dy === 0) return;
+  // The Wailer only respects absolute light (porch / streetlamp / beacon) — Ward Posts, torches
+  // and the lantern do not stop its stride.
+  const dominantVertical = Math.abs(dy) >= Math.abs(dx);
+  const next = dominantVertical
+    ? { x: monster.tile.x, y: monster.tile.y + Math.sign(dy) }
+    : { x: monster.tile.x + Math.sign(dx), y: monster.tile.y };
+  const cover = getSafetyStateExcluding(worldCtx.registry, worldCtx.locationKey, next.x, next.y, worldCtx);
+  if (cover.tier === 'absolute') {
+    monster.halt();
+    faceTowards(monster, player.tile);
+    return;
+  }
+  stepToward(monster, player.tile);
+  monster.movePosition(deltaMs);
+}
+
 /** The archetype dispatch table: duck-tag → tick. Data-driven per the consult (item b). */
 const ARCHETYPE_TICKS = Object.freeze({
   blightCrawler: tickBlightCrawler,
   wispLure: tickWispLure,
   hollowed: tickHollowed,
   deepDweller: tickDeepDweller,
+  wailer: tickWailer,
 });
 
 /**

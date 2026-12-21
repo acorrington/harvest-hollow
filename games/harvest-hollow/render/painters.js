@@ -140,6 +140,11 @@ function paintPlayerArt(ctx, farmer, atlases = null) {
  * @param {CanvasRenderingContext2D} ctx @param {import('../../../js/characters/Monster.js').Monster} monster
  * @param {Record<string, HTMLImageElement | null> | null} [atlases=null] the Stage B bundle
  */
+function monsterPx(ctx, x, y, color) {
+  ctx.fillStyle = color;
+  ctx.fillRect(x, y, 1, 1);
+}
+
 function paintMonsterArt(ctx, monster, atlases = null) {
   if (monster.isMonster !== true) return; // the nominal tag — the base Character answers false
   if (monster.health <= 0) return; // the dead are removed from `characters` by `onMonsterKilled`; never paint one
@@ -161,112 +166,254 @@ function paintMonsterArt(ctx, monster, atlases = null) {
   if (floating) ctx.fillRect(-4, -2, 8, 3);
   else ctx.fillRect(-6, -2, 12, 3);
 
-  // Q-167 Stage C: the 4-frame `monster_anim` loop (the shell tags `monster.animTime` with the
-  // real-time drift plus a per-monster position offset so packs do not move in lockstep).
-  // A missing sheet/cell falls back to the Stage B single cell, then the procedural body below;
-  // the health bar + telegraph code is the same either way.
+  // Q-167 Stage C / Q-173: the 4-frame `monster_anim` loop (the shell tags `monster.animTime` with
+  // the real-time drift plus a per-monster position offset so packs do not move in lockstep).
+  // Q-173 grew the loop cells to 32x32: they draw bottom-centre at (-16, -34) — ~2 tiles tall
+  // visually while the collision box stays one tile — and the health bar / telegraph anchor to
+  // the DRAWN cell height, so the 16x16 `monsters_items` fallback and the procedural branch keep
+  // their old -8/-18 anchors. A missing sheet/cell falls back to the Stage B single cell, then the
+  // procedural body below.
   const animFrame = monsterAnimFrame(
     monster.archetype,
     (monster.animTime ?? 0) + (pos.x * 0.01) + (pos.y * 0.013),
   );
-  let drewSprite = animFrame != null && drawSpriteFrame(ctx, animFrame, atlases, -8, -18);
+  let spriteW = 16;
+  let spriteH = 16;
+  let drewSprite = false;
+  if (animFrame != null) {
+    const big = animFrame.sw >= 32;
+    drewSprite = drawSpriteFrame(ctx, animFrame, atlases, big ? -16 : -8, big ? -34 : -18);
+    if (drewSprite) { spriteW = animFrame.sw; spriteH = animFrame.sh; }
+  }
   if (!drewSprite) {
     // Stage B: the cell's bottom edge (-2) meets the shadow's top edge, so the monster still
     // stands on its shadow; the health bar parks 1 px above the cell's top (-18).
     const sprite = spriteFrame('monsters_items', monster.archetype ?? 'slime');
     drewSprite = sprite != null && drawSpriteFrame(ctx, sprite, atlases, -8, -18);
+    if (drewSprite) { spriteW = 16; spriteH = 16; }
   }
   if (drewSprite) {
+    const top = -2 - spriteH;
+    const barW = spriteW >= 32 ? 20 : 16;
+    const barX = -Math.floor(barW / 2);
+    const barY = top - 4;
     const max = monster.maxHealth > 0 ? monster.maxHealth : 1;
     const frac = clamp01(monster.health / max);
     ctx.fillStyle = 'rgba(0,0,0,0.55)';
-    ctx.fillRect(-8, -22, 16, 3);
+    ctx.fillRect(barX, barY, barW, 3);
     ctx.fillStyle = COLORS.healthBar;
-    ctx.fillRect(-8, -22, Math.round(16 * frac), 3);
+    ctx.fillRect(barX, barY, Math.round(barW * frac), 3);
+    // Q-172: while The Wailer winds up its scream, pale rings ripple outward from its maw.
+    if (monster.archetype === 'wailer' && monster.wailing === true) {
+      const progress = clamp01(typeof monster.wailPulse === 'number' ? monster.wailPulse : 0.5);
+      const ring = Math.round(10 + progress * 13);
+      const cy = top + Math.round(spriteH * 0.42);
+      ctx.fillStyle = progress > 0.55 ? 'rgba(238,230,208,0.82)' : 'rgba(200,190,170,0.62)';
+      ctx.fillRect(-ring, cy - 1, ring * 2, 2);
+      ctx.fillRect(-ring + 4, cy - ring + 6, (ring - 4) * 2, 1);
+      ctx.fillRect(-ring + 4, cy + ring - 7, (ring - 4) * 2, 1);
+      ctx.fillRect(-Math.round(ring * 1.5), cy - 4, 2, 8);
+      ctx.fillRect(Math.round(ring * 1.5) - 2, cy - 4, 2, 8);
+      ctx.fillRect(-ring, cy - 1 - Math.round(ring * 0.6), 2, Math.round(ring * 0.6));
+      ctx.fillRect(ring - 2, cy - 1 - Math.round(ring * 0.6), 2, Math.round(ring * 0.6));
+      ctx.fillRect(-ring, cy + 1, 2, Math.round(ring * 0.6));
+      ctx.fillRect(ring - 2, cy + 1, 2, Math.round(ring * 0.6));
+    }
     // Milestone 9: the threat telegraph (a pulsing warning tick above the bar and a floor ring)
     // when the shell has tagged this monster as within striking distance of the farmer.
     const spriteTelegraph = typeof monster.threatTelegraph === 'number' ? monster.threatTelegraph : 0;
     if (spriteTelegraph >= 0.5) {
       const pulse = typeof monster.threatPulse === 'number' ? monster.threatPulse : 0.6;
       ctx.fillStyle = pulse > 0.5 ? 'rgba(255,110,70,0.88)' : 'rgba(255,160,96,0.6)';
-      ctx.fillRect(-1, -33, 2, 5);
-      ctx.fillRect(-1, -27, 2, 2);
-      ctx.fillRect(-10, 1, 20, 2);
-      ctx.fillRect(-11, -1, 2, 2);
-      ctx.fillRect(9, -1, 2, 2);
+      ctx.fillRect(-1, barY - 11, 2, 5);
+      ctx.fillRect(-1, barY - 5, 2, 2);
+      const hw = Math.floor(spriteW / 2);
+      ctx.fillRect(-hw - 2, 1, hw * 2 + 4, 2);
+      ctx.fillRect(-hw - 3, -1, 2, 2);
+      ctx.fillRect(hw + 1, -1, 2, 2);
     }
     ctx.restore();
     return;
   }
 
-  // `barTop`: where the health bar sits — just above the silhouette's tallest pixel.
+  // `barTop`: where the health bar sits — just above the silhouette's tallest pixel. The
+  // procedural bodies are the no-atlas fallback (Q-173 keeps them detailed but 16x16-anchored).
   let barTop;
   let barFill = COLORS.slimeHi; // the untagged slime keeps its Phase 13 green bar
   switch (monster.archetype) {
     case 'blightCrawler': {
-      // Low, wide, blighted: a squat body under a ridge, red eyes, four stubby legs.
+      // Low, wide blight hound: plated back, blight sore, four splayed legs, split mandibles.
+      ctx.fillStyle = '#2b1c44';
+      ctx.fillRect(-9, -6, 2, 5); ctx.fillRect(7, -6, 2, 5);
+      ctx.fillRect(-8, -2, 2, 3); ctx.fillRect(6, -2, 2, 3);
       ctx.fillStyle = COLORS.crawlerBody;
-      ctx.fillRect(-7, -8, 14, 8); // body
-      ctx.fillRect(-5, -10, 10, 2); // ridge
-      ctx.fillRect(-8, -3, 2, 3); // legs
-      ctx.fillRect(6, -3, 2, 3);
+      ctx.fillRect(-7, -8, 14, 7);
+      ctx.fillRect(-5, -11, 10, 3);
+      ctx.fillRect(-3, -13, 6, 2);
+      ctx.fillStyle = '#7a5aa8';
+      ctx.fillRect(-3, -14, 2, 2); ctx.fillRect(2, -13, 2, 2);
+      ctx.fillStyle = '#d86a2e';
+      ctx.fillRect(-5, -7, 3, 2);
+      ctx.fillStyle = '#ffe08a';
+      monsterPx(ctx, 0, 0, '#d86a2e');
+      ctx.fillRect(-4, -5, 2, 2);
+      ctx.fillStyle = '#9ad06a';
+      ctx.fillRect(0, -1, 1, 2);
       ctx.fillStyle = COLORS.crawlerEye;
-      ctx.fillRect(-4, -6, 2, 2); // eyes
-      ctx.fillRect(2, -6, 2, 2);
-      barTop = -15;
+      ctx.fillRect(-6, -6, 3, 2); // big red eyes
+      ctx.fillRect(3, -6, 3, 2);
+      ctx.fillRect(-2, -8, 1, 1); ctx.fillRect(1, -8, 1, 1);
+      ctx.fillStyle = '#ffe0d8';
+      ctx.fillRect(-5, -6, 1, 1); ctx.fillRect(4, -6, 1, 1);
+      ctx.fillStyle = '#f4f0e4';
+      monsterPx(ctx, -2, -1, '#f4f0e4'); monsterPx(ctx, 1, -1, '#f4f0e4');
+      ctx.fillStyle = '#120a20';
+      ctx.fillRect(-1, -3, 2, 3);
+      barTop = -19;
+      barFill = COLORS.healthBar;
       break;
     }
     case 'wispLure': {
-      // A pale glowing orb with a dangling tail — no legs, it hovers over its shadow.
+      // Cold corpse-light: jagged flame tongues, pale skull mask, dark sunken sockets and maw.
+      ctx.fillStyle = '#6fc4d8';
+      ctx.fillRect(-2, -20, 4, 4);
+      ctx.fillRect(-6, -17, 12, 5);
       ctx.fillStyle = COLORS.wispBody;
-      ctx.fillRect(-5, -12, 10, 9); // orb
-      ctx.fillRect(-3, -14, 6, 2); // crown
-      ctx.fillRect(-1, -3, 2, 3); // tail
-      ctx.fillStyle = COLORS.wispGlow;
-      ctx.fillRect(-3, -11, 5, 5); // inner glow
-      barTop = -19;
-      break;
-    }
-    case 'hollowed': {
-      // Tall and hollow: a grey figure under a hood, empty white eyes, hairline cracks.
-      ctx.fillStyle = COLORS.hollowedBody;
-      ctx.fillRect(-6, -15, 12, 15); // body
-      ctx.fillRect(-5, -18, 10, 3); // hood
-      ctx.fillStyle = COLORS.hollowedEye;
-      ctx.fillRect(-3, -12, 2, 2); // hollow eyes
-      ctx.fillRect(1, -12, 2, 2);
-      ctx.fillStyle = '#2a2a32';
-      ctx.fillRect(-1, -9, 1, 5); // cracks
-      ctx.fillRect(2, -6, 1, 4);
+      ctx.fillRect(-7, -14, 14, 9);
+      ctx.fillRect(-5, -17, 10, 4);
+      ctx.fillRect(-4, -5, 8, 3);
+      ctx.fillStyle = '#6fc4d8';
+      ctx.fillRect(-1, -2, 2, 3);
+      ctx.fillStyle = '#d8f4f8';
+      ctx.fillRect(-4, -14, 8, 8);
+      ctx.fillStyle = '#122832';
+      ctx.fillRect(-4, -12, 2, 2); ctx.fillRect(2, -12, 2, 2);
+      monsterPx(ctx, -3, -11, '#ffffff'); monsterPx(ctx, 3, -11, '#ffffff');
+      ctx.fillRect(-1, -9, 2, 3);
+      ctx.fillStyle = '#f4f8f8';
+      monsterPx(ctx, -1, -9, '#f4f8f8'); monsterPx(ctx, 1, -9, '#f4f8f8');
+      ctx.fillStyle = '#3f7f8f';
+      ctx.fillRect(-5, -10, 1, 2); ctx.fillRect(4, -10, 1, 2);
       barTop = -23;
       barFill = COLORS.healthBar;
       break;
     }
+    case 'hollowed': {
+      // Branch-antlered guardian: hood, black face void, blazing eyes, hollow chest, clawed arms.
+      ctx.fillStyle = '#3a3330';
+      ctx.fillRect(-5, -20, 1, 5); ctx.fillRect(4, -20, 1, 5);
+      ctx.fillRect(-7, -18, 3, 1); ctx.fillRect(4, -18, 3, 1);
+      ctx.fillStyle = '#2f2f39';
+      ctx.fillRect(-5, -16, 10, 5);
+      ctx.fillStyle = '#101018';
+      ctx.fillRect(-4, -15, 8, 4);
+      ctx.fillStyle = COLORS.hollowedEye;
+      ctx.fillRect(-3, -14, 2, 2); ctx.fillRect(1, -14, 2, 2);
+      monsterPx(ctx, -3, -14, '#ffffff'); monsterPx(ctx, 1, -14, '#ffffff');
+      ctx.fillStyle = COLORS.hollowedBody;
+      ctx.fillRect(-5, -11, 10, 11);
+      ctx.fillStyle = '#3a3a46';
+      ctx.fillRect(-4, -9, 8, 5);
+      ctx.fillStyle = '#101016';
+      ctx.fillRect(-3, -8, 6, 3);
+      monsterPx(ctx, 0, -6, '#b8b8c8');
+      ctx.fillStyle = '#353540';
+      ctx.fillRect(-8, -10, 3, 9); ctx.fillRect(5, -10, 3, 9);
+      ctx.fillStyle = '#6a6a78';
+      monsterPx(ctx, -8, -1, '#6a6a78'); monsterPx(ctx, -6, 0, '#6a6a78'); monsterPx(ctx, 7, -1, '#6a6a78'); monsterPx(ctx, 5, 0, '#6a6a78');
+      ctx.fillStyle = '#25252f';
+      ctx.fillRect(-4, -1, 2, 2); ctx.fillRect(0, 0, 2, 1); ctx.fillRect(3, -1, 2, 2);
+      barTop = -25;
+      barFill = COLORS.healthBar;
+      break;
+    }
     case 'deepDweller': {
-      // Heavy and broad: a rust bulk under a low head, thick arms at the sides.
+      // Heavy plated burrower: rust plates, ivory tusks, amber eyes, clawed forelimbs.
       ctx.fillStyle = COLORS.dwellerBody;
-      ctx.fillRect(-7, -10, 14, 10); // body
-      ctx.fillRect(-4, -13, 8, 3); // head
-      ctx.fillRect(-9, -8, 2, 6); // arms
-      ctx.fillRect(7, -8, 2, 6);
+      ctx.fillRect(-7, -10, 14, 10);
+      ctx.fillRect(-4, -13, 8, 3);
+      ctx.fillStyle = '#9a6236';
+      ctx.fillRect(-4, -12, 8, 2);
+      ctx.fillRect(-6, -8, 12, 2);
+      ctx.fillStyle = '#57321c';
+      ctx.fillRect(-6, -3, 12, 2);
+      ctx.fillStyle = '#d8b544';
+      ctx.fillRect(-4, -14, 2, 2); monsterPx(ctx, -3, -14, '#fff0b0');
+      ctx.fillStyle = '#e8d8b0';
+      ctx.fillRect(-6, -5, 2, 2); monsterPx(ctx, -7, -8, '#fff4d8'); ctx.fillRect(-7, -7, 1, 3);
+      ctx.fillRect(4, -5, 2, 2); 
+      ctx.fillRect(6, -7, 1, 3); monsterPx(ctx, 6, -8, '#fff4d8');
       ctx.fillStyle = COLORS.dwellerEye;
-      ctx.fillRect(-2, -12, 2, 2); // eyes
-      ctx.fillRect(1, -12, 2, 2);
-      barTop = -18;
+      ctx.fillRect(-3, -11, 2, 2); ctx.fillRect(1, -11, 2, 2);
+      monsterPx(ctx, -2, -11, '#ffe08a'); monsterPx(ctx, 2, -11, '#ffe08a');
+      ctx.fillStyle = '#6f4226';
+      ctx.fillRect(-9, -8, 3, 7); ctx.fillRect(6, -8, 3, 7);
+      ctx.fillStyle = '#e8d8b0';
+      monsterPx(ctx, -9, -1, '#e8d8b0'); monsterPx(ctx, -7, 0, '#e8d8b0'); monsterPx(ctx, 9, -1, '#e8d8b0'); monsterPx(ctx, 7, 0, '#e8d8b0');
+      barTop = -19;
+      barFill = COLORS.healthBar;
+      break;
+    }
+    case 'wailer': {
+      // Q-172/173: tall pale corpse in wet rags, black eye pits, gaping red maw, long claws.
+      ctx.fillStyle = '#181b24';
+      ctx.fillRect(-4, -20, 8, 6); ctx.fillRect(-6, -16, 2, 6); ctx.fillRect(4, -16, 2, 6);
+      ctx.fillStyle = COLORS.wailerBody;
+      ctx.fillRect(-3, -20, 6, 7);
+      ctx.fillStyle = '#ece8dc';
+      ctx.fillRect(-2, -20, 4, 1);
+      ctx.fillStyle = '#07070c';
+      ctx.fillRect(-3, -18, 2, 2); ctx.fillRect(1, -18, 2, 2);
+      monsterPx(ctx, -2, -18, COLORS.wailerEye); monsterPx(ctx, 2, -18, COLORS.wailerEye);
+      ctx.fillStyle = '#12070b';
+      ctx.fillRect(-2, -16, 4, 3);
+      ctx.fillStyle = '#6a1f2a';
+      ctx.fillRect(-1, -15, 2, 2);
+      ctx.fillStyle = '#f4f0e4';
+      monsterPx(ctx, -2, -16, '#f4f0e4'); monsterPx(ctx, 1, -15, '#f4f0e4');
+      ctx.fillStyle = '#8f8a80';
+      ctx.fillRect(-1, -13, 2, 2);
+      ctx.fillStyle = COLORS.wailerBody;
+      ctx.fillRect(-3, -11, 6, 6);
+      ctx.fillStyle = '#7f7a72';
+      ctx.fillRect(-1, -10, 3, 1); ctx.fillRect(-1, -8, 3, 1);
+      ctx.fillStyle = COLORS.wailerRag;
+      ctx.fillRect(-5, -5, 10, 3);
+      ctx.fillStyle = '#465066';
+      ctx.fillRect(-5, -5, 10, 1);
+      ctx.fillRect(-5, -2, 2, 2); ctx.fillRect(3, -2, 2, 2); ctx.fillRect(-1, -2, 2, 1);
+      ctx.fillStyle = COLORS.wailerShade;
+      ctx.fillRect(-4, -2, 2, 2); ctx.fillRect(2, -2, 2, 2);
+      ctx.fillStyle = COLORS.wailerBody;
+      ctx.fillRect(-7, -9, 3, 4); ctx.fillRect(4, -9, 3, 4);
+      ctx.fillRect(-8, -11, 4, 2); ctx.fillRect(4, -11, 4, 2);
+      ctx.fillStyle = '#ece8dc';
+      ctx.fillRect(-8, -5, 1, 4); ctx.fillRect(-6, -4, 1, 3); ctx.fillRect(7, -5, 1, 4); ctx.fillRect(5, -4, 1, 3);
+      barTop = -24;
       barFill = COLORS.healthBar;
       break;
     }
     default: {
-      // The Phase 13 slime blob: body, dome, highlight, two eyes.
+      // The Phase 13 slime fallback: sickly green blob with asymmetric eyes and a bone shard.
       ctx.fillStyle = COLORS.slimeBody;
       ctx.fillRect(-6, -10, 12, 10);
       ctx.fillRect(-4, -12, 8, 2);
+      ctx.fillRect(-2, -13, 4, 1);
+      ctx.fillStyle = '#356626';
+      ctx.fillRect(-6, -3, 12, 3);
       ctx.fillStyle = COLORS.slimeHi;
       ctx.fillRect(-4, -11, 4, 3);
       ctx.fillStyle = '#1e3a14';
-      ctx.fillRect(-3, -7, 2, 2);
-      ctx.fillRect(1, -7, 2, 2);
-      barTop = -17;
+      ctx.fillRect(-4, -7, 2, 2);
+      ctx.fillRect(2, -7, 2, 2);
+      ctx.fillRect(-1, -4, 3, 1);
+      ctx.fillStyle = '#f2e06a';
+      monsterPx(ctx, -3, -7, '#f2e06a'); monsterPx(ctx, 3, -7, '#f2e06a');
+      ctx.fillStyle = '#d8d2c0';
+      ctx.fillRect(0, -3, 2, 1);
+      ctx.fillStyle = '#82c95e';
+      monsterPx(ctx, 4, -10, '#82c95e'); monsterPx(ctx, -5, -5, '#82c95e');
+      barTop = -18;
       break;
     }
   }

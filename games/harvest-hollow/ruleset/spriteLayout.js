@@ -64,12 +64,12 @@ export const FARMER_WALK_FRAME_COUNT = 4;
 /** The number of ripple frames in `water_anim.png` (one full cycle = 1 s at 4 fps). */
 export const WATER_ANIM_FRAME_COUNT = 4;
 
-/** The five monster archetypes that own a row in `monster_anim.png` (same order as the sheet rows). */
-export const MONSTER_ANIM_ARCHETYPES = Object.freeze(['slime', 'blightCrawler', 'wispLure', 'hollowed', 'deepDweller']);
+/** The six monster archetypes that own a row in `monster_anim.png` (same order as the sheet rows). */
+export const MONSTER_ANIM_ARCHETYPES = Object.freeze(['slime', 'blightCrawler', 'wispLure', 'hollowed', 'deepDweller', 'wailer']);
 /** The number of loop frames per monster archetype in `monster_anim.png`. */
 export const MONSTER_ANIM_FRAME_COUNT = 4;
-/** Playback speeds (frames/sec) per monster archetype — heavier things move slower. */
-const MONSTER_ANIM_FPS = Object.freeze({ slime: 5, blightCrawler: 7, wispLure: 3, hollowed: 2.5, deepDweller: 2.5 });
+/** Playback speeds (frames/sec) per monster archetype - heavier things move slower. */
+const MONSTER_ANIM_FPS = Object.freeze({ slime: 5, blightCrawler: 7, wispLure: 3, hollowed: 2.5, deepDweller: 2.5, wailer: 1.8 });
 
 /** The four townsfolk portrait ids that own a 4-frame walk strip in `npc_walk.png`. */
 export const NPC_WALK_IDS = Object.freeze(['gideon', 'clara', 'vance', 'marge']);
@@ -226,6 +226,7 @@ export const SPRITE_SHEETS = Object.freeze({
       wispLure: { col: 2, row: 0 },
       hollowed: { col: 3, row: 0 },
       deepDweller: { col: 4, row: 0 },
+      wailer: { col: 5, row: 0 }, // Q-172/Q-173: The Wailer portrait (col 5 was free in row 0)
       // Row 1 — ores and resources (the debris drop vocabulary).
       copperOre: { col: 0, row: 1 },
       ironOre: { col: 1, row: 1 },
@@ -360,7 +361,12 @@ export const SPRITE_SHEETS = Object.freeze({
   monster_anim: {
     file: 'monster_anim.png',
     cols: 4,
-    rows: 5,
+    rows: 6,
+    // Q-173: the monster loop frames grew from 16x16 to 32x32 for the detailed/scary repaint
+    // (including the new Wailer row 5). Drawn bottom-centre in-world at ~2 tiles tall while the
+    // collision box stays one tile, like the 32x32 foliage trees.
+    cellW: 32,
+    cellH: 32,
     generated: true,
     cells: Object.freeze(
       Object.fromEntries(MONSTER_ANIM_ARCHETYPES.flatMap((arch, row) =>

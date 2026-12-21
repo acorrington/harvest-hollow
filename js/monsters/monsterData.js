@@ -90,6 +90,7 @@ export const TELEGRAPH_RANGE_TILES = Object.freeze({
   wispLure: 2.9, // the lure's lungeRangeTiles (2.5) + 0.4
   hollowed: 3.0, // the standoff radius
   deepDweller: 2.2,
+  wailer: 4.0, // Q-172: the midnight stalker's wail warning band
   slime: 1.6,
 });
 

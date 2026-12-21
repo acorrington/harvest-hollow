@@ -530,50 +530,14 @@ const FRAME_PAINTERS = {
   'characters_npcs/marge': (g) => villagerFigure(g, { shirt: '#a06a2c', hat: '#6b4519', skin: '#d9ab7f' }),
 
   // --- monsters_items.png: the archetypes (row 0) --------------------------------------------
-  'monsters_items/slime': (g) => {
-    // The Phase 13 blob (paintMonsterArt's default arm).
-    g.rect(2, 6, 12, 9, COLORS.slimeBody);
-    g.rect(4, 4, 8, 2, COLORS.slimeBody);
-    g.rect(4, 5, 4, 3, COLORS.slimeHi);
-    g.rect(5, 9, 2, 2, '#1e3a14');
-    g.rect(9, 9, 2, 2, '#1e3a14');
-  },
-  'monsters_items/blightCrawler': (g) => {
-    // Low, wide, blighted: squat body under a ridge, red eyes, stubby legs.
-    g.rect(1, 8, 14, 6, COLORS.crawlerBody);
-    g.rect(3, 6, 10, 2, COLORS.crawlerBody);
-    g.rect(0, 12, 2, 3, COLORS.crawlerBody);
-    g.rect(14, 12, 2, 3, COLORS.crawlerBody);
-    g.rect(4, 9, 2, 2, COLORS.crawlerEye);
-    g.rect(10, 9, 2, 2, COLORS.crawlerEye);
-    g.rect(4, 7, 8, 1, '#4a2f73');
-  },
-  'monsters_items/wispLure': (g) => {
-    // A pale glowing orb with a dangling tail — it hovers over its shadow.
-    g.rect(3, 4, 10, 7, COLORS.wispBody);
-    g.rect(5, 2, 6, 2, COLORS.wispBody);
-    g.rect(7, 11, 2, 3, COLORS.wispBody);
-    g.rect(5, 5, 5, 4, COLORS.wispGlow);
-    g.px(7, 6, '#ffffff');
-  },
-  'monsters_items/hollowed': (g) => {
-    // Tall and hollow: a grey figure under a hood, empty white eyes, hairline cracks.
-    g.rect(2, 4, 12, 11, COLORS.hollowedBody);
-    g.rect(3, 1, 10, 3, COLORS.hollowedBody);
-    g.rect(5, 6, 2, 2, COLORS.hollowedEye);
-    g.rect(9, 6, 2, 2, COLORS.hollowedEye);
-    g.rect(7, 9, 1, 4, '#2a2a32');
-    g.rect(10, 11, 1, 3, '#2a2a32');
-  },
-  'monsters_items/deepDweller': (g) => {
-    // Heavy and broad: a rust bulk under a low head, thick arms at the sides.
-    g.rect(1, 6, 14, 8, COLORS.dwellerBody);
-    g.rect(4, 3, 8, 3, COLORS.dwellerBody);
-    g.rect(0, 8, 2, 5, COLORS.dwellerBody);
-    g.rect(14, 8, 2, 5, COLORS.dwellerBody);
-    g.rect(6, 4, 2, 2, COLORS.dwellerEye);
-    g.rect(9, 4, 2, 2, COLORS.dwellerEye);
-  },
+  // Q-173: repainted 16x16 portraits (the 128x64 sheet/grid is unchanged so the item cells keep
+  // their coordinates); the Wailer takes the free col 5 slot.
+  'monsters_items/slime': (g) => monsterPortrait(g, 'slime'),
+  'monsters_items/blightCrawler': (g) => monsterPortrait(g, 'blightCrawler'),
+  'monsters_items/wispLure': (g) => monsterPortrait(g, 'wispLure'),
+  'monsters_items/hollowed': (g) => monsterPortrait(g, 'hollowed'),
+  'monsters_items/deepDweller': (g) => monsterPortrait(g, 'deepDweller'),
+  'monsters_items/wailer': (g) => monsterPortrait(g, 'wailer'),
 
   // --- monsters_items.png: ores and resources (row 1) -----------------------------------------
   'monsters_items/copperOre': (g) => oreChunk(g, '#c9822f'),
@@ -745,7 +709,7 @@ const NPC_WALK_PALETTES = {
   vance: { shirt: '#33506e', shirtShade: '#263c52', pants: '#2a2e36', pantsShade: '#20232a', skin: '#c4906a', skinShade: '#a37452', hat: '#1f3247', hatShade: '#152333', hair: '#4a3a2a', boot: '#22262e', eye: '#2b2018' },
   marge: { shirt: '#a06a2c', shirtShade: '#7c5020', pants: '#3a2c22', pantsShade: '#2c211a', skin: '#d9ab7f', skinShade: '#b88d64', hat: '#6b4519', hatShade: '#4e3112', hair: '#8a6a4a', boot: '#22262e', eye: '#2b2018' },
 };
-for (const arch of ['slime', 'blightCrawler', 'wispLure', 'hollowed', 'deepDweller']) {
+for (const arch of ['slime', 'blightCrawler', 'wispLure', 'hollowed', 'deepDweller', 'wailer']) {
   for (let frame = 0; frame < 4; frame++) {
     FRAME_PAINTERS[`monster_anim/${arch}${frame}`] = (g) => paintMonsterFrame(g, arch, frame);
   }
@@ -2044,86 +2008,462 @@ function villagerWalkFigure(g, pal, dir, frame) {
   }
 }
 
-/** One 16x16 monster loop frame: per-archetype squash/bob/leg/arm motion around the Stage B body. */
+/**
+ * Q-173: one 32x32 monster loop frame — the detailed, scarier repaint of the Hollow monsters
+ * (plus the new Wailer row and the slime fallback). Painted in 32x32 cell coordinates; the sheet
+ * pass still bakes the #1b1d29 silhouette outline around each cell. Four frames per archetype.
+ */
 function paintMonsterFrame(g, archetype, frame) {
+  const f = ((frame % 4) + 4) % 4;
   switch (archetype) {
     case 'slime': {
-      const bodyY = [6, 5, 6, 8][frame];
-      const topY = [4, 2, 4, 6][frame];
-      const left = [2, 3, 2, 1][frame];
-      const right = [13, 12, 13, 14][frame];
-      const width = right - left + 1;
-      g.rect(left, bodyY, width, 14 - bodyY, COLORS.slimeBody);
-      g.rect(left + 2, topY, width - 4, bodyY - topY + 1, COLORS.slimeBody);
-      g.rect(left + 2, topY + 1, 4, 3, COLORS.slimeHi);
-      const eyeY = [9, 8, 9, 11][frame];
-      g.rect(5, eyeY, 2, 2, '#1e3a14');
-      g.rect(9, eyeY, 2, 2, '#1e3a14');
-      if (frame === 3) {
-        g.rect(left + 1, 12, 3, 1, COLORS.slimeHi);
-        g.rect(right - 3, 12, 3, 1, COLORS.slimeHi);
-      }
+      // A bigger, sickly slime: wobbling dome, three asymmetric eyes, jagged mouth, a
+      // half-digested bone shard and blight bubbles.
+      const squash = [0, 1, 0, -1][f];
+      const top = 9 + squash;
+      g.rect(4 - squash, top + 3, 24 + squash * 2, 31 - (top + 3), COLORS.slimeBody);
+      g.rect(8 - squash, top, 16 + squash * 2, 4, COLORS.slimeBody);
+      g.rect(11, top - 3, 9, 4, COLORS.slimeBody);
+      g.rect(6, top + 4, 8, 4, COLORS.slimeHi);
+      g.rect(4, 27, 24, 4, '#356626');
+      g.rect(22, top + 8, 5, 2, '#356626');
+      g.rect(20, top + 14, 5, 1, '#356626');
+      g.rect(16, top - 2, 3, 2, COLORS.slimeHi);
+      g.px(7, top + 6, '#b8e89a');
+      g.px(9, top + 3, '#d8f6bc');
+      // three asymmetric sunken eyes with sickly yellow pinpricks
+      g.rect(9, top + 7, 4, 4, '#1e3a14');
+      g.rect(17, top + 8, 4, 4, '#1e3a14');
+      g.rect(23, top + 12, 2, 2, '#1e3a14');
+      g.px(10, top + 8, '#f2e06a'); g.px(18, top + 9, '#f2e06a'); g.px(23, top + 12, '#f2e06a');
+      // jagged dark mouth with a pale fang
+      g.rect(12, top + 13, 9, 2, '#1e3a14');
+      g.px(13, top + 13, '#d8f6bc'); g.px(16, top + 14, '#d8f6bc'); g.px(19, top + 13, '#d8f6bc');
+      // a pale bone shard and a half-digested glint
+      g.rect(14, top + 16, 5, 2, '#d8d2c0');
+      g.px(15, top + 17, '#f4f0e4');
+      // blight bubbles
+      g.rect(25, top + 4, 2, 2, '#82c95e');
+      g.rect(6, top + 12, 2, 2, '#82c95e');
+      g.rect(23, top + 17, 2, 2, '#82c95e');
+      if (f === 2) g.px(14, top + 11, '#f2e06a');
       break;
     }
     case 'blightCrawler': {
-      const bob = frame === 1 || frame === 3 ? -1 : 0;
-      g.rect(1, 8 + bob, 14, 5, COLORS.crawlerBody);
-      g.rect(3, 6 + bob, 10, 2, COLORS.crawlerBody);
-      const legLift = frame === 1 || frame === 3 ? 1 : 0;
-      g.rect(0, 12 + bob + legLift, 2, 3 - legLift, COLORS.crawlerBody);
-      g.rect(14, 12 + bob + legLift, 2, 3 - legLift, COLORS.crawlerBody);
-      g.rect(4, 12 + bob + (1 - legLift), 2, 2, '#3a2a5c');
-      g.rect(10, 12 + bob + (1 - legLift), 2, 2, '#3a2a5c');
-      g.rect(4, 9 + bob, 2, 2, COLORS.crawlerEye);
-      g.rect(10, 9 + bob, 2, 2, COLORS.crawlerEye);
-      g.rect(4, 7 + bob, 8, 1, '#4a2f73');
-      if (frame === 2) g.rect(6, 11 + bob, 4, 1, '#6b4a8c');
+      // A wide, many-legged blight hound: violet-black carapace with a spiny ridge, four
+      // splayed legs per side, blight pustules, four burning eyes and split fanged mandibles.
+      const bob = [0, -1, 0, 1][f];
+      const liftA = f % 2 === 0 ? 0 : 1;
+      const liftB = 1 - liftA;
+      // left legs splayed well outside the carapace
+      g.rect(4, 15 + bob - liftA, 4, 2, '#2b1c44'); g.rect(1, 13 + bob - liftA, 3, 2, '#22153a'); g.px(0, 12 + bob - liftA, '#5a3c88');
+      g.rect(2, 19 + bob + liftB, 5, 2, '#2b1c44'); g.rect(0, 21 + bob + liftB, 2, 3, '#22153a'); g.px(0, 24 + bob + liftB, '#5a3c88');
+      g.rect(4, 23 + bob - liftA, 4, 2, '#2b1c44'); g.rect(1, 25 + bob - liftA, 3, 3, '#22153a'); g.px(1, 28 + bob - liftA, '#5a3c88');
+      g.rect(8, 26 + bob + liftB, 3, 2, '#2b1c44'); g.rect(6, 28 + bob + liftB, 2, 2, '#22153a');
+      // right legs
+      g.rect(24, 15 + bob - liftB, 4, 2, '#2b1c44'); g.rect(28, 13 + bob - liftB, 3, 2, '#22153a'); g.px(31, 12 + bob - liftB, '#5a3c88');
+      g.rect(25, 19 + bob + liftA, 5, 2, '#2b1c44'); g.rect(30, 21 + bob + liftA, 2, 3, '#22153a'); g.px(31, 24 + bob + liftA, '#5a3c88');
+      g.rect(24, 23 + bob - liftB, 4, 2, '#2b1c44'); g.rect(28, 25 + bob - liftB, 3, 3, '#22153a'); g.px(30, 28 + bob - liftB, '#5a3c88');
+      g.rect(21, 26 + bob + liftA, 3, 2, '#2b1c44'); g.rect(24, 28 + bob + liftA, 2, 2, '#22153a');
+      // carapace layers
+      g.rect(8, 13 + bob, 16, 12, '#3e2a63');
+      g.rect(10, 11 + bob, 12, 3, '#4a3175');
+      g.rect(12, 9 + bob, 8, 3, '#5a3c88');
+      g.rect(6, 17 + bob, 20, 7, '#3e2a63');
+      g.rect(8, 24 + bob, 16, 3, '#261740');
+      g.rect(10, 12 + bob, 8, 2, '#6a4a98');
+      // dorsal spines
+      for (const [sx, sy] of [[11, 7], [15, 6], [19, 7], [23, 9]]) {
+        g.rect(sx, sy + bob, 2, 3, '#7a5aa8');
+        g.px(sx, sy + bob, '#b294d8');
+      }
+      // segment seams
+      for (const sx of [10, 14, 18, 22]) g.rect(sx, 16 + bob, 1, 8, '#2a1a44');
+      // blight pustules
+      g.rect(9, 14 + bob, 3, 2, '#d86a2e'); g.px(10, 14 + bob, '#ffe08a');
+      g.rect(20, 15 + bob, 3, 2, '#d86a2e'); g.px(21, 15 + bob, '#ffe08a');
+      g.rect(24, 19 + bob, 2, 2, '#f0a03c'); g.px(8, 21 + bob, '#f0a03c');
+      // face: split mandibles, fangs, mouth gap
+      const jaw = [1, 2, 3, 2][f];
+      g.rect(9, 20 + bob, 14, 7, '#342250');
+      g.rect(10, 24 + bob, 4, 3, '#4a3175'); g.rect(18, 24 + bob, 4, 3, '#4a3175');
+      g.rect(14, 22 + bob, 4, 2 + jaw, '#120a20');
+      g.px(11, 27 + bob, '#f4f0e4'); g.px(12, 26 + bob, '#f4f0e4');
+      g.px(19, 26 + bob, '#f4f0e4'); g.px(20, 27 + bob, '#f4f0e4');
+      // four burning eyes
+      g.rect(8, 20 + bob, 4, 3, COLORS.crawlerEye); g.px(9, 21 + bob, '#ffe0d8');
+      g.rect(20, 20 + bob, 4, 3, COLORS.crawlerEye); g.px(22, 21 + bob, '#ffe0d8');
+      g.px(13, 19 + bob, '#ff7a6a'); g.px(18, 19 + bob, '#ff7a6a');
+      // blight drool
+      g.rect(14, 27 + bob, 1, 3, '#9ad06a');
+      g.rect(17, 26 + bob, 1, 4, '#7fba5c');
+      g.px(16, 29 + bob, '#c8f09a');
       break;
     }
     case 'wispLure': {
-      const dy = [0, -1, -2, -1][frame];
-      g.rect(3, 4 + dy, 10, 7, COLORS.wispBody);
-      g.rect(5, 2 + dy, 6, 2, COLORS.wispBody);
-      const tailX = [7, 6, 7, 8][frame];
-      g.rect(tailX, 11 + dy, 2, 3, COLORS.wispBody);
-      const glow = [4, 5, 4, 3][frame];
-      g.rect(8 - Math.ceil(glow / 2), 6 - Math.floor(glow / 2) + dy, glow, glow, COLORS.wispGlow);
-      if (frame === 1 || frame === 2) g.px(7, 6 + dy, '#ffffff');
-      if (frame === 2) {
-        g.px(2, 5 + dy, '#bfe8d8');
-        g.px(13, 7 + dy, '#bfe8d8');
-      }
+      // A cold corpse-light: jagged cyan flame tongues around a long spectral skull-face with
+      // sunken slanted sockets, a needle-toothed screaming maw, cold tears and warm luring motes.
+      const fl = [0, -1, -2, -1][f];
+      const sway = [0, 1, 0, -1][f];
+      // outer flame body
+      g.rect(12, 0 + fl, 5, 4, '#5fb8cc');
+      g.rect(9, 3 + fl, 9, 3, '#6fc4d8');
+      g.rect(6, 6 + fl, 18, 5, '#7fd0e0');
+      g.rect(4, 11 + fl, 23, 11, '#8fe0ee');
+      g.rect(6, 21 + fl, 19, 4, '#6fc4d8');
+      g.rect(11, 25 + fl, 9, 3, '#5fb8cc');
+      // licking tongues and side wisps
+      g.rect(8, 1 + fl, 2, 4, '#6fc4d8'); g.rect(14, 0 + fl, 3, 1, '#a8ecff'); g.px(20, 2 + fl, '#6fc4d8');
+      g.rect(2, 9 + fl + sway, 3, 5, '#6fc4d8'); g.rect(27, 8 + fl - sway, 3, 6, '#6fc4d8');
+      g.rect(3, 13 + fl, 2, 3, '#a8ecff'); g.rect(27, 12 + fl, 2, 4, '#a8ecff');
+      // inner bright aura
+      g.rect(8, 8 + fl, 15, 13, COLORS.wispBody);
+      g.rect(10, 7 + fl, 10, 2, '#e8fbff');
+      g.rect(6, 13 + fl, 19, 5, '#bff4ff');
+      // curling tail wisps
+      g.rect(14 + sway, 27 + fl, 4, 3, '#6fc4d8');
+      g.rect(12 + sway * 2, 30 + fl, 3, 1, '#4fa8bc');
+      g.rect(20 - sway, 27 + fl, 2, 3, '#5fb8cc');
+      // long pale spectral mask
+      g.rect(11, 8 + fl, 10, 13, '#d8f4f8');
+      g.rect(13, 7 + fl, 6, 2, '#eefcff');
+      g.rect(10, 11 + fl, 12, 8, '#c8ecf0');
+      g.rect(11, 20 + fl, 10, 2, '#9ad8e0');
+      g.rect(9, 11 + fl, 1, 7, '#7fc4d0'); g.rect(22, 11 + fl, 1, 7, '#7fc4d0');
+      // slanted sunken sockets
+      g.rect(11, 11 + fl, 4, 2, '#122832'); g.rect(12, 13 + fl, 3, 2, '#122832'); g.rect(13, 15 + fl, 2, 1, '#122832');
+      g.rect(17, 11 + fl, 4, 2, '#122832'); g.rect(17, 13 + fl, 3, 2, '#122832'); g.rect(17, 15 + fl, 2, 1, '#122832');
+      // cold pinpricks
+      g.px(13, 13 + fl, '#ffffff'); g.px(18, 13 + fl, '#ffffff');
+      // long needle-toothed maw
+      const open = [2, 3, 4, 3][f];
+      g.rect(14, 17 + fl, 4, 1, '#122832');
+      g.rect(14, 18 + fl, 4, open, '#0b1a20');
+      g.rect(15, 19 + fl, 2, Math.max(1, open - 1), '#1c3b44');
+      g.px(14, 17 + fl, '#f4f8f8'); g.px(17, 17 + fl, '#f4f8f8');
+      g.px(15, 18 + fl + open, '#f4f8f8'); g.px(16, 18 + fl + open, '#f4f8f8');
+      // cold tears and cracks
+      g.rect(11, 16 + fl, 1, 3, '#3f7f8f'); g.rect(20, 17 + fl, 1, 4, '#3f7f8f');
+      g.px(12, 20 + fl, '#3f7f8f');
+      // luring warm motes + cold sparks
+      g.px(2, 5 + fl, '#fff0b0'); g.px(3, 6 + fl, '#ffffff'); g.px(29, 18 - sway, '#fff0b0'); g.px(28, 24, '#bff4ff'); g.px(5, 23 + sway, '#e8fbff');
       break;
     }
     case 'hollowed': {
-      const lean = [-1, 0, 1, 0][frame];
-      g.rect(2 + lean, 4, 12, 11, COLORS.hollowedBody);
-      g.rect(3 + lean, 1, 10, 3, COLORS.hollowedBody);
-      g.rect(5 + lean, 6, 2, 2, COLORS.hollowedEye);
-      g.rect(9 + lean, 6, 2, 2, COLORS.hollowedEye);
-      g.rect(7 + lean, 9, 1, 4, '#2a2a32');
-      g.rect(10 + lean, 11, 1, 3, '#2a2a32');
-      if (frame === 0) g.rect(0, 8, 2, 4, COLORS.hollowedBody);
-      if (frame === 2) g.rect(14, 8, 2, 4, COLORS.hollowedBody);
-      if (frame === 1 || frame === 3) {
-        g.rect(1, 11, 2, 3, COLORS.hollowedBody);
-        g.rect(13, 11, 2, 3, COLORS.hollowedBody);
+      // The Hollowed: tall branch-antlered guardian, blazing slit eyes in a black face void,
+      // a gaping chest cavity with pale ribs, long clawed arms and a ragged hovering hem.
+      const lean = [-1, 0, 1, 0][f];
+      const reach = f === 0 ? -1 : f === 2 ? 1 : 0;
+      // tall branching antlers
+      g.rect(9 + lean, 0, 2, 8, '#3a3330');
+      g.rect(5 + lean, 2, 5, 1, '#463d38'); g.rect(4 + lean, 0, 1, 4, '#463d38'); g.px(4 + lean, 0, '#5c5048');
+      g.rect(7 + lean, 4, 1, 3, '#332c29');
+      g.rect(21 + lean, 0, 2, 8, '#3a3330');
+      g.rect(22 + lean, 2, 5, 1, '#463d38'); g.rect(27 + lean, 0, 1, 4, '#463d38'); g.px(27 + lean, 0, '#5c5048');
+      g.rect(24 + lean, 4, 1, 3, '#332c29');
+      // cowl/hood
+      g.rect(10 + lean, 4, 12, 9, '#2f2f39');
+      g.rect(11 + lean, 3, 10, 2, '#44444f');
+      g.rect(9 + lean, 7, 2, 6, '#262630'); g.rect(21 + lean, 7, 2, 6, '#262630');
+      // black face void
+      g.rect(12 + lean, 6, 8, 6, '#101018');
+      g.rect(11 + lean, 8, 1, 4, '#1a1a22'); g.rect(20 + lean, 8, 1, 4, '#1a1a22');
+      // blazing pale slit eyes
+      g.rect(13 + lean, 7, 2, 3, COLORS.hollowedEye);
+      g.rect(17 + lean, 7, 2, 3, COLORS.hollowedEye);
+      g.rect(13 + lean, 7, 1, 1, '#ffffff'); g.rect(17 + lean, 7, 1, 1, '#ffffff');
+      // vertical mouth crack
+      g.rect(15 + lean, 10, 2, 3, '#050508');
+      g.px(15 + lean, 11, '#9a9aac');
+      // shoulders and emaciated robe torso
+      g.rect(9 + lean, 12, 14, 4, '#4a4a56');
+      g.rect(10 + lean, 15, 12, 9, COLORS.hollowedBody);
+      g.rect(9 + lean, 13, 2, 3, '#5a5a66'); g.rect(21 + lean, 13, 2, 3, '#3a3a46');
+      g.rect(11 + lean, 16, 10, 8, '#3a3a46');
+      // chest cavity: hollow black with ribs and a faint ember
+      g.rect(12 + lean, 16, 8, 6, '#15151d');
+      g.rect(13 + lean, 17, 6, 4, '#090910');
+      g.rect(14 + lean, 17, 1, 4, '#555564'); g.rect(17 + lean, 17, 1, 4, '#555564');
+      g.px(15 + lean, 19, '#b8b8c8');
+      // cracks
+      g.rect(15 + lean, 14, 1, 2, '#262630');
+      g.rect(19 + lean, 23, 1, 5, '#22222c');
+      g.rect(12 + lean, 24, 1, 4, '#22222c');
+      // long arms outside the torso silhouette, reaching with thin claws
+      g.rect(7 + lean + reach, 13, 4, 3, '#4a4a56');
+      g.rect(4 + lean + reach, 15, 4, 9, COLORS.hollowedBody);
+      g.rect(3 + lean + reach, 23, 4, 5, '#353540');
+      g.rect(2 + lean + reach, 27, 1, 5, '#6a6a78');
+      g.rect(4 + lean + reach, 28, 1, 4, '#5a5a66');
+      g.rect(6 + lean + reach, 27, 1, 5, '#6a6a78');
+      g.rect(21 + lean - reach, 13, 4, 3, '#4a4a56');
+      g.rect(24 + lean - reach, 15, 4, 9, COLORS.hollowedBody);
+      g.rect(25 + lean - reach, 23, 4, 5, '#353540');
+      g.rect(25 + lean - reach, 27, 1, 5, '#6a6a78');
+      g.rect(27 + lean - reach, 28, 1, 4, '#5a5a66');
+      g.rect(29 + lean - reach, 27, 1, 5, '#6a6a78');
+      // ragged hem strips
+      for (const [hx, hh] of [[10, 4], [13, 6], [16, 4], [19, 7], [22, 4]]) {
+        g.rect(hx + lean, 28, 2, hh - 3 + (f & 1), (hx % 2 === 0) ? '#25252f' : '#30303a');
       }
+      g.px(11 + lean, 30, '#454552'); g.px(20 + lean, 31, '#454552');
       break;
     }
     case 'deepDweller': {
-      const bob = frame === 1 || frame === 3 ? -1 : 0;
-      g.rect(1, 6 + bob, 14, 8, COLORS.dwellerBody);
-      g.rect(4, 3 + bob, 8, 3, COLORS.dwellerBody);
-      const armShift = frame === 0 ? -1 : frame === 2 ? 1 : 0;
-      g.rect(0, 8 + bob + armShift, 2, 5, COLORS.dwellerBody);
-      g.rect(14, 8 + bob - armShift, 2, 5, COLORS.dwellerBody);
-      g.rect(6, 4 + bob, 2, 2, COLORS.dwellerEye);
-      g.rect(9, 4 + bob, 2, 2, COLORS.dwellerEye);
-      g.rect(3, 12 + bob, 10, 1, '#5a3a2a');
-      if (frame === 1 || frame === 3) g.px(7, 11 + bob, COLORS.dwellerEye);
+      // Heavy plated burrower: rust chitin, glowing amber eyes, ivory tusks, huge clawed
+      // forelimbs and gold/moss growths on its back.
+      const bob = [0, -1, 0, -1][f];
+      const armShift = f === 0 ? -1 : f === 2 ? 1 : 0;
+      g.rect(6, 13 + bob, 20, 15, COLORS.dwellerBody);
+      g.rect(9, 10 + bob, 14, 4, '#8a552e');
+      g.rect(12, 8 + bob, 8, 3, '#9a6236');
+      g.rect(7, 15 + bob, 18, 3, '#9a6236');
+      g.rect(6, 24 + bob, 20, 5, '#57321c');
+      g.rect(11, 27 + bob, 10, 2, '#452616');
+      g.rect(12, 14 + bob, 1, 7, '#57321c');
+      g.rect(18, 13 + bob, 1, 8, '#57321c');
+      g.rect(9, 19 + bob, 14, 1, '#57321c');
+      g.rect(9, 10 + bob, 2, 2, '#d8b544');
+      g.px(10, 10 + bob, '#fff0b0');
+      g.rect(19, 11 + bob, 3, 2, '#9aa8a0');
+      g.px(20, 11 + bob, '#e0eae4');
+      g.rect(22, 16 + bob, 2, 2, '#5f7d4a');
+      g.px(23, 17 + bob, '#7fa35e');
+      g.rect(10, 16 + bob, 12, 8, '#8a542e');
+      g.rect(12, 15 + bob, 8, 2, '#a86a3a');
+      g.rect(12, 22 + bob, 8, 2, '#2a140c');
+      g.rect(14, 22 + bob, 4, 1, '#7a3a18');
+      g.px(15, 23 + bob, '#ffe0a0');
+      g.rect(8, 21 + bob, 4, 2, '#e8d8b0');
+      g.rect(6, 18 + bob, 2, 4, '#e8d8b0');
+      g.px(7, 18 + bob, '#fff4d8');
+      g.rect(20, 21 + bob, 4, 2, '#e8d8b0');
+      g.rect(24, 18 + bob, 2, 4, '#e8d8b0');
+      g.px(24, 18 + bob, '#fff4d8');
+      g.rect(11, 17 + bob, 3, 2, COLORS.dwellerEye);
+      g.rect(18, 17 + bob, 3, 2, COLORS.dwellerEye);
+      g.px(12, 17 + bob, '#ffe08a');
+      g.px(19, 17 + bob, '#ffe08a');
+      g.px(14, 16 + bob, '#ffb03a');
+      g.px(17, 16 + bob, '#ffb03a');
+      const lx = 2 + armShift;
+      const rx = 25 - armShift;
+      g.rect(lx, 16 + bob, 5, 10, '#6f4226');
+      g.rect(lx, 16 + bob, 5, 2, '#a86a3a');
+      g.rect(lx + 4, 18 + bob, 1, 8, '#452616');
+      g.rect(lx - 1, 25 + bob, 2, 5, '#e8d8b0');
+      g.rect(lx + 2, 26 + bob, 2, 4, '#d0c098');
+      g.rect(lx + 5, 25 + bob, 2, 5, '#e8d8b0');
+      g.rect(rx, 16 + bob, 5, 10, '#6f4226');
+      g.rect(rx, 16 + bob, 5, 2, '#a86a3a');
+      g.rect(rx, 18 + bob, 1, 8, '#452616');
+      g.rect(rx - 1, 25 + bob, 2, 5, '#e8d8b0');
+      g.rect(rx + 2, 26 + bob, 2, 4, '#d0c098');
+      g.rect(rx + 5, 25 + bob, 2, 5, '#e8d8b0');
+      g.rect(8, 28 + bob, 6, 3, '#57321c');
+      g.rect(18, 28 + bob, 6, 3, '#57321c');
+      if (f === 1 || f === 3) g.px(16, 27 + bob, '#ffb03a');
       break;
     }
+    case 'wailer': {
+      // Q-172/173 The Wailer: tall, emaciated, bone-pale corpse in wet rags. Stringy black hair,
+      // hollow eye pits weeping black trails, a huge unhinged screaming maw with jagged teeth,
+      // exposed ribcage, trailing rags and long gangly clawed arms outside the silhouette.
+      const lean = [-1, 0, 1, 0][f];
+      const bob = [0, -1, 0, 1][f];
+      const stride = f % 2 === 0 ? 1 : -1;
+      const reach = [1, 0, -1, 0][f];
+      // stringy black hair hanging behind and around the skull
+      g.rect(10 + lean, 2, 12, 7, '#181b24');
+      g.rect(8 + lean, 5, 3, 10, '#1c202b');
+      g.rect(21 + lean, 5, 3, 11, '#1c202b');
+      g.rect(7 + lean, 12, 2, 7, '#252b38'); g.rect(23 + lean, 12, 2, 8, '#252b38');
+      g.px(9 + lean, 3, '#242936'); g.px(22 + lean, 3, '#242936');
+      // elongated pale skull-head
+      g.rect(11 + lean, 1, 10, 10, '#cfc9bc');
+      g.rect(12 + lean, 0, 8, 2, '#ece8dc');
+      g.rect(10 + lean, 4, 1, 6, '#8f8a80'); g.rect(21 + lean, 4, 1, 6, '#8f8a80');
+      g.rect(13 + lean, 8, 1, 2, '#8f8a80'); g.rect(18 + lean, 8, 1, 2, '#8f8a80');
+      // hollow black eye pits + cold pinpricks
+      g.rect(11 + lean, 4, 4, 3, '#07070c');
+      g.rect(17 + lean, 4, 4, 3, '#07070c');
+      g.px(12 + lean, 5, COLORS.wailerEye); g.px(18 + lean, 5, COLORS.wailerEye);
+      // black tear tracks
+      g.rect(11 + lean, 7, 1, 4, '#14141c'); g.rect(20 + lean, 7, 1, 5, '#14141c');
+      g.px(12 + lean, 9, '#14141c');
+      // unhinged screaming maw (opens wider on frames 1/3)
+      const jaw = [2, 4, 2, 4][f];
+      g.rect(13 + lean, 7, 6, 1, '#2a1218');
+      g.rect(12 + lean, 8, 8, jaw, '#12070b');
+      g.rect(14 + lean, 9, 4, Math.max(1, jaw - 1), '#6a1f2a');
+      g.rect(15 + lean, 9, 2, 1, COLORS.wailerMaw);
+      for (const tx of [13, 15, 17, 18]) g.px(tx + lean, 8, '#f4f0e4');
+      for (const tx of [13, 16, 18]) g.px(tx + lean, 8 + jaw - 1, '#e0d8c8');
+      // thin neck and exposed ribcage
+      g.rect(14 + lean, 11, 4, 3, '#8f8a80');
+      g.rect(12 + lean, 13 + bob, 8, 8, '#cfc9bc');
+      g.rect(13 + lean, 14 + bob, 2, 6, '#ece8dc');
+      g.rect(16 + lean, 15 + bob, 4, 1, '#7f7a72');
+      g.rect(16 + lean, 17 + bob, 4, 1, '#7f7a72');
+      g.rect(16 + lean, 19 + bob, 3, 1, '#7f7a72');
+      g.rect(12 + lean, 19 + bob, 2, 2, '#7f7a72');
+      // wet rags around the waist + trailing strips
+      g.rect(9 + lean, 20 + bob, 14, 5, COLORS.wailerRag);
+      g.rect(9 + lean, 20 + bob, 14, 1, '#465066');
+      g.rect(13 + lean, 21 + bob, 1, 4, '#1c202b');
+      g.rect(20 + lean, 21 + bob, 1, 4, '#1c202b');
+      g.rect(10 + lean, 24 + bob, 2, 5, '#262b36'); g.rect(14 + lean, 24 + bob, 2, 7, '#2f3542');
+      g.rect(18 + lean, 24 + bob, 3, 6, '#262b36'); g.rect(22 + lean, 24 + bob, 1, 4, '#465066');
+      g.px(15 + lean, 30, '#465066');
+      // thin bare legs and pale clawed feet
+      g.rect(12 + lean + stride, 26 + bob, 3, 3, '#8f8a80');
+      g.rect(17 + lean - stride, 26 + bob, 3, 3, '#8f8a80');
+      g.rect(11 + lean + stride, 28 + bob, 2, 2, '#cfc9bc');
+      g.rect(10 + lean + stride, 29 + bob, 4, 2, '#ece8dc');
+      g.rect(18 + lean - stride, 28 + bob, 2, 2, '#cfc9bc');
+      g.rect(18 + lean - stride, 29 + bob, 4, 2, '#ece8dc');
+      // long gangly arms outside the torso, three long claws each
+      g.rect(8 + lean + reach, 13 + bob, 5, 3, '#cfc9bc');
+      g.rect(4 + lean + reach, 15 + bob, 4, 10, '#cfc9bc');
+      g.rect(4 + lean + reach, 15 + bob, 1, 9, '#ece8dc');
+      g.rect(4 + lean + reach, 24 + bob, 4, 4, '#8f8a80');
+      g.rect(2 + lean + reach, 27 + bob, 1, 5, '#ece8dc');
+      g.rect(4 + lean + reach, 28 + bob, 1, 4, '#e0d8cc');
+      g.rect(6 + lean + reach, 27 + bob, 1, 5, '#d0c8bc');
+      g.rect(19 + lean - reach, 13 + bob, 5, 3, '#cfc9bc');
+      g.rect(24 + lean - reach, 15 + bob, 4, 10, '#cfc9bc');
+      g.rect(27 + lean - reach, 15 + bob, 1, 9, '#ece8dc');
+      g.rect(25 + lean - reach, 24 + bob, 4, 4, '#8f8a80');
+      g.rect(25 + lean - reach, 27 + bob, 1, 5, '#ece8dc');
+      g.rect(27 + lean - reach, 28 + bob, 1, 4, '#e0d8cc');
+      g.rect(29 + lean - reach, 27 + bob, 1, 5, '#d0c8bc');
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+/** Q-173: detailed 16x16 monsters_items portraits (the sheet grid is unchanged at 128x64). */
+function monsterPortrait(g, archetype) {
+  switch (archetype) {
+    case 'slime':
+      g.rect(2, 6, 12, 9, COLORS.slimeBody);
+      g.rect(4, 3, 8, 3, COLORS.slimeBody);
+      g.rect(6, 2, 4, 2, COLORS.slimeBody);
+      g.rect(4, 5, 4, 3, COLORS.slimeHi);
+      g.rect(2, 13, 12, 2, '#3c7028');
+      g.rect(4, 9, 2, 2, '#1e3a14');
+      g.rect(10, 9, 2, 2, '#1e3a14');
+      g.px(5, 9, '#f2e06a');
+      g.px(11, 9, '#f2e06a');
+      g.rect(7, 12, 2, 2, '#d8d2c0');
+      g.px(11, 6, '#82c95e');
+      g.px(12, 11, '#82c95e');
+      break;
+    case 'blightCrawler':
+      g.rect(2, 7, 12, 6, '#3e2a63');
+      g.rect(4, 5, 8, 2, '#4a3175');
+      g.rect(6, 4, 4, 1, '#7a5aa8');
+      g.rect(0, 11, 2, 4, '#2b1c44');
+      g.rect(14, 11, 2, 4, '#2b1c44');
+      g.rect(4, 13, 2, 2, '#2b1c44');
+      g.rect(10, 13, 2, 2, '#2b1c44');
+      g.rect(4, 9, 2, 2, COLORS.crawlerEye);
+      g.rect(10, 9, 2, 2, COLORS.crawlerEye);
+      g.px(5, 9, '#ffd0c8');
+      g.px(11, 9, '#ffd0c8');
+      g.rect(6, 7, 4, 1, '#d86a2e');
+      g.rect(7, 13, 2, 2, '#140c22');
+      g.px(6, 14, '#f0ece0');
+      g.px(9, 14, '#f0ece0');
+      g.px(7, 11, '#9ad06a');
+      break;
+    case 'wispLure':
+      g.rect(6, 0, 4, 3, '#6fc4d8');
+      g.rect(3, 3, 10, 8, COLORS.wispBody);
+      g.rect(4, 11, 8, 3, '#7fd0e0');
+      g.rect(8, 14, 2, 2, '#5fb8cc');
+      g.rect(2, 6, 2, 3, '#6fc4d8');
+      g.rect(12, 8, 2, 3, '#6fc4d8');
+      g.rect(5, 4, 6, 8, '#d8f4f8');
+      g.rect(6, 3, 4, 1, '#eefcff');
+      g.rect(5, 5, 2, 2, '#122832');
+      g.rect(9, 5, 2, 2, '#122832');
+      g.px(5, 6, '#ffffff');
+      g.px(9, 6, '#ffffff');
+      g.rect(7, 8, 2, 3, '#122832');
+      g.px(7, 8, '#f4f8f8');
+      g.px(2, 5, '#fff0b0');
+      g.px(13, 11, '#bff4ff');
+      break;
+    case 'hollowed':
+      g.rect(4, 0, 1, 4, '#3a3230');
+      g.rect(11, 0, 1, 4, '#3a3230');
+      g.rect(3, 2, 3, 1, '#3a3230');
+      g.rect(10, 2, 3, 1, '#3a3230');
+      g.rect(4, 3, 8, 3, '#2f2f39');
+      g.rect(5, 3, 6, 3, '#1e1e26');
+      g.rect(6, 4, 2, 2, COLORS.hollowedEye);
+      g.rect(9, 4, 2, 2, COLORS.hollowedEye);
+      g.rect(2, 7, 12, 7, COLORS.hollowedBody);
+      g.rect(4, 7, 8, 2, '#55555f');
+      g.rect(6, 9, 4, 3, '#101016');
+      g.rect(7, 10, 2, 1, '#8a8a98');
+      g.rect(0, 9, 2, 5, COLORS.hollowedBody);
+      g.rect(14, 9, 2, 5, COLORS.hollowedBody);
+      g.rect(5, 14, 2, 2, '#353540');
+      g.rect(9, 14, 2, 2, '#353540');
+      g.px(6, 8, '#2a2a32');
+      break;
+    case 'deepDweller':
+      g.rect(2, 6, 12, 7, COLORS.dwellerBody);
+      g.rect(5, 4, 6, 2, '#8a552e');
+      g.rect(3, 7, 10, 2, '#9a6236');
+      g.rect(6, 7, 4, 5, '#8a542e');
+      g.rect(0, 8, 3, 5, '#6f4226');
+      g.rect(13, 8, 3, 5, '#6f4226');
+      g.rect(1, 13, 1, 2, '#e8d8b0');
+      g.rect(15, 13, 1, 2, '#e8d8b0');
+      g.rect(7, 9, 2, 2, COLORS.dwellerEye);
+      g.rect(10, 9, 2, 2, COLORS.dwellerEye);
+      g.px(7, 9, '#ffe08a');
+      g.px(10, 9, '#ffe08a');
+      g.rect(8, 12, 2, 1, '#2a140c');
+      g.rect(4, 5, 1, 1, '#d8b544');
+      g.px(11, 5, '#9aa8a0');
+      break;
+    case 'wailer':
+      // 16x16 portrait: tall pale corpse, stringy hair, black eye pits, gaping red maw, rags, claws.
+      g.rect(4, 0, 8, 5, '#181b24');
+      g.rect(2, 3, 2, 6, '#1c202b');
+      g.rect(12, 3, 2, 7, '#1c202b');
+      g.rect(5, 0, 6, 6, '#cfc9bc');
+      g.rect(6, 0, 4, 1, '#ece8dc');
+      g.rect(5, 2, 2, 2, '#07070c');
+      g.rect(9, 2, 2, 2, '#07070c');
+      g.px(5, 2, COLORS.wailerEye);
+      g.px(9, 2, COLORS.wailerEye);
+      g.px(5, 4, '#14141c');
+      g.rect(6, 4, 4, 3, '#12070b');
+      g.rect(7, 5, 2, 2, '#6a1f2a');
+      g.px(6, 4, '#f4f0e4'); g.px(9, 4, '#f4f0e4');
+      g.rect(6, 7, 4, 2, '#8f8a80');
+      g.rect(5, 8, 6, 4, '#cfc9bc');
+      g.rect(7, 9, 2, 2, '#7f7a72');
+      g.rect(3, 10, 10, 3, COLORS.wailerRag);
+      g.rect(3, 10, 10, 1, '#465066');
+      g.rect(4, 13, 2, 2, '#262b36');
+      g.rect(7, 13, 2, 3, '#2f3542');
+      g.rect(10, 13, 2, 2, '#262b36');
+      g.rect(5, 14, 2, 1, '#8f8a80');
+      g.rect(9, 14, 2, 1, '#8f8a80');
+      g.rect(1, 7, 2, 4, '#cfc9bc');
+      g.rect(0, 11, 2, 3, '#ece8dc');
+      g.rect(13, 7, 2, 4, '#cfc9bc');
+      g.rect(14, 11, 2, 3, '#ece8dc');
+      g.px(0, 14, '#cfc9bc'); g.px(15, 14, '#cfc9bc');
+      break;
     default:
       break;
   }

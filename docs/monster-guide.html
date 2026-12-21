@@ -66,7 +66,7 @@
     width: 192px; height: 192px;
     background-image: url('../games/harvest-hollow/assets/monster_anim.png');
     background-repeat: no-repeat;
-    background-size: 768px 960px;
+    background-size: 768px 1152px;
     background-position: 0 var(--y);
     image-rendering: pixelated;
     animation: mframe var(--dur, 1.4s) steps(4) infinite;
@@ -81,10 +81,12 @@
   .sprite.wisp { --y: -384px; --dur: 1.333s; }
   .sprite.hollowed { --y: -576px; --dur: 1.6s; }
   .sprite.dweller { --y: -768px; --dur: 1.6s; }
+  .sprite.wailer { --y: -960px; --dur: .556s; }
   .crawler-glow { --glow: #4b2b25; }
   .wisp-glow { --glow: #1f4a52; }
   .hollowed-glow { --glow: #3c3444; }
   .dweller-glow { --glow: #3d2c20; }
+  .wailer-glow { --glow: #3b3a46; }
   .card h3 .role { color: var(--muted); font-weight: 400; font-size: 15px; }
   .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; margin-top: 14px; }
   .block h4 { margin: 0 0 6px; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--amber); }
@@ -107,6 +109,7 @@
   .p-wisp { background: #1f4a52; color: #b9f3f3; }
   .p-hollowed { background: #3c3444; color: #e0d2f5; }
   .p-dweller { background: #43301c; color: #ffd39c; }
+  .p-wailer { background: #4a4652; color: #f0ead8; }
   footer { color: var(--muted); text-align: center; font-size: 13px; margin-top: 34px; }
   @media (max-width: 520px) {
     .portrait { width: 132px; height: 132px; flex-basis: 132px; }
@@ -120,7 +123,7 @@
   <header>
     <div class="eyebrow">Harvest Hollow · Field Guide</div>
     <h1>The Hollow’s Monsters</h1>
-    <p>Four things hunt the valley after dark — and only one of them cannot be killed with a plain blade. Here is where each one lives, what it does, and exactly how many swings it takes.</p>
+    <p>Five things hunt the valley after dark. Four stay on the surface or in the mine shafts — and after midnight on Night 2+, <strong>The Wailer</strong> walks the surface. Here is where each one lives, what it does, and exactly how many swings it takes.</p>
   </header>
 
   <section class="grid stats" aria-label="Quick stats">
@@ -160,6 +163,12 @@
           <td>65</td><td>18 dmg</td><td>0.75×</td>
           <td>Mine F6–15 only</td>
           <td>Rusty 9 · Steel 4 · Warded 3 hits</td>
+        </tr>
+        <tr>
+          <td><span class="pill p-wailer">The Wailer</span></td>
+          <td>160</td><td>26 dmg · wail 14 + 15 stamina</td><td>0.78×</td>
+          <td>Outdoors after midnight, Night 2+ (Beacon #3 unlit)</td>
+          <td>Rusty 20 · Steel 9 · Warded 6 hits</td>
         </tr>
       </tbody>
     </table>
@@ -349,6 +358,54 @@
     </div>
   </div>
 
+  <!-- ================================================================ -->
+  <div class="card" id="wailer">
+    <div class="card-head">
+      <div class="portrait wailer-glow"><div class="sprite wailer" role="img" aria-label="The Wailer animated sprite"></div></div>
+      <div style="flex:1; min-width:240px">
+        <h3>The Wailer <span class="role">· the midnight stalker</span></h3>
+        <span class="tag">160 HP</span><span class="tag">26 contact dmg</span><span class="tag">0.78× walk speed</span><span class="tag">0.6× knockback</span><span class="tag">Telegraph 4.0 tiles</span>
+        <p>A tall, bone-pale corpse in wet rags that screams at the night. Slow enough to outwalk — but it never stops, and it takes a lot of killing.</p>
+        <div>
+          <span class="pill p-wailer">Outdoors · midnight, Night 2+</span>
+          <span class="pill p-wailer">1 per night · 12–22 tiles out</span>
+          <span class="pill p-wailer">Beacon #3 ends it</span>
+        </div>
+      </div>
+    </div>
+    <div class="cols">
+      <div class="block">
+        <h4>Where it spawns</h4>
+        <ul>
+          <li><strong>Midnight, Night 2 onward:</strong> once the clock passes <strong>00:00</strong>, one Wailer rises on the active outdoor surface if you are outside (if you are indoors, it is waiting when you next step out).</li>
+          <li><strong>One per night:</strong> it spawns 12–22 tiles from you on clear, unlit ground — never in the Mine, never on Night 1's safety rail, and never once Beacon #3 has opened the highway.</li>
+          <li><strong>Beacon #1 does not stop it:</strong> Homestead nights after Beacon #1 still get the Wailer after midnight (the raid there is just a lone Wisp-Lure).</li>
+          <li>It stalks you across the whole outdoor map until dawn / 2:00 AM pass-out, when it vanishes.</li>
+        </ul>
+      </div>
+      <div class="block">
+        <h4>Capabilities</h4>
+        <ul>
+          <li><strong>Relentless:</strong> always stalks the farmer (0.78× walk = 1.56). You can outwalk it at 2.0, but it never loses interest.</li>
+          <li><strong>Absolute-light only:</strong> stops at the edge of <strong>porch / streetlamp / beacon</strong> light. Ward Posts, torches and your lantern do <strong>not</strong> stop its stride.</li>
+          <li><strong>The scream:</strong> every 12 s (first at 5 s) it screams. Beyond 7 tiles it is an ambient night scream. Within 7 tiles it plants for a <strong>1.3 s wind-up</strong> (pale rings + rising shriek), then bursts in a <strong>5-tile wail</strong>: 14 damage + 15 stamina drain, and it snuffs every placed torch in range.</li>
+          <li><strong>Ward Posts still help:</strong> standing under <strong>hard or absolute</strong> cover (Ward Post, streetlamp, porch, beacon) blocks the wail's damage and drain — torches and your lantern do not.</li>
+          <li>Hard to stagger: knockback is 0.6×; contact is 26 damage.</li>
+        </ul>
+      </div>
+      <div class="block">
+        <h4>How to kill it</h4>
+        <ul>
+          <li>Rusty Sword: <strong>20 hits</strong> · Steel: <strong>9 hits</strong> · Warded: <strong>6 hits</strong>. Any sword hurts it — it just has a deep health pool.</li>
+          <li><strong>Bait the wail:</strong> when the rings start, back out of 5 tiles or step onto a Ward Post / static light, then punish during the recovery.</li>
+          <li>If you must fight in the open, strafe between swings and use your ~1.2 s post-hit invulnerability; never trade hits with 26-damage contact.</li>
+          <li>Every wail wipes out nearby torches (not wards/statics) — keep a Ward Post or the porch between you and it.</li>
+        </ul>
+        <p style="margin:8px 0 0;color:var(--muted)">Drops: <strong>3 Shadow Dust — 100%</strong> + <strong>1 Moon-Bloom — 50%</strong>.</p>
+      </div>
+    </div>
+  </div>
+
   <h2>Spawn pictures</h2>
 
   <figure class="figure">
@@ -436,7 +493,7 @@
       <text x="404" y="284" fill="#a9b3bd" font-size="10" font-family="system-ui, sans-serif">Nightfall 19:30 · max 3 raid monsters alive · cleared at dawn, load, or new run</text>
       <text x="404" y="298" fill="#a9b3bd" font-size="10" font-family="system-ui, sans-serif">Beacon #3 lit stops outdoor night raids everywhere</text>
     </svg>
-    <figcaption>Night 1 replaces the raid with the Homestead safety rail (Crawlers on the field’s south rows + the melting watcher). From Night 2 the standard raid rings the farmer 10–24 tiles out, never on lit ground. Beacon #1 turns Homestead raids into a lone Wisp-Lure; Beacon #3 stops them everywhere.</figcaption>
+    <figcaption>Night 1 replaces the raid with the Homestead safety rail (Crawlers on the field’s south rows + the melting watcher). From Night 2 the standard raid rings the farmer 10–24 tiles out, never on lit ground. Beacon #1 turns Homestead raids into a lone Wisp-Lure; Beacon #3 stops them everywhere. <strong>From midnight on Night 2+ (Beacon #3 unlit) The Wailer also rises once per night — 12–22 tiles out, unlit, on the outdoor surface — and stalks until dawn.</strong></figcaption>
   </figure>
 
   <h2>Mine floor roster</h2>
@@ -448,11 +505,11 @@
   <h2>Swords, hits, and staying alive</h2>
   <div class="table-wrap">
     <table class="hit-table">
-      <thead><tr><th>Sword</th><th>Damage</th><th>How to get it</th><th>Blight-Crawler (24 HP)</th><th>Wisp-Lure (20 HP)</th><th>The Hollowed (90 HP)</th><th>Deep-Dweller (65 HP)</th></tr></thead>
+      <thead><tr><th>Sword</th><th>Damage</th><th>How to get it</th><th>Blight-Crawler (24 HP)</th><th>Wisp-Lure (20 HP)</th><th>The Hollowed (90 HP)</th><th>Deep-Dweller (65 HP)</th><th>The Wailer (160 HP)</th></tr></thead>
       <tbody>
-        <tr><td><strong>Rusty Sword</strong></td><td>8</td><td>Starts in weapon slot 6</td><td class="ok">3 hits</td><td class="ok">3 hits</td><td class="no">0 dmg (immune)</td><td class="ok">9 hits</td></tr>
-        <tr><td><strong>Steel Sword</strong></td><td>18</td><td>Gideon’s counter: 400g + 5 Iron Bars</td><td class="ok">2 hits</td><td class="ok">2 hits</td><td class="no">0 dmg (immune)</td><td class="ok">4 hits</td></tr>
-        <tr><td><strong>Warded Sword</strong></td><td>30 · warded</td><td>Gideon’s counter: Steel Sword + 500g + 3 Gold Bars + 3 Shadow Dust + 2 Moon-Blooms</td><td class="ok">1 hit</td><td class="ok">1 hit</td><td class="ok">3 hits</td><td class="ok">3 hits</td></tr>
+        <tr><td><strong>Rusty Sword</strong></td><td>8</td><td>Starts in weapon slot 6</td><td class="ok">3 hits</td><td class="ok">3 hits</td><td class="no">0 dmg (immune)</td><td class="ok">9 hits</td><td class="ok">20 hits</td></tr>
+        <tr><td><strong>Steel Sword</strong></td><td>18</td><td>Gideon’s counter: 400g + 5 Iron Bars</td><td class="ok">2 hits</td><td class="ok">2 hits</td><td class="no">0 dmg (immune)</td><td class="ok">4 hits</td><td class="ok">9 hits</td></tr>
+        <tr><td><strong>Warded Sword</strong></td><td>30 · warded</td><td>Gideon’s counter: Steel Sword + 500g + 3 Gold Bars + 3 Shadow Dust + 2 Moon-Blooms</td><td class="ok">1 hit</td><td class="ok">1 hit</td><td class="ok">3 hits</td><td class="ok">3 hits</td><td class="ok">6 hits</td></tr>
       </tbody>
     </table>
   </div>
@@ -475,7 +532,8 @@
         <li><strong>Hard (radius 5.5):</strong> Ward Post — repels The Hollowed; stops it at the edge.</li>
         <li><strong>Small (radius 3):</strong> Torch (burns 2 nights) — keeps crops safe and lights ground, but <em>lone</em> torches get snuffed by Crawlers and it does <strong>not</strong> stop The Hollowed.</li>
         <li><strong>Soft (radius 3.5 / 2 / 1 by fuel):</strong> your lantern — makes a tile “lit” for crop blight, but does <strong>not</strong> stop The Hollowed.</li>
-        <li>Outdoor night raids spawn only on clear tiles with <em>no</em> light cover at all, and are capped at 3 alive at once.</li>
+        <li><strong>The Wailer</strong> ignores all player-made light for movement — only porch / streetlamp / beacon stops it. Hard or absolute cover still blocks its wail’s damage, and its scream snuffs placed torches within 5 tiles.</li>
+        <li>Outdoor night raids spawn only on clear tiles with <em>no</em> light cover at all, and are capped at 3 alive at once; The Wailer is a separate once-per-night midnight spawn.</li>
       </ul>
     </div>
   </div>

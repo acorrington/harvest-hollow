@@ -388,6 +388,12 @@ const COLORS = Object.freeze({
   hollowedEye: '#e8e8f0',
   dwellerBody: '#7a4a2a', // Deep-Dweller: deep rust
   dwellerEye: '#ffb03a',
+  // Q-172: The Wailer — a tall, bone-pale figure in wet rags with a screaming maw.
+  wailerBody: '#b8b2a6',
+  wailerShade: '#6f6a64',
+  wailerRag: '#2f3440',
+  wailerEye: '#e8f0d8',
+  wailerMaw: '#d8c8a0',
   torchAsh: '#4a443c', // M4: the snuffed torch's ash puff (the `torchSnuffed` AI event's burst)
   chestBody: '#8a5a2b',
   chestLid: '#a5713a',
