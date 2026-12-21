@@ -317,6 +317,8 @@ export function createDialogueOverlay({ engine, session, onBrowseShop = null, on
    * @param {object} [context] the interaction context the shell supplies
    * @param {boolean} [context.lockedDoor] the NPC is indoors behind a locked door
    * @param {boolean} [context.nearBeacon] the player is standing near a beacon
+   * @param {boolean} [context.afterBeacon] M11: a Beacon was relit in the last two days — the
+   *   townsfolk's afterglow pool
    * @returns {boolean} false when the id names no townsfolk (nothing opens)
    */
   function open(id, context = {}) {
@@ -334,6 +336,7 @@ export function createDialogueOverlay({ engine, session, onBrowseShop = null, on
       lockedDoor: context.lockedDoor === true,
       met: entry.met === true,
       nearBeacon: context.nearBeacon === true,
+      afterBeacon: context.afterBeacon === true,
       rotation: Number.isInteger(entry.rotation) ? entry.rotation : 0,
     });
 

@@ -3,7 +3,7 @@
  * function that answers "which pool, and which line" from the interaction context. The priority
  * order is the one the architecture consult settled (Q2):
  *
- *   lockedDoorKnock > firstMeeting > beaconReactions > preCurfewWarning > daytimeChatter
+ *   lockedDoorKnock > firstMeeting > beaconReactions > afterBeacon > preCurfewWarning > daytimeChatter
  *
  * so a knock on a locked door always wins over everything else, a first meeting always wins over
  * chatter, and the amber-hour warning always beats the daytime pool. The selector never mutates
@@ -12,10 +12,11 @@
  *
  * The pools are the five buckets in {@link import('./townsfolkData.js').TOWNSFOLK}[id].dialogue:
  *
- *   lockedDoorKnock  the NPC is indoors and the player is outside their locked door (6 PM – 2 AM)
+ *   lockedDoorKnock  the NPC is indoors and the player is outside their locked door (6 PM — 2 AM)
  *   firstMeeting     the player has never spoken to this NPC (the shell flips `met` afterwards)
  *   beaconReactions  the player is standing near a beacon
- *   preCurfewWarning the amber hour, 4 PM – 6 PM (minute 960 – 1080)
+ *   afterBeacon      M11: a Beacon was relit in the last two days (the `afterBeacon` pool)
+ *   preCurfewWarning the amber hour, 4 PM — 6 PM (minute 960 — 1080)
  *   daytimeChatter   the default — 2–3 rotating lines, 6 AM – 4 PM and any fallback hour
  *
  * `daytimeChatter` rotates: the caller passes a `rotation` integer (the shell increments it per
@@ -34,6 +35,7 @@ export const POOL_PRIORITY = Object.freeze([
   'lockedDoorKnock',
   'firstMeeting',
   'beaconReactions',
+  'afterBeacon',
   'preCurfewWarning',
   'daytimeChatter',
 ]);
@@ -68,18 +70,22 @@ export function isPreCurfewHour(minute) {
  * @param {boolean} [context.lockedDoor=false] the NPC is indoors and the player is outside their locked door
  * @param {boolean} [context.met=false] the player has spoken to this NPC before (persisted flag)
  * @param {boolean} [context.nearBeacon=false] the player is standing near a beacon
+ * @param {boolean} [context.afterBeacon=false] M11: a Beacon was relit in the last two days — the
+ *   townsfolk's `afterBeacon` afterglow pool beats pre-curfew/daytime chatter (not a first meeting
+ *   or a locked-door knock, and a lit-beacon proximity reaction still wins)
  * @param {number} [context.rotation=0] the daytime-chatter rotation index
  * @returns {{ pool: string, line: string, index: number, lines: ReadonlyArray<string> }}
  *   the winning pool's id, the chosen line, its index within the pool, and the pool's full lines
  */
 export function selectDialoguePool(npc, context) {
-  const { minute, lockedDoor = false, met = false, nearBeacon = false, rotation = 0 } = context;
+  const { minute, lockedDoor = false, met = false, nearBeacon = false, afterBeacon = false, rotation = 0 } = context;
   const pools = npc.dialogue;
 
   // The gate order IS the priority: lockedDoorKnock first, daytimeChatter as the fall-through.
   if (lockedDoor) return pick(pools.lockedDoorKnock, 'lockedDoorKnock', rotation);
   if (!met) return pick(pools.firstMeeting, 'firstMeeting', rotation);
   if (nearBeacon) return pick(pools.beacon, 'beaconReactions', rotation);
+  if (afterBeacon) return pick(pools.afterBeacon, 'afterBeacon', rotation);
   if (isPreCurfewHour(minute)) return pick(pools.preCurfew, 'preCurfewWarning', rotation);
   return pick(pools.daytime, 'daytimeChatter', rotation);
 }

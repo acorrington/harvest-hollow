@@ -199,6 +199,11 @@ const GIDEON = Object.freeze({
       '"That beacon\'s been dark a long time. Light it and maybe the dark\'ll hold off a while."',
       '"Three beacons, they say. Light all three and the hollow breathes easier. Or so the story goes."',
     ]),
+    // M11 (Q-188): the two-day afterglow pool — a Beacon was relit recently.
+    afterBeacon: Object.freeze([
+      '"A flame is up on the valley. I felt the air change from the forge — keep it fed."',
+      '"That light buys us a quieter night. Don\'t waste it."',
+    ]),
   }),
   shop: Object.freeze({
     /** What Gideon sells to the player: item id -> price in gold. */
@@ -293,6 +298,11 @@ const CLARA = Object.freeze({
     ]),
     beacon: Object.freeze([
       '"Beacons? I\'ve only ever pressed oil by candlelight. Light them if you can — the moths never like it."',
+    ]),
+    // M11 (Q-188): afterglow pool for the two days after a relight.
+    afterBeacon: Object.freeze([
+      '"I saw the glow from the Apothecary window. The jars stopped humming — that\'s a good sign."',
+      '"One more flame on the map. The fog has been thinner on the lane ever since."',
     ]),
   }),
   shop: Object.freeze({
@@ -423,6 +433,11 @@ const VANCE = Object.freeze({
       '"Light the beacons and I\'ll watch the roads one less way. That\'s the deal."',
       '"When all three burn, even the midday gets a little easier to believe in."',
     ]),
+    // M11 (Q-188): afterglow pool for the two days after a relight.
+    afterBeacon: Object.freeze([
+      '"A flame is up. I can feel the road remembering itself — keep going."',
+      '"That\'s one watch-fire back on the map. The fog pulls back a little every time."',
+    ]),
   }),
   shop: Object.freeze({
     buy: Object.freeze({
@@ -481,6 +496,11 @@ const MARGE = Object.freeze({
     ]),
     beacon: Object.freeze([
       '"Beacons, huh. Marge used to read those stories to the trucks that don\'t come anymore."',
+    ]),
+    // M11 (Q-188): afterglow pool for the two days after a relight.
+    afterBeacon: Object.freeze([
+      '"A flame\'s lit? Smell that — air\'s clearer already. Come by the Diner, first stew\'s on the house."',
+      '"One of those old stories just woke up. Don\'t you let it go out."',
     ]),
   }),
   shop: Object.freeze({

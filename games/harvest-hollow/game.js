@@ -75,6 +75,10 @@ import { createMapOverlay } from './render/MapOverlay.js';
 import { createEpilogueOverlay } from './render/EpilogueOverlay.js';
 // Q-176: the fresh-run story intro (skippable DOM storybook between the title card and play).
 import { createIntroOverlay } from './render/IntroOverlay.js';
+// M11 (Q-188): the Beacon relight vision card and the Field Notes journal.
+import { createBeaconVisionOverlay } from './render/BeaconVisionOverlay.js';
+import { createFieldNotesOverlay } from './render/FieldNotesOverlay.js';
+import { buildFieldNotes } from '../../js/progression/fieldNotes.js';
 import { createPrecipitationLayer } from './render/PrecipitationLayer.js';
 // Q-171: the night fog layer — cool haze bands, creeping edge veils and slow world-space fog banks
 // that roll in as darkness falls (curfew -> nightfall), outdoors only.
@@ -768,6 +772,13 @@ export function registerGame(engine, options = {}) {
       introOverlay?.close();
       introReturn = 'title';
       state.introSeen = true;
+      // M11 (Q-188): a load closes the Beacon vision / Field Notes cards and drops the runtime
+      // two-day afterglow (it is never serialized).
+      beaconVisionOverlay?.close();
+      fieldNotesOverlay?.close();
+      state.beaconAfterglow = null;
+      // M11 review fix: the runtime-only Long Watch marker never survives a load.
+      if (session.state.progression != null) delete session.state.progression.ending;
       // Milestone 5: the zone topology rebuilds IN PLACE off the RESTORED beacon bag — the
       // relight/unlight/highway flips are all idempotent (Q-7), so a load lands a world identical
       // to the one the save describes, whether the save was taken mid-run or across a beacon
@@ -919,6 +930,10 @@ export function registerGame(engine, options = {}) {
     // Q-176: runtime latch so the fresh-run story intro plays once per session (skipped on
     // continue/load and never replayed after Return to Title); never serialized.
     introSeen: false,
+    // M11 (Q-188): runtime afterglow marker `{ day, beaconId }` set when a Beacon is relit; town
+    // dialogue uses the afterBeacon pool while `daysPlayed - day <= 2`. Runtime-only (a reloaded
+    // save just loses the two-day afterglow; no save-format change).
+    beaconAfterglow: null,
     // Milestone 5: Beacon #3's guardian gate counter — how many of the finale chamber's
     // FINALE_MONSTER_PLAN guardians have fallen this session. At the plan's length the persisted
     // `session.state.progression.mineGuardiansCleared` flips (the brazier's relight gate). The
@@ -1156,6 +1171,11 @@ export function registerGame(engine, options = {}) {
     // and the next card that opens is a fresh-run title card again.
     introOverlay?.close();
     introReturn = 'title';
+    // M11 (Q-188): the Beacon vision and Field Notes cards close with the rest; the runtime
+    // two-day afterglow clears on a return to title.
+    beaconVisionOverlay?.close();
+    fieldNotesOverlay?.close();
+    state.beaconAfterglow = null;
     // Milestone 6: the DOM pause menu closes like the rest — its `close()` is the
     // idempotent no-op if it was never up — and the touch strip hides with the card:
     // it owns the play screen, and the title owns this one.
@@ -1415,6 +1435,21 @@ export function registerGame(engine, options = {}) {
       chooseEpilogue(progression, 'stay');
       toast('The road stays open. The hollow is yours as long as you like.');
     },
+    // M11 (Q-188): the alternative ending — Vance drives out, the farmer takes the watch. Saves
+    // the win/endless progression to the auto slot just like Drive Out, so choosing Return to
+    // Title after the credits cannot lose the ending (review fix).
+    onTakeWatch: () => {
+      const progression = session.state.progression;
+      if (progression == null) return;
+      chooseEpilogue(progression, 'takeWatch');
+      try {
+        session.dispatch({ type: 'SAVE_GAME', slot: 'auto' });
+      } catch (err) {
+        toast(`Auto-save failed: ${err?.message ?? 'storage refused the write.'}`);
+        return;
+      }
+      toast('Vance drives out at dawn — you take the lantern and keep the watch.');
+    },
     onReturnToTitle: () => showTitle(),
   });
 
@@ -1461,6 +1496,57 @@ export function registerGame(engine, options = {}) {
       return true;
     }
     return startPlaying();
+  }
+
+  // M11 (Q-188): the Beacon relight vision card + Field Notes journal. Both are DOM-safe (null
+  // headless), so a relight never pauses a headless run and Field Notes stays browser-only.
+  const beaconVisionOverlay = createBeaconVisionOverlay({ engine });
+  const readFieldNotes = () => buildFieldNotes({
+    progression: session.state.progression,
+    beacons: session.state.beacons,
+    daysPlayed: session.state.daysPlayed,
+    errands: session.state.errands,
+    npcs: session.state.npcs,
+    recipes: [...(player.craftingRecipes?.keys?.() ?? [])],
+  });
+  const fieldNotesOverlay = createFieldNotesOverlay({ engine, readNotes: readFieldNotes });
+
+  /** M11: is a Beacon afterglow (two-day town dialogue shift) active right now? */
+  function beaconAfterglowActive() {
+    const glow = state.beaconAfterglow;
+    if (glow == null) return false;
+    const elapsed = (session.state.daysPlayed ?? 1) - glow.day;
+    return elapsed >= 0 && elapsed <= 2;
+  }
+
+  /** M11: open Field Notes from live play (N hotkey); refuses over a pause, sleep, fade or modal. */
+  function toggleFieldNotes() {
+    if (fieldNotesOverlay == null) return false;
+    if (fieldNotesOverlay.isOpen()) {
+      fieldNotesOverlay.close();
+      return true;
+    }
+    if (state.screen !== 'playing' || state.sleeping || state.fadeTarget !== 0 || engine.paused) return false;
+    return openFieldNotes();
+  }
+
+  /**
+   * M11: open Field Notes — also called from the pause menu's Field Notes row. The notes overlay is
+   * opened FIRST (acquiring the 'notes' pause hold) and the pause menu closed after (releasing
+   * 'menu'), so the engine never ticks between the two cards.
+   */
+  function openFieldNotes() {
+    if (fieldNotesOverlay == null) return false;
+    if (fieldNotesOverlay.isOpen()) {
+      fieldNotesOverlay.close();
+      return true;
+    }
+    // M11 review fix: the same live-play guard as toggleFieldNotes/replayIntro, so a scripted or
+    // stale call can never open the journal over the title card, a sleep fade or a transition.
+    if (state.screen !== 'playing' || state.sleeping || state.fadeTarget !== 0) return false;
+    fieldNotesOverlay.open();
+    pauseOverlay?.close();
+    return true;
   }
 
   /**
@@ -1821,6 +1907,7 @@ export function registerGame(engine, options = {}) {
     onCraftTorch: () => craftTorch(),
     onMuteToggle: () => toggleMute(),
     onReplayIntro: () => replayIntro(),
+    onFieldNotes: () => openFieldNotes(),
     onTitle: () => showTitle(),
     settings,
   });
@@ -2531,6 +2618,13 @@ export function registerGame(engine, options = {}) {
         toggleMap();
         return true;
       }
+      case 'KeyN': {
+        // M11 (Q-188): N toggles the Field Notes journal from live play (the pause menu's Field
+        // Notes row is the touch path). preventDefault keeps focus put.
+        event.preventDefault?.();
+        toggleFieldNotes();
+        return true;
+      }
       case 'Escape':
       case 'KeyP': {
         // Milestone 9: a map that is up takes Escape/KeyP first (close, never open the pause menu
@@ -2737,6 +2831,8 @@ export function registerGame(engine, options = {}) {
         // low-stamina warning.
         w.stations = createStationsState();
         state.lowStaminaTold = false;
+        // M11 (Q-188): the runtime two-day Beacon afterglow does not survive a fresh run.
+        state.beaconAfterglow = null;
         // Milestone 5: the Beacons go dark again and the Day-1 story bag rolls back to beat 0 —
         // both IN PLACE, so the bag identities the closures and the serializer hold survive the
         // reset. The fresh `foragedToday` empties with the rest (commands.js's ADVANCE_DAY clears
@@ -2747,7 +2843,11 @@ export function registerGame(engine, options = {}) {
           beacons.woods = false;
           beacons.mine = false;
         }
-        if (w.progression != null) Object.assign(w.progression, createProgressionState());
+        if (w.progression != null) {
+          Object.assign(w.progression, createProgressionState());
+          // M11 review fix: the runtime-only Long Watch ending marker does not survive a fresh run.
+          delete w.progression.ending;
+        }
         // Milestone 5/8: the overworld topology rolls back IN PLACE with the bag — the beacon
         // crowns go cold, the glade fog returns and the SE Crash Site closes behind the Fallen
         // Tree again (Q-7: a reset run ends up identical to a fresh boot's). The mine beacon
@@ -3871,6 +3971,10 @@ export function registerGame(engine, options = {}) {
           ? 'Beacon #2 takes the flame — the glade mist pulls back, and the deep woods open.'
           : 'Beacon #3 takes the flame — the valley fog lifts, and the Highway Exit stands open.',
     );
+    // M11 (Q-188): the two-day town-dialogue afterglow starts now, and the relight vision card
+    // opens over the paused world (headless: the DOM-safe factory is null, so nothing pauses).
+    state.beaconAfterglow = { day: session.state.daysPlayed ?? 1, beaconId };
+    beaconVisionOverlay?.open(beaconId);
   }
 
   /** The drop catalog's name for a recipe input, with the two outside-it exceptions (Q-143). */
@@ -4126,7 +4230,11 @@ export function registerGame(engine, options = {}) {
       // touch block re-enables it on every close path (its own key listener, the title's
       // close list, SNAPSHOT_IMPORTED all resume the engine, and `paused` is false after).
       touchControls?.setEnabled(false);
-      dialogueOverlay.open(npc.npcId, { lockedDoor: false, nearBeacon: beaconNear() });
+      dialogueOverlay.open(npc.npcId, {
+        lockedDoor: false,
+        nearBeacon: beaconNear(),
+        afterBeacon: beaconAfterglowActive(),
+      });
       // Milestone 5: the talk persists `met` during `open`, so the beat cursor's met-halves
       // (beats 1 and 3) check right here — the cursor never skips, a stalled beat waits.
       tryBeats();
@@ -4162,7 +4270,11 @@ export function registerGame(engine, options = {}) {
           const knocker = lockedDoorNpc(warp.key);
           if (knocker != null && dialogueOverlay != null && doorIsLocked(warp.key)) {
             touchControls?.setEnabled(false); // Milestone 6: pointer-transparent card — dim the strip under it, same seam as the talk arm
-            dialogueOverlay.open(knocker, { lockedDoor: true, nearBeacon: beaconNear() });
+            dialogueOverlay.open(knocker, {
+              lockedDoor: true,
+              nearBeacon: beaconNear(),
+              afterBeacon: beaconAfterglowActive(),
+            });
             tryBeats(); // Milestone 5: the knock persists `met` too — same cursor check as the talk arm
             return true;
           }
@@ -5150,6 +5262,12 @@ export function registerGame(engine, options = {}) {
     session, world, state, camera, isDarkLocation,
     // M10: Fog Nights thicken the drifting banks (opt-in read so ordinary nights are unchanged).
     fogBoost: () => isFogNightNow(),
+    // M11: every relit Beacon thins the valley fog a little (10% per flame). Count the persisted
+    // beacon bag directly (Beacon #3 lives in Mine F15 and has no overworld zone light row).
+    fogThin: () => {
+      const b = session.state.beacons ?? {};
+      return ((b.homestead === true ? 1 : 0) + (b.woods === true ? 1 : 0) + (b.mine === true ? 1 : 0)) / 3;
+    },
   }), 25);
 
 
@@ -5203,6 +5321,8 @@ export function registerGame(engine, options = {}) {
       isOverlayOpen: () =>
         pauseOverlay?.isOpen() === true ||
         introOverlay?.isOpen() === true ||
+        beaconVisionOverlay?.isOpen() === true ||
+        fieldNotesOverlay?.isOpen() === true ||
         dialogueOverlay?.isOpen() === true ||
         npcShopOverlay?.isOpen() === true ||
         shopOverlay?.isOpen() === true ||
@@ -5242,6 +5362,11 @@ export function registerGame(engine, options = {}) {
   game.readTouchAction = readAction;
   game.cropLightsAt = cropLightsAt;
   game.isFogNightNow = isFogNightNow;
+  game.beaconVisionOverlay = beaconVisionOverlay;
+  game.fieldNotesOverlay = fieldNotesOverlay;
+  game.openFieldNotes = openFieldNotes;
+  game.toggleFieldNotes = toggleFieldNotes;
+  game.beaconAfterglowActive = beaconAfterglowActive;
   game.saves = saves;
   game.settings = settings;
   game.audio = audio;

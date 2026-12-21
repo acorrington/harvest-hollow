@@ -38,11 +38,13 @@ import { buildRunSummary } from '../../../js/progression/hollowProgression.js';
  * @param {object} deps.state the shell's runtime state bag — `epilogueOpen` is mirrored here
  * @param {() => void} [deps.onDriveOut] fired when Drive Out is chosen (game.js: win + auto-save)
  * @param {() => void} [deps.onStay] fired when Stay is chosen (game.js: endless mode)
+ * @param {() => void} [deps.onTakeWatch] M11: fired when the alternative "Take the Watch" ending
+ *   is chosen (game.js: chooseEpilogue('takeWatch') — endless mode with the Long Watch credits)
  * @param {() => void} [deps.onReturnToTitle] fired when Return to Title is chosen (game.js: showTitle)
  * @returns {{ root: HTMLElement, open: () => boolean, close: () => void,
  *            isOpen: () => boolean, destroy: () => void }|null}
  */
-export function createEpilogueOverlay({ engine, session, state, onDriveOut, onStay, onReturnToTitle }) {
+export function createEpilogueOverlay({ engine, session, state, onDriveOut, onStay, onTakeWatch, onReturnToTitle }) {
   // DOM-safe: a real browser has `document.body`; the headless engine test installs a stub
   // document without one, and the overlay must not throw there (the shop overlay's pattern).
   if (typeof document === 'undefined' || !document.body || typeof document.createElement !== 'function') {
@@ -53,6 +55,8 @@ export function createEpilogueOverlay({ engine, session, state, onDriveOut, onSt
   let open_ = false;
   /** @type {'epilogue'|'credits'} which side of the card is showing */
   let phase = 'epilogue';
+  /** @type {'driveOut'|'watch'|'stay'|null} which choice led into the credits phase (M11 review fix) */
+  let lastChoice = null;
 
   // --- DOM -------------------------------------------------------------------------
   const root = document.createElement('div');
@@ -64,20 +68,23 @@ export function createEpilogueOverlay({ engine, session, state, onDriveOut, onSt
     justifyContent: 'center',
     zIndex: '57', // above every other modal card (dialogue is 54)
     userSelect: 'none',
-    pointerEvents: 'none',
+    // M11 review fix: the dimmed backdrop owns pointer input while the card is up (no click-through
+    // to the canvas or DOM underneath).
+    pointerEvents: 'auto',
     background: 'rgba(6,8,6,0.55)',
   });
 
   const card = document.createElement('div');
   Object.assign(card.style, {
-    minWidth: '420px',
-    maxWidth: '600px',
-    padding: '20px 24px',
+    width: 'min(600px, calc(100vw - 24px))',
+    boxSizing: 'border-box',
+    padding: '20px 22px',
     background: 'rgba(14,18,13,0.97)',
     border: '1px solid rgba(240,230,214,0.28)',
     borderRadius: '10px',
     color: '#e8dcc4',
     font: '13px ui-monospace, "Cascadia Mono", Consolas, monospace',
+    pointerEvents: 'auto',
   });
   root.appendChild(card);
 
@@ -106,25 +113,108 @@ export function createEpilogueOverlay({ engine, session, state, onDriveOut, onSt
   });
   card.appendChild(prompt);
 
+  // M11 (Q-188): real buttons (>= 44 CSS px tall) so touch players — who have no D/S/W/T keys —
+  // can make the Highway Exit choice, plus the new alternative "Take the Watch" ending.
+  const actions = document.createElement('div');
+  Object.assign(actions.style, {
+    display: 'flex',
+    flexWrap: 'wrap',
+    gap: '8px',
+    marginTop: '12px',
+  });
+  card.appendChild(actions);
+
+  function renderActions(rows) {
+    actions.textContent = '';
+    for (const row of rows) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = row.label;
+      Object.assign(btn.style, {
+        flex: '1 1 auto',
+        minHeight: '44px',
+        padding: '10px 14px',
+        borderRadius: '8px',
+        border: row.primary ? '1px solid #f0c878' : '1px solid rgba(240,230,214,0.28)',
+        background: row.primary ? '#e8b45a' : 'rgba(240,230,214,0.08)',
+        color: row.primary ? '#20180c' : '#e8dcc4',
+        font: 'bold 12px ui-monospace, "Cascadia Mono", Consolas, monospace',
+        cursor: 'pointer',
+      });
+      btn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        if (!open_) return;
+        row.run();
+      });
+      actions.appendChild(btn);
+    }
+  }
+
   document.body.appendChild(root);
+
+  // --- Choice handlers -------------------------------------------------------------
+  function chooseDriveOut() {
+    lastChoice = 'driveOut';
+    onDriveOut?.();
+    renderCredits(); // the engine stays paused; the credits replace the card in place
+  }
+
+  function chooseTakeWatch() {
+    lastChoice = 'watch';
+    onTakeWatch?.();
+    renderCredits();
+  }
+
+  function chooseStay() {
+    lastChoice = 'stay';
+    onStay?.();
+    close();
+  }
+
+  /**
+   * Dismiss the credits to keep playing. After Take the Watch the progression is already
+   * win+endless (and saved), so just close — calling onStay would overwrite the Long Watch toast
+   * with the generic Stay line (M11 review fix).
+   */
+  function dismissCredits() {
+    if (lastChoice === 'watch') {
+      close();
+      return;
+    }
+    onStay?.();
+    close();
+  }
+
+  function returnToTitle() {
+    onReturnToTitle?.();
+    close();
+  }
 
   // --- Phases ----------------------------------------------------------------------
   function renderEpilogue() {
     phase = 'epilogue';
+    lastChoice = null;
     title.textContent = 'The Highway Exit';
     lines.textContent =
       'The valley fog is gone. The road runs east through the cleared trees,\n' +
       'and Vance is waiting by the engine, one hand on the door.\n\n' +
       'Drive out — the credits roll and the hollow stays behind.\n' +
-      'Stay — the road stays open, and the hollow is yours as long as you like.';
-    prompt.textContent = '[D] Drive Out   ·   [S]/[Esc] Stay in the hollow';
+      'Stay — the road stays open, and the hollow is yours as long as you like.\n' +
+      'Take the watch — Vance drives out; you keep the lantern and the Beacons.';
+    prompt.textContent = '[D] Drive Out   ·   [W] Take the Watch   ·   [S]/[Esc] Stay in the hollow';
+    renderActions([
+      { label: 'Drive Out [D]', primary: true, run: chooseDriveOut },
+      { label: 'Take the Watch [W]', run: chooseTakeWatch },
+      { label: 'Stay in the Hollow [S]', run: chooseStay },
+    ]);
   }
 
   function renderCredits() {
     phase = 'credits';
     // The summary reads the PERSISTED bag only (buildRunSummary's contract): days, gold and the
     // beacon lights the save already knows. `chooseEpilogue('driveOut')` has already landed by the
-    // time this renders, so the title/last line are the drive-out pair.
+    // time this renders, so the title/last line are the drive-out pair. M11: `progression.ending`
+    // is the runtime-only Take-the-Watch marker that swaps in The Long Watch credit lines.
     const summary = buildRunSummary(session.state.progression ?? {}, {
       daysPlayed: Number(session.state.daysPlayed) || 1,
       money: session.state.farmer?.money ?? 0,
@@ -133,6 +223,10 @@ export function createEpilogueOverlay({ engine, session, state, onDriveOut, onSt
     title.textContent = summary.title;
     lines.textContent = `${summary.lines.join('\n')}\n\nThank you for playing Harvest Hollow.`;
     prompt.textContent = '[S]/[Esc] Stay in the hollow   ·   [T] Return to Title';
+    renderActions([
+      { label: 'Stay in the Hollow [S]', primary: true, run: dismissCredits },
+      { label: 'Return to Title [T]', run: returnToTitle },
+    ]);
   }
 
   // --- Key listener ------------------------------------------------------------------
@@ -141,31 +235,34 @@ export function createEpilogueOverlay({ engine, session, state, onDriveOut, onSt
   // and the fold falls through (InputManager.js's first-true break).
   const removeKeyListener = engine.input.addKeyListener((event) => {
     if (!open_) return false;
+    // M11 review fix: preventDefault stops a focused card button from ALSO receiving Enter/Space
+    // as a click (which would double-run a choice).
+    event.preventDefault?.();
     const code = event.code;
     if (phase === 'epilogue') {
       if (code === 'KeyD') {
-        onDriveOut?.();
-        renderCredits(); // the engine stays paused; the credits replace the card in place
+        chooseDriveOut();
+        return true;
+      }
+      if (code === 'KeyW') {
+        chooseTakeWatch(); // M11 alternative ending: the Long Watch credits in place
         return true;
       }
       if (code === 'KeyS' || code === 'Escape' || code === 'Enter' || code === 'Space') {
-        onStay?.();
-        close();
+        chooseStay();
         return true;
       }
       return true; // swallow everything else while the card is up
     }
     // credits phase
     if (code === 'KeyS' || code === 'Escape' || code === 'Enter' || code === 'Space') {
-      onStay?.();
-      close();
+      dismissCredits();
       return true;
     }
     if (code === 'KeyT') {
       // showTitle closes every overlay (this one included) and pauses under 'title'; the close()
       // after it is the idempotent no-op that guarantees the 'epilogue' reason is released.
-      onReturnToTitle?.();
-      close();
+      returnToTitle();
       return true;
     }
     return true;

@@ -306,6 +306,7 @@ check('POOL_PRIORITY is the settled gate order', () => {
     'lockedDoorKnock',
     'firstMeeting',
     'beaconReactions',
+    'afterBeacon', // M11 (Q-188): two-day afterglow pool sits just below near-beacon reactions
     'preCurfewWarning',
     'daytimeChatter',
   ]);
@@ -330,6 +331,13 @@ check('selectDialoguePool: the first gate that passes in priority order wins', (
   // beaconReactions beats preCurfew/daytime once met.
   answer = selectDialoguePool(gideon, { minute: 400, met: true, nearBeacon: true });
   assert.equal(answer.pool, 'beaconReactions');
+  // M11: afterBeacon (two-day relight afterglow) beats preCurfew/daytime but yields to near-beacon.
+  answer = selectDialoguePool(gideon, { minute: 1000, met: true, afterBeacon: true });
+  assert.equal(answer.pool, 'afterBeacon');
+  answer = selectDialoguePool(gideon, { minute: 400, met: true, nearBeacon: true, afterBeacon: true });
+  assert.equal(answer.pool, 'beaconReactions');
+  answer = selectDialoguePool(gideon, { minute: 400, met: false, afterBeacon: true });
+  assert.equal(answer.pool, 'firstMeeting');
   // preCurfewWarning beats daytime chatter in the amber hour.
   answer = selectDialoguePool(gideon, { minute: 1000, met: true, nearBeacon: false });
   assert.equal(answer.pool, 'preCurfewWarning');

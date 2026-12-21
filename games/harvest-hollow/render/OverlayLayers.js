@@ -131,8 +131,8 @@ function createTitleLayer({ world, session, state, uiScale = () => 1, isTouch = 
         : [
             'WASD / arrows  move      Shift  run',
             'Space, E  tool   C  craft   1-6  hotbar   B  forge',
-            'Esc  pause   T  sleep   F5/F6  save & load   F4  boxes',
-            'X  enter the mine        M  farm/mine toggle',
+            'Esc  pause   T  sleep   N  field notes   F5/F6  save & load',
+            'X  enter the mine   M  farm/mine   Tab  road map   F4  boxes',
           ];
 
       const mono = '"Cascadia Mono", Consolas, monospace';

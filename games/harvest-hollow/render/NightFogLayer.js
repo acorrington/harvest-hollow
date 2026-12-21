@@ -111,9 +111,13 @@ function drawFogLobe(ctx, cx, cy, radius, scaleX, scaleY, alpha) {
  * @param {(key: string) => boolean} [deps.isDarkLocation] dark-location predicate (Mine/shafts)
  * @param {() => boolean} [deps.fogBoost] M10 Fog Night read — true multiplies the band/veil/bank
  *   alphas by 1.55 (clamped at 1); omitted/false keeps the pre-M10 density exactly
+ * @param {() => number} [deps.fogThin] M11 Beacon afterglow read — 0..1 fraction of the three
+ *   Beacons lit; each lit flame thins the valley fog by 10% (up to 30% when all three burn)
  * @returns {{ id: string, target: string, order: number, draw: (ctx: CanvasRenderingContext2D, eng: { view: { logicalWidth: number, logicalHeight: number } }) => void }}
  */
-export function createNightFogLayer({ session, world, state, camera, isDarkLocation = () => false, fogBoost = () => false }) {
+export function createNightFogLayer({
+  session, world, state, camera, isDarkLocation = () => false, fogBoost = () => false, fogThin = () => 0,
+}) {
   return {
     id: 'fog',
     target: 'fog',
@@ -126,8 +130,11 @@ export function createNightFogLayer({ session, world, state, camera, isDarkLocat
       const density = fogDensityAt(world.clock);
       if (!(density > 0.01)) return;
       // M10 Fog Night: the banks thicken (and their alpha rises ~55%) when the evening is a fog night.
+      // M11: every relit Beacon thins the fog a little (10% per flame, max 30% at 3/3).
       const boosted = typeof fogBoost === 'function' && fogBoost() === true;
-      const strength = boosted ? 1.55 : 1;
+      const thinRaw = typeof fogThin === 'function' ? Number(fogThin()) : 0;
+      const thin = Number.isFinite(thinRaw) ? Math.max(0, Math.min(1, thinRaw)) : 0;
+      const strength = (boosted ? 1.55 : 1) * (1 - 0.30 * thin);
       const view = eng?.view ?? { logicalWidth: 0, logicalHeight: 0 };
       const W = view.logicalWidth;
       const H = view.logicalHeight;

@@ -3384,6 +3384,40 @@ check('M10 Nightfield: Fog Nights raise the raid to five crawlers with a Homeste
   }
 });
 
+check('M11 Beacon Story: vision and Field Notes overlays are headless-safe null; beaconAfterglowActive covers the 2-day window and clears on title', () => {
+  const canvas = makeCanvas({ parentWidth: 2560, parentHeight: 1440 });
+  const savedGetElementById = doc.getElementById;
+  const savedDocumentElement = doc.documentElement;
+  doc.getElementById = (id) => (id === 'game' ? canvas : null);
+  doc.documentElement = { setAttribute() {}, dataset: {} };
+  try {
+    const game = mainModule.startGame({ canvas });
+    const engine = game.engine;
+    const { session } = game;
+    engine.stop();
+    own(engine);
+    engine.start();
+    keys.down('Enter');
+    keys.up('Enter');
+    drive(engine, 2);
+    // No document.body in this stub -> both DOM overlays are null and never pause a run.
+    assert.equal(game.beaconVisionOverlay, null, 'vision overlay is null headless');
+    assert.equal(game.fieldNotesOverlay, null, 'field notes overlay is null headless');
+    assert.equal(game.openFieldNotes(), false, 'openFieldNotes is a safe no-op headless');
+    // Two-day afterglow window: elapsed -1/0/1/2/3 days.
+    game.state.beaconAfterglow = { day: 5, beaconId: 'homestead' };
+    for (const [days, expected] of [[4, false], [5, true], [6, true], [7, true], [8, false]]) {
+      session.state.daysPlayed = days;
+      assert.equal(game.beaconAfterglowActive(), expected, `afterglow at daysPlayed ${days} (elapsed ${days - 5})`);
+    }
+    game.showTitle();
+    assert.equal(game.state.beaconAfterglow, null, 'returning to title clears the runtime afterglow');
+  } finally {
+    doc.getElementById = savedGetElementById;
+    doc.documentElement = savedDocumentElement;
+  }
+});
+
 check('Q-186 living town: townsfolk stroll their afternoon errand loops instead of standing frozen at their posts', () => {
   const canvas = makeCanvas({ parentWidth: 2560, parentHeight: 1440 });
   const savedGetElementById = doc.getElementById;

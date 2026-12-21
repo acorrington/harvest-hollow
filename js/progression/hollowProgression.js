@@ -267,11 +267,23 @@ export function nextLead({ progression, beacons, daysPlayed = 1 } = {}) {
 export function chooseEpilogue(progression, choice) {
   if (choice === 'driveOut') {
     progression.gameWon = true;
+    // M11 review fix: Drive Out is the default ending — clear any runtime Long Watch marker so a
+    // later summary never inherits it.
+    delete progression.ending;
     return true;
   }
   if (choice === 'stay') {
     progression.gameWon = true;
     progression.endlessMode = true;
+    return true;
+  }
+  // M11 (Q-188): the alternative ending — Vance drives out, the farmer takes the watch. Endless
+  // play continues like Stay, with the runtime-only `ending: 'watch'` marker for the credits card
+  // (not persisted: a reloaded watch save simply reads as Endless — no save-format change).
+  if (choice === 'takeWatch') {
+    progression.gameWon = true;
+    progression.endlessMode = true;
+    progression.ending = 'watch';
     return true;
   }
   return false;
@@ -291,15 +303,20 @@ export function chooseEpilogue(progression, choice) {
  */
 export function buildRunSummary(progression, { daysPlayed = 1, money = 0, beacons = null } = {}) {
   const lit = beacons == null ? 0 : (beacons.homestead ? 1 : 0) + (beacons.woods ? 1 : 0) + (beacons.mine ? 1 : 0);
+  const watch = progression.ending === 'watch';
   return {
-    title: progression.endlessMode === true ? 'Harvest Hollow — Endless' : 'Harvest Hollow — The Drive Out',
+    title: watch
+      ? 'Harvest Hollow — The Long Watch'
+      : progression.endlessMode === true ? 'Harvest Hollow — Endless' : 'Harvest Hollow — The Drive Out',
     lines: [
       `Days in the hollow: ${daysPlayed}`,
       `Gold earned: ${Math.max(0, Math.floor(money))}`,
       `Beacons relit: ${lit} of 3`,
-      progression.endlessMode === true
-        ? 'The road is open. You stayed anyway.'
-        : 'The road is open. Vance drove you out at dawn.',
+      watch
+        ? 'The road is open. Vance drove out at dawn; you kept the watch.'
+        : progression.endlessMode === true
+          ? 'The road is open. You stayed anyway.'
+          : 'The road is open. Vance drove you out at dawn.',
     ],
   };
 }
