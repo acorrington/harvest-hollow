@@ -2,15 +2,20 @@
  * TouchControls.js — the shell's Milestone 6 mobile touch layer (Gate-1 consult, thread
  * a5402760, Q1/Q4/Q7): a left-thumb 8-way joystick that rests visibly in the lower-left corner
  * and floats under the thumb anywhere on the left 45% of the screen when touched, a right
- * 3-button cluster
- * (Tool/Sword with tap + hold-charge, Interact, Lantern with tap-toggle / long-press oil
- * quick-use and a live fuel ring), a top-right Pause/Save/Craft/Mute row, and a bottom-centre
- * tappable hotbar strip that replaces the canvas hotbar row in touch mode.
+ * 2-button cluster (Q-180: one smart context action primary + Lantern with tap-toggle /
+ * long-press oil quick-use and a live fuel ring), a compact MAP / Pause top row, and a
+ * bottom-centre tappable hotbar strip that replaces the canvas hotbar row in touch mode.
  *
  * Architecture rules baked in from the consult:
  *
- *   - The top-right row is MAP / Pause / Save / Craft (Milestone 9: MAP opens the road map; mute
- *     lives in the pause menu's Mute row, keeping the 2x2 footprint on narrow portrait screens).
+ *   - The top-right row is MAP / Pause (Q-180: SAVE and CRAFT were duplicates of the pause menu's
+ *     own 'Save & Load' and 'Craft Torch' rows, so the row shrank to a single 44px strip in
+ *     portrait and stops eating the top-right corner of the field).
+ *   - The right cluster's single primary button (Q-180) follows the pure `contextAction` read:
+ *     `interact` kinds (TALK / READ / INSPECT / HARVEST) call the shell helper once on
+ *     pointer-down; `tool` kinds (TILL / WATER / SOW / MINE / CHOP / SWING / USE) press and
+ *     release the virtual Space code through touchInput so hold-to-charge still works. Space
+ *     ownership is latched to the pressing pointer, never re-read from the live context on release.
  *   - Every button reports into the {@link touchInput} state machine as a REAL virtual key code
  *     (joystick -> KeyW/A/S/D + ShiftLeft, Tool -> Space), so the engine's action names, the
  *     shell's CODE_TO_ACTION rebinds and the merged input view all work unchanged. Nothing here
@@ -64,6 +69,9 @@ export const TOUCH_LANTERN_HOLD_MS = 450;
  *   (slots dim while true; the shell helper still guards the call). Omitted hides the strip.
  * @param {() => { fuel: number, isOn: boolean, oil: number }} [options.readLantern] The lantern
  *   read for the fuel ring. Omitted hides the ring.
+ * @param {() => { kind: 'interact'|'tool', label: string }} [options.readAction] Q-180: the smart
+ *   primary button's current action (the pure `contextAction` read). Omitted -> a plain USE tool
+ *   button riding virtual Space.
  * @returns {{
  *   root: HTMLElement,
  *   show: () => void,
@@ -76,7 +84,7 @@ export const TOUCH_LANTERN_HOLD_MS = 450;
  *   destroy: () => void,
  * }|null}
  */
-export function createTouchControls({ touchInput, actions = {}, readHotbar, readLantern }) {
+export function createTouchControls({ touchInput, actions = {}, readHotbar, readLantern, readAction }) {
   if (typeof document === 'undefined' || !document.body || typeof document.createElement !== 'function') {
     return null;
   }
@@ -121,7 +129,13 @@ export function createTouchControls({ touchInput, actions = {}, readHotbar, read
 .hh-tc-btn { width: 56px; height: 56px; border-radius: 50%; border: 1px solid rgba(240,230,214,0.30);
   background: rgba(14,18,13,0.80); color: #e8dcc4; font: bold 11px ui-monospace, monospace;
   cursor: pointer; padding: 0; }
-.hh-tc-btn.hh-tc-tool { width: 64px; height: 64px; }
+/* Q-180: one large context primary (78px) under the 68px lantern ring — two controls where the
+   old strip stacked three (ring + USE + TOOL). The data-kind attribute styles the two
+   semantics: interact (warm amber, one-shot tap) vs tool (bone, press/hold-charge). */
+.hh-tc-btn.hh-tc-primary { width: 78px; height: 78px; font-size: 12px; letter-spacing: 0.4px;
+  border-width: 2px; color: #f4ead8; }
+.hh-tc-btn.hh-tc-primary[data-kind="interact"] { border-color: #f0c878; background: rgba(64,48,22,0.90); }
+.hh-tc-btn.hh-tc-primary[data-kind="tool"] { border-color: rgba(240,230,214,0.42); }
 .hh-tc-ring { width: 68px; height: 68px; border-radius: 50%; display: flex;
   align-items: center; justify-content: center; }
 .hh-tc-ring .hh-tc-btn { width: 52px; height: 52px; }
@@ -199,15 +213,13 @@ export function createTouchControls({ touchInput, actions = {}, readHotbar, read
     return button;
   }
 
-  // Milestone 9: the top row's MUTE seat goes to MAP (the road map overlay) — mute stays one tap
-  // away in the pause menu's Mute row, and the row keeps its four-button 2x2 footprint on narrow
-  // portrait screens.
+  // Milestone 9 moved MUTE to the pause menu; Q-180 drops SAVE and CRAFT from the strip too because
+  // the SAME pause menu already carries 'Save & Load' and 'Craft Torch' rows. The top row is now a
+  // two-button strip (MAP / II = pause) — one 44px row in portrait, half the old 2x2 block.
   makeTopButton('MAP', () => actions.map?.());
-  const pauseButton = makeTopButton('II', () => actions.pause?.());
-  const saveButton = makeTopButton('SAVE', () => actions.save?.());
-  const craftButton = makeTopButton('CRAFT', () => actions.craft?.());
+  makeTopButton('II', () => actions.pause?.());
 
-  /** Right cluster, top to bottom: Lantern (ring), Interact, Tool. */
+  /** Right cluster, top to bottom: Lantern (ring), the one smart context action primary (Q-180). */
   const cluster = document.createElement('div');
   cluster.className = 'hh-tc-cluster';
   root.appendChild(cluster);
@@ -221,17 +233,12 @@ export function createTouchControls({ touchInput, actions = {}, readHotbar, read
   lanternButton.textContent = 'LAMP';
   lanternRing.appendChild(lanternButton);
 
-  const interactButton = document.createElement('button');
-  interactButton.className = 'hh-tc-btn hh-tc-ctl';
-  interactButton.type = 'button';
-  interactButton.textContent = 'USE';
-  cluster.appendChild(interactButton);
-
-  const toolButton = document.createElement('button');
-  toolButton.className = 'hh-tc-btn hh-tc-tool hh-tc-ctl';
-  toolButton.type = 'button';
-  toolButton.textContent = 'TOOL';
-  cluster.appendChild(toolButton);
+  const primaryButton = document.createElement('button');
+  primaryButton.className = 'hh-tc-btn hh-tc-primary hh-tc-ctl';
+  primaryButton.type = 'button';
+  primaryButton.dataset.kind = 'tool';
+  primaryButton.textContent = 'USE';
+  cluster.appendChild(primaryButton);
 
   /** Bottom-centre hotbar strip — hidden entirely when `readHotbar` is omitted. */
   const hotbar = document.createElement('div');
@@ -282,45 +289,70 @@ export function createTouchControls({ touchInput, actions = {}, readHotbar, read
     lanternHoldFired = false;
   });
 
-  // --- Interact: an immediate tap, straight to the shell helper ---------------------------------
-  interactButton.addEventListener('pointerdown', (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    interactButton.classList.add('hh-tc-pressed');
-    actions.interact?.();
-  });
-  const interactRelease = (event) => {
-    event?.preventDefault?.();
-    interactButton.classList.remove('hh-tc-pressed');
-  };
-  interactButton.addEventListener('pointerup', interactRelease);
-  interactButton.addEventListener('pointercancel', interactRelease);
+  // --- Q-180 primary smart action: one thumb button, verb follows the facing read ----------------
+  // `interact` kinds fire the shell's Secondary Interact helper once on pointer-down (talk / read
+  // / inspect / harvest — all one-shot). `tool` kinds press and release virtual Space through the
+  // state machine: hold-charge rides the SAME held state the keyboard's UseTool gives — the work
+  // system polls `isKeyDown('UseTool')` through the merged view, so a held finger charges and a
+  // tap swings. The Space ownership is latched to the pressing pointer at pointer-down (review
+  // blocker 1): even if the synced context flips to a prompt mid-hold, pointer-up releases the
+  // exact virtual key this pointer pressed — Space can never stick down.
+  /** @type {number|null} The pointer holding the primary button, if any. */
+  let primaryPointerId = null;
+  /** True when the pointer that owns the primary pressed virtual Space (tool mode at press). */
+  let primarySpaceHeld = false;
+  /** The last synced context signature; unchanged reads skip every DOM touch. */
+  let primarySignature = '';
 
-  // --- Tool: press/release the virtual Space code through the state machine ----------------------
-  // Hold-charge rides the SAME held state the keyboard's UseTool gives — the work system polls
-  // `isKeyDown('UseTool')` through the merged view, so a held finger charges and a tap swings.
-  /** @type {number|null} The pointer holding the tool button. */
-  let toolPointerId = null;
-
-  toolButton.addEventListener('pointerdown', (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    if (toolPointerId !== null) return; // one thumb per button; a stray second finger is ignored
-    toolPointerId = event.pointerId;
-    toolButton.setPointerCapture?.(event.pointerId);
-    toolButton.classList.add('hh-tc-pressed');
-    touchInput.press('Space');
-  });
-  function toolRelease(event) {
-    if (toolPointerId === null || (event && event.pointerId !== toolPointerId)) return;
-    toolPointerId = null;
-    toolButton.classList.remove('hh-tc-pressed');
-    touchInput.release('Space');
+  function currentAction() {
+    if (typeof readAction === 'function') {
+      const a = readAction();
+      if (a != null && (a.kind === 'interact' || a.kind === 'tool')
+        && typeof a.label === 'string' && a.label.length > 0) {
+        return { kind: a.kind, label: a.label };
+      }
+    }
+    return { kind: 'tool', label: 'USE' };
   }
-  toolButton.addEventListener('pointerup', toolRelease);
-  toolButton.addEventListener('pointercancel', toolRelease);
+
+  primaryButton.addEventListener('pointerdown', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (primaryPointerId !== null) return; // one thumb per button; a stray second finger is ignored
+    const action = currentAction();
+    primaryPointerId = event.pointerId;
+    primaryButton.setPointerCapture?.(event.pointerId);
+    primaryButton.classList.add('hh-tc-pressed');
+    if (action.kind === 'interact') {
+      primarySpaceHeld = false;
+      actions.interact?.();
+    } else {
+      primarySpaceHeld = true;
+      touchInput.press('Space');
+    }
+  });
+  function primaryRelease(event) {
+    if (primaryPointerId === null || (event && event.pointerId !== primaryPointerId)) return;
+    primaryPointerId = null;
+    primaryButton.classList.remove('hh-tc-pressed');
+    if (primarySpaceHeld) {
+      primarySpaceHeld = false;
+      touchInput.release('Space');
+    }
+  }
+  primaryButton.addEventListener('pointerup', primaryRelease);
+  primaryButton.addEventListener('pointercancel', primaryRelease);
   // A capture loss (browser gesture takeover) must never leave the code held.
-  toolButton.addEventListener('lostpointercapture', toolRelease);
+  primaryButton.addEventListener('lostpointercapture', primaryRelease);
+
+  function syncAction() {
+    const action = currentAction();
+    const signature = `${action.kind}|${action.label}`;
+    if (signature === primarySignature) return;
+    primarySignature = signature;
+    primaryButton.textContent = action.label;
+    primaryButton.dataset.kind = action.kind;
+  }
 
   // --- Joystick: docked at rest, floating at the thumb while held, per-pointer capture -----------
   /** Returns the base to its docked corner and recentres the knob (no pointer owns it). */
@@ -545,6 +577,7 @@ export function createTouchControls({ touchInput, actions = {}, readHotbar, read
   function show() {
     visible = true;
     root.style.display = 'block';
+    syncAction();
   }
 
   function hide() {
@@ -562,10 +595,10 @@ export function createTouchControls({ touchInput, actions = {}, readHotbar, read
     touchInput.clearAll();
     stickPointerId = null;
     dockStick();
-    toolPointerId = null;
-    toolButton.classList.remove('hh-tc-pressed');
+    primaryPointerId = null;
+    primarySpaceHeld = false;
+    primaryButton.classList.remove('hh-tc-pressed');
     lanternButton.classList.remove('hh-tc-pressed');
-    interactButton.classList.remove('hh-tc-pressed');
     clearLanternHold();
     lanternHoldFired = false;
     // A pinch must not survive a focus loss: its fingers will never report the lift that ends it.
@@ -607,6 +640,7 @@ export function createTouchControls({ touchInput, actions = {}, readHotbar, read
     touchInput.step();
     syncHotbar();
     syncLantern();
+    syncAction();
   }
 
   function destroy() {

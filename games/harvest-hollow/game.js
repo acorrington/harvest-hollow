@@ -164,6 +164,10 @@ import { createTouchInputState } from './touch/touchInput.js';
 import { createTouchMode } from './touch/touchMode.js';
 import { createTouchControls } from './touch/TouchControls.js';
 import { createPauseOverlay } from './touch/PauseOverlay.js';
+// Q-180: the pure smart-action read behind the touch strip's single context primary button.
+import { contextAction } from './touch/contextAction.js';
+// Q-179: the pure guard for the hide/pagehide auto-save flush (mobile session resilience).
+import { shouldFlushAutoSave } from './world/autosaveGuard.js';
 
 // The Mine lobby's landing tile: the open tile under the entrance's U ladder, facing DOWN toward
 // the hall. Both warp legs use it — `KeyM` walking in and `tryInteract`'s entrance branch — so a
@@ -727,7 +731,10 @@ export function registerGame(engine, options = {}) {
       state.fallenTreeInspected = false;
       state.epilogueOpen = false;
       state.f15GuardiansDown = 0;
-      // Q-176: a loaded run never replays the fresh-run story intro.
+      // Q-176/Q-179: a loaded run never replays the fresh-run story intro, and an intro card left
+      // open (if a load lands under it) closes with its 'intro' hold, returning title-path state.
+      introOverlay?.close();
+      introReturn = 'title';
       state.introSeen = true;
       // Milestone 5: the zone topology rebuilds IN PLACE off the RESTORED beacon bag — the
       // relight/unlight/highway flips are all idempotent (Q-7), so a load lands a world identical
@@ -1113,8 +1120,10 @@ export function registerGame(engine, options = {}) {
     // an open card would swallow the title's keys. Its own `close()` is the idempotent no-op if
     // the card was never up.
     epilogueOverlay?.close();
-    // Q-176: the story intro closes too (idempotent), releasing its `'intro'` pause reason.
+    // Q-176/Q-179: the story intro closes too (idempotent), releasing its `'intro'` pause reason,
+    // and the next card that opens is a fresh-run title card again.
     introOverlay?.close();
+    introReturn = 'title';
     // Milestone 6: the DOM pause menu closes like the rest — its `close()` is the
     // idempotent no-op if it was never up — and the touch strip hides with the card:
     // it owns the play screen, and the title owns this one.
@@ -1190,6 +1199,53 @@ export function registerGame(engine, options = {}) {
       return false;
     }
   };
+
+  // -------------------------------------------------------------------------
+  // Q-179: mobile session resilience — flush the live run into the same 'auto' slot the sleep
+  // auto-save writes when the tab is hidden or torn down (app switch, screen lock, swipe-away), so
+  // a phone player does not lose an unsaved day. The pure guard (`shouldFlushAutoSave`) refuses
+  // off the live play screen, during fades/sleep/the epilogue, on a downed or past-pass-out clock,
+  // and on an un-established fresh run (so a mistaken New Game cannot clobber a multi-day save).
+  // visibilitychange(hidden) is usually followed by pagehide on mobile — the latch keeps that pair
+  // to one synchronous localStorage write; a failed write at teardown is swallowed (never a toast).
+  // -------------------------------------------------------------------------
+  function flushAutoSave() {
+    const allowed = shouldFlushAutoSave({
+      screen: state.screen,
+      sleeping: state.sleeping,
+      fadeTarget: state.fadeTarget,
+      epilogueOpen: state.epilogueOpen,
+      progression: session.state.progression,
+      daysPlayed: session.state.daysPlayed,
+      health: player.health,
+      clock: world.clock,
+      dayEndMinute: DAY_END_MINUTE,
+    });
+    if (!allowed) return false;
+    try {
+      session.dispatch({ type: 'SAVE_GAME', slot: 'auto' });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  let flushedWhileHidden = false;
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden === true) {
+        if (!flushedWhileHidden && flushAutoSave()) flushedWhileHidden = true;
+      } else {
+        flushedWhileHidden = false;
+      }
+    });
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('pagehide', () => {
+      if (!flushedWhileHidden && flushAutoSave()) flushedWhileHidden = true;
+    });
+    // A bfcache restore can fire pageshow without a visibilitychange; re-arm the latch.
+    window.addEventListener('pageshow', () => { flushedWhileHidden = false; });
+  }
 
   engine.input.addKeyListener((event) => {
     if (state.screen !== 'title') return false;
@@ -1332,9 +1388,24 @@ export function registerGame(engine, options = {}) {
   // and Vance at the crash site) before starting play; closing it returns to the title screen
   // state and runs the normal startPlaying() path. Headless runs have no document.body, so the
   // factory answers null and beginNewRun falls straight through to startPlaying (no test drift).
+  //
+  // Q-179: `introReturn` picks the closing path — 'title' for the fresh-run card above, 'playing'
+  // for the pause menu's Replay intro row (straight back to the live run, no title/start toast).
+  // Always reset to 'title' after use, on showTitle and on a load; `close()` never calls onDone.
+  let introReturn = 'title';
   const introOverlay = createIntroOverlay({
     engine,
     onDone: () => {
+      const back = introReturn;
+      introReturn = 'title';
+      if (back === 'playing') {
+        // Replay path: IntroOverlay.finish() already resumed its 'intro' pause hold and the world
+        // was never rolled back — just restore the play screen and the strip.
+        if (state.screen === 'intro') state.screen = 'playing';
+        if (touchMode.isTouch) touchControls?.show();
+        state.swallowUsePress = true;
+        return;
+      }
       if (state.screen === 'intro') state.screen = 'title';
       startPlaying();
     },
@@ -1350,10 +1421,29 @@ export function registerGame(engine, options = {}) {
     if (introOverlay != null && state.introSeen !== true && freshRun) {
       state.introSeen = true;
       state.screen = 'intro';
+      introReturn = 'title';
       introOverlay.open();
       return true;
     }
     return startPlaying();
+  }
+
+  /**
+   * Q-179: the pause menu's "Replay intro" row — replays the Q-176 storybook over the live run
+   * without rolling anything back. Order matters: `introOverlay.open()` acquires the 'intro' pause
+   * hold FIRST, then `pauseOverlay.close()` releases 'menu', so the engine stays continuously
+   * paused and never ticks a frame between the two cards. The strip hides under the storybook and
+   * comes back in the intro's onDone. Answers whether the card opened.
+   */
+  function replayIntro() {
+    if (introOverlay == null || state.screen !== 'playing') return false;
+    if (state.sleeping || state.fadeTarget !== 0) return false;
+    introReturn = 'playing';
+    state.screen = 'intro';
+    introOverlay.open();
+    pauseOverlay?.close();
+    touchControls?.hide();
+    return true;
   }
 
   // -------------------------------------------------------------------------
@@ -1523,6 +1613,44 @@ export function registerGame(engine, options = {}) {
     };
   };
 
+  /**
+   * Q-180: the smart primary's facing read — the pure `contextAction` fed the same facing tile
+   * the canvas prompt and `tryHarvest` use. `state.promptText` comes from the tick's HUD scan; a
+   * ready crop is only checked on the farm world (tryHarvest's own read, optional-chained because
+   * most tiles hold no terrain feature and `getTerrainFeatureAt` can answer null, a Tree or Grass);
+   * the tool id is only set when the selected slot actually holds that gear (the fresh-run empty
+   * hand stays plain USE); `combat` is a live monster within 2 tiles, which only matters while the
+   * sword is in hand (see contextAction). Cheap and called once per tick by the strip's sync.
+   */
+  const readAction = () => {
+    const loc = session.activeLocation ?? world;
+    let readyToHarvest = false;
+    if (loc === world && typeof world.getTerrainFeatureAt === 'function') {
+      const facing = player.getToolLocation(null, true);
+      // Math.floor (not trunc): a facing pixel off the left/top edge must land on tile -1, not 0.
+      const tx = Math.floor(facing.x / world.tileSize);
+      const ty = Math.floor(facing.y / world.tileSize);
+      const feature = world.getTerrainFeatureAt(tx, ty);
+      readyToHarvest = feature?.readyForHarvest?.() === true;
+    }
+    const index = player.currentToolIndex;
+    const handSlot = player.items?.items?.[index] ?? null;
+    let toolId = null;
+    if (handSlot != null && index >= 0 && index < TOOL_ORDER.length) {
+      const isTool = handSlot instanceof Tool; // audit-ignore-instanceof: host-side context read on the ported Tool class — mirrors readHotbar's chip dispatch
+      // Slots 0/1/3/4/5 hold Tool objects; slot 2 holds a seed stack (an Item used through Space).
+      // Only an actual seed stack paints SOW — a torch or drop parked in slot 2 stays plain USE.
+      if (index === 2) {
+        if (!isTool && /\bseeds\b/i.test(String(handSlot.name ?? ''))) toolId = 'seeds';
+      } else if (isTool) {
+        toolId = TOOL_ORDER[index];
+      }
+    }
+    const nearest = nearestLiveMonster(loc);
+    const combat = nearest != null && nearest.tiles <= 2;
+    return contextAction({ promptText: state.promptText, readyToHarvest, toolId, combat });
+  };
+
   // The strip is created BEFORE the mode detector on purpose: `applyTouchMode` — the boot
   // application below AND every transition callback — reaches `touchControls`, so the strip
   // must exist when the detector runs. (The detector itself never calls back at construction:
@@ -1567,6 +1695,7 @@ export function registerGame(engine, options = {}) {
     },
     readHotbar,
     readLantern,
+    readAction,
   });
 
   /**
@@ -1612,6 +1741,7 @@ export function registerGame(engine, options = {}) {
     onSaveLoad: () => openSaveLoad(),
     onCraftTorch: () => craftTorch(),
     onMuteToggle: () => toggleMute(),
+    onReplayIntro: () => replayIntro(),
     onTitle: () => showTitle(),
     settings,
   });
@@ -4919,6 +5049,8 @@ export function registerGame(engine, options = {}) {
   game.epilogueOverlay = epilogueOverlay;
   game.introOverlay = introOverlay;
   game.beginNewRun = beginNewRun;
+  game.replayIntro = replayIntro;
+  game.flushAutoSave = flushAutoSave;
   game.saves = saves;
   game.settings = settings;
   game.audio = audio;

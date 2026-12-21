@@ -222,7 +222,6 @@ export function createAudioManager({ backend = null, onUnknownCue = null } = {})
     unlock() {
       if (manager.unlocked) return;
       manager.unlocked = true;
-      detachGestureListeners();
 
       const Ctor = audioContextConstructor();
       const made = backend ?? (Ctor ? new Ctor() : null);
@@ -235,7 +234,28 @@ export function createAudioManager({ backend = null, onUnknownCue = null } = {})
       master.gain.value = manager._masterGain();
       master.connect(ctx.destination);
       noise = makeNoiseBuffer(ctx);
-      if (ctx.state === 'suspended' && typeof ctx.resume === 'function') ctx.resume();
+      manager.resume();
+    },
+
+    /**
+     * Q-179: resume a context the OS parked when the tab went to the background, the screen locked
+     * or the app was switched. Mobile browsers move the context to `suspended` (and iOS Safari to
+     * `interrupted`); callers re-try on every gesture, focus and visibility return. Safe any number
+     * of times; answers true only when a resume was actually requested. The returned promise (some
+     * engines reject when called outside a gesture) is swallowed so a failed resume is never an
+     * unhandled rejection.
+     * @returns {boolean}
+     */
+    resume() {
+      if (!ctx || typeof ctx.resume !== 'function') return false;
+      if (ctx.state !== 'suspended' && ctx.state !== 'interrupted') return false;
+      try {
+        const pending = ctx.resume();
+        if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+        return true;
+      } catch {
+        return false;
+      }
     },
 
     /**
@@ -618,9 +638,13 @@ export function createAudioManager({ backend = null, onUnknownCue = null } = {})
     },
   };
 
-  // The iOS/capturing fallback (Q2): capture-phase window listeners installed at construction, so a
-  // first gesture unlocks audio even if the game's own listeners swallow it. They detach after the
-  // first unlock. Browser-only — the Node tests never see them.
+  // Q-179: one lifetime capture listener set serves BOTH the first-gesture unlock (Q2 — capture
+  // runs before any game listener, so a swallowed event still reaches it) and the resume-after-
+  // background hook: every key / pointer / touch unlocks the first time, then resumes a suspended
+  // (or iOS `interrupted`) context. Window focus and document visibilitychange also try to resume
+  // when the tab comes back (the promise rejection is swallowed inside `resume()`). Browser-only,
+  // each DOM probe guarded separately so a Node test stub with only one global stays safe;
+  // dispose() tears the whole set down.
   let gestureCleanup = null;
   function detachGestureListeners() {
     if (gestureCleanup) {
@@ -628,13 +652,35 @@ export function createAudioManager({ backend = null, onUnknownCue = null } = {})
       gestureCleanup = null;
     }
   }
-  if (typeof globalThis !== 'undefined' && globalThis.window && typeof globalThis.window.addEventListener === 'function') {
-    const onGesture = () => manager.unlock();
-    globalThis.window.addEventListener('keydown', onGesture, true);
-    globalThis.window.addEventListener('pointerdown', onGesture, true);
+  {
+    const win = typeof globalThis !== 'undefined' && globalThis.window
+      && typeof globalThis.window.addEventListener === 'function' ? globalThis.window : null;
+    const doc = typeof globalThis !== 'undefined' && globalThis.document
+      && typeof globalThis.document.addEventListener === 'function' ? globalThis.document : null;
+    const onGesture = () => {
+      if (manager.unlocked) manager.resume();
+      else manager.unlock();
+    };
+    const onVisible = () => {
+      const d = typeof globalThis !== 'undefined' ? globalThis.document : null;
+      if (d && d.hidden === true) return;
+      manager.resume();
+    };
+    if (win) {
+      win.addEventListener('keydown', onGesture, true);
+      win.addEventListener('pointerdown', onGesture, true);
+      win.addEventListener('touchstart', onGesture, { capture: true, passive: true });
+      win.addEventListener('focus', onVisible);
+    }
+    if (doc) doc.addEventListener('visibilitychange', onVisible);
     gestureCleanup = () => {
-      globalThis.window.removeEventListener('keydown', onGesture, true);
-      globalThis.window.removeEventListener('pointerdown', onGesture, true);
+      if (win) {
+        win.removeEventListener('keydown', onGesture, true);
+        win.removeEventListener('pointerdown', onGesture, true);
+        win.removeEventListener('touchstart', onGesture, true);
+        win.removeEventListener('focus', onVisible);
+      }
+      if (doc) doc.removeEventListener('visibilitychange', onVisible);
     };
   }
 

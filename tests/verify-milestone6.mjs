@@ -68,6 +68,8 @@ import { loadSpriteAtlases, resolveSpriteSheet, drawSpriteFrame } from '../games
 import { createTouchMode, TOUCH_REVERT_COOLDOWN_MS, GAMEPLAY_ESCAPE_CODES } from '../games/harvest-hollow/touch/touchMode.js';
 import { createTouchControls, TOUCH_STICK_RADIUS, TOUCH_LANTERN_HOLD_MS } from '../games/harvest-hollow/touch/TouchControls.js';
 import { createPauseOverlay } from '../games/harvest-hollow/touch/PauseOverlay.js';
+import { contextAction, promptVerb } from '../games/harvest-hollow/touch/contextAction.js';
+import { shouldFlushAutoSave } from '../games/harvest-hollow/world/autosaveGuard.js';
 import {
   createTouchInputState,
   TOUCH_STICK_DEADZONE,
@@ -1136,6 +1138,7 @@ function makeFakeElement(tag) {
     children: [],
     parentNode: null,
     style: {},
+    dataset: {},
     textContent: '',
     className: '',
     id: '',
@@ -1229,13 +1232,18 @@ check('Section 4: the joystick rests visibly docked, floats under the thumb, and
     assert.equal(root.style.display, 'block');
     // The strip's top edge is reported to the shell's HUD so the canvas hint line can lift clear
     // of the DOM hotbar strip; hidden strips answer null.
-    // Milestone 9: the top-right row is MAP / II / SAVE / CRAFT — the same 2x2 four-button
-    // footprint (MAP took MUTE's seat; mute lives in the pause menu).
+    // Q-180: the top-right row shrank to MAP / II — SAVE and CRAFT duplicated the pause menu's own
+    // 'Save & Load' and 'Craft Torch' rows, so the portrait top block is one 44px strip now.
     assert.deepEqual(
       root.children[2].children.map((b) => b.textContent),
-      ['MAP', 'II', 'SAVE', 'CRAFT'],
-      'the top row is MAP / II / SAVE / CRAFT',
+      ['MAP', 'II'],
+      'the top row is MAP / II',
     );
+    // Q-180: the right cluster is the lantern ring + ONE smart primary button (no separate USE/TOOL).
+    const cluster = root.children[3];
+    assert.equal(cluster.children.length, 2, 'cluster = lantern ring + primary');
+    assert.equal(cluster.children[1].textContent, 'USE', 'primary defaults to USE without readAction');
+    assert.equal(cluster.children[1].dataset.kind, 'tool');
     const hotbar = root.children[4];
     hotbar.getBoundingClientRect = () => ({ left: 30, top: 700, right: 362, bottom: 744, width: 332, height: 44 });
     assert.equal(controls.stripTop(), 700, 'stripTop reports the hotbar strip top while visible');
@@ -1271,6 +1279,253 @@ check('Section 4: the joystick rests visibly docked, floats under the thumb, and
     assert.equal(controls.stripTop(), null, 'stripTop answers null once the strip is hidden');
     controls.destroy();
     assert.equal(fakeDocument.body.children.length, 0, 'destroy() removes the strip');
+  } finally {
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+  }
+});
+
+check('Q-180 smart action: prompt verbs, harvest, tool verbs, and the sword-only combat rule', () => {
+  // The shell's intro onDone branches on touchMode.isTouch — pin that it is a boolean property/getter
+  // (never a method, which would be truthy on desktop too).
+  assert.equal(typeof createTouchMode({}).isTouch, 'boolean', 'touchMode.isTouch is a boolean, not a method');
+  assert.equal(createTouchMode({}).isTouch, false);
+  assert.equal(promptVerb(''), null);
+  assert.equal(promptVerb('USE: Talk to Vance'), 'talk');
+  assert.equal(promptVerb('[E] Read the notice board'), 'read');
+  assert.equal(promptVerb('USE: Inspect the fallen tree'), 'inspect');
+  assert.equal(promptVerb('USE: Open the gate'), 'other');
+  assert.deepEqual(contextAction(), { kind: 'tool', label: 'USE' });
+  assert.deepEqual(contextAction({ promptText: 'USE: Talk to Vance', toolId: 'hoe' }), { kind: 'interact', label: 'TALK' });
+  assert.deepEqual(contextAction({ promptText: 'USE: Read the notice board' }), { kind: 'interact', label: 'READ' });
+  assert.deepEqual(contextAction({ promptText: 'USE: Inspect the fallen tree' }), { kind: 'interact', label: 'INSPECT' });
+  assert.deepEqual(contextAction({ readyToHarvest: true, toolId: 'hoe' }), { kind: 'interact', label: 'HARVEST' });
+  const labels = { hoe: 'TILL', can: 'WATER', seeds: 'SOW', pickaxe: 'MINE', axe: 'CHOP', sword: 'SWING' };
+  for (const [toolId, label] of Object.entries(labels)) {
+    assert.deepEqual(contextAction({ toolId }), { kind: 'tool', label }, `${toolId} -> ${label}`);
+  }
+  assert.deepEqual(contextAction({ toolId: 'unknown' }), { kind: 'tool', label: 'USE' });
+  // Combat rule (review blocker 2): only the sword in hand steals a conversational prompt or the
+  // harvest context; a tool/empty hand keeps its prompt, and an unknown/escape prompt is never
+  // stolen so the player can always flee through it.
+  assert.deepEqual(
+    contextAction({ promptText: 'USE: Talk to Vance', toolId: 'hoe', combat: true }),
+    { kind: 'interact', label: 'TALK' },
+    'a hoe never overrides talk in combat',
+  );
+  assert.deepEqual(contextAction({ promptText: 'USE: Talk to Vance', toolId: 'sword', combat: true }), { kind: 'tool', label: 'SWING' });
+  assert.deepEqual(
+    contextAction({ promptText: 'USE: Open the gate', toolId: 'sword', combat: true }),
+    { kind: 'interact', label: 'USE' },
+    'an unknown/escape prompt is never stolen by the combat swing',
+  );
+  assert.deepEqual(contextAction({ readyToHarvest: true, toolId: 'sword', combat: true }), { kind: 'tool', label: 'SWING' });
+  assert.deepEqual(contextAction({ readyToHarvest: true, toolId: 'hoe', combat: true }), { kind: 'interact', label: 'HARVEST' });
+});
+
+check('Q-180 TouchControls primary: label syncs, interact is one-shot, tool holds Space and releases after a mid-hold flip', () => {
+  const fakeDocument = {
+    body: makeFakeElement('body'),
+    head: makeFakeElement('head'),
+    hidden: false,
+    createElement: (tag) => makeFakeElement(tag),
+    getElementById: () => null,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const previousDocument = globalThis.document;
+  globalThis.document = fakeDocument;
+  try {
+    let action = { kind: 'interact', label: 'TALK' };
+    let interacts = 0;
+    const touchInput = createTouchInputState({ codesFor: touchCodesFor });
+    const controls = createTouchControls({
+      touchInput,
+      readAction: () => action,
+      actions: { interact: () => { interacts++; } },
+    });
+    const root = fakeDocument.body.children[0];
+    const primary = root.children[3].children[1];
+    controls.show();
+    assert.equal(primary.textContent, 'TALK');
+    assert.equal(primary.dataset.kind, 'interact');
+    // Interact press: one shot on pointer-down, no virtual Space press, pointer-up is quiet.
+    primary.dispatch('pointerdown', { pointerId: 3, preventDefault() {}, stopPropagation() {} });
+    assert.equal(interacts, 1, 'interact fires exactly once on pointer-down');
+    assert.equal(primary.classList.contains('hh-tc-pressed'), true);
+    touchInput.step();
+    assert.equal(touchInput.isKeyDown('UseTool'), false, 'interact press never presses Space');
+    primary.dispatch('pointerup', { pointerId: 3 });
+    assert.equal(primary.classList.contains('hh-tc-pressed'), false);
+    // Tool press: Space lands, step syncs the new label, and a mid-hold flip to interact still
+    // releases the Space this pointer pressed (review blocker 1).
+    action = { kind: 'tool', label: 'SWING' };
+    controls.step();
+    assert.equal(primary.textContent, 'SWING');
+    assert.equal(primary.dataset.kind, 'tool');
+    primary.dispatch('pointerdown', { pointerId: 4, preventDefault() {}, stopPropagation() {} });
+    touchInput.step();
+    assert.equal(touchInput.isKeyDown('UseTool'), true, 'tool press holds virtual Space');
+    action = { kind: 'interact', label: 'INSPECT' };
+    controls.step();
+    assert.equal(primary.textContent, 'INSPECT', 'label follows the facing read while held');
+    primary.dispatch('pointerup', { pointerId: 4 });
+    touchInput.step();
+    assert.equal(touchInput.isKeyDown('UseTool'), false, 'Space is released even after a mid-hold flip');
+    assert.equal(interacts, 1, 'a tool pointer-up never fires an interact');
+    // suspend() while a tool pointer is held drops the held Space too.
+    action = { kind: 'tool', label: 'TILL' };
+    controls.step();
+    primary.dispatch('pointerdown', { pointerId: 5, preventDefault() {}, stopPropagation() {} });
+    touchInput.step();
+    assert.equal(touchInput.isKeyDown('UseTool'), true);
+    controls.suspend();
+    touchInput.step();
+    assert.equal(touchInput.isKeyDown('UseTool'), false, 'suspend drops the held Space');
+    assert.equal(primary.classList.contains('hh-tc-pressed'), false);
+    controls.destroy();
+    assert.equal(fakeDocument.body.children.length, 0);
+  } finally {
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+  }
+});
+
+check('Q-179 AudioManager.resume: background suspend/interrupted resume, promise rejections swallowed, listeners removed on dispose', async () => {
+  const listeners = new Map();
+  const addFor = (target) => (type, fn) => {
+    const key = `${target}:${type}`;
+    const arr = listeners.get(key) ?? [];
+    arr.push(fn);
+    listeners.set(key, arr);
+  };
+  const removeFor = (target) => (type, fn) => {
+    const key = `${target}:${type}`;
+    const arr = listeners.get(key) ?? [];
+    const i = arr.indexOf(fn);
+    if (i >= 0) arr.splice(i, 1);
+  };
+  const fire = (key) => { for (const fn of [...(listeners.get(key) ?? [])]) fn(); };
+  const fakeWindow = { addEventListener: addFor('win'), removeEventListener: removeFor('win') };
+  const fakeDocument = { hidden: false, addEventListener: addFor('doc'), removeEventListener: removeFor('doc') };
+  const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, 'window');
+  const hadDocument = Object.prototype.hasOwnProperty.call(globalThis, 'document');
+  const previousWindow = globalThis.window;
+  const previousDocument = globalThis.document;
+  globalThis.window = fakeWindow;
+  globalThis.document = fakeDocument;
+  try {
+    const { ctx } = makeAudioBackend();
+    const m = createAudioManager({ backend: ctx });
+    assert.equal(m.resume(), false, 'nothing to resume before unlock');
+    fire('win:keydown'); // first gesture -> unlock (and the context starts running)
+    assert.equal(m.unlocked, true);
+    assert.equal(ctx.state, 'running');
+    assert.ok((listeners.get('win:pointerdown') ?? []).length >= 1, 'lifetime gesture listener stays attached after unlock');
+    // Mobile background suspend, then a gesture resumes.
+    ctx.state = 'suspended';
+    fire('win:pointerdown');
+    assert.equal(ctx.state, 'running', 'next gesture resumes a suspended context');
+    // iOS Safari parks the context in 'interrupted'.
+    ctx.state = 'interrupted';
+    assert.equal(m.resume(), true, 'interrupted counts as resumable');
+    assert.equal(ctx.state, 'running');
+    assert.equal(m.resume(), false, 'a running context needs no resume');
+    // A hidden tab must not try; becoming visible again does.
+    let resumeCalls = 0;
+    const realResume = ctx.resume.bind(ctx);
+    ctx.resume = () => { resumeCalls++; return realResume(); };
+    ctx.state = 'suspended';
+    fakeDocument.hidden = true;
+    fire('doc:visibilitychange');
+    assert.equal(resumeCalls, 0, 'hidden visibilitychange does not resume');
+    fakeDocument.hidden = false;
+    fire('doc:visibilitychange');
+    assert.equal(resumeCalls, 1);
+    assert.equal(ctx.state, 'running');
+    // A rejected resume promise (called outside a gesture) must be swallowed, never unhandled.
+    let rejected = 0;
+    ctx.state = 'suspended';
+    ctx.resume = () => { rejected++; return Promise.reject(new Error('needs gesture')); };
+    assert.equal(m.resume(), true);
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(rejected, 1);
+    // dispose() removes every listener (both targets empty) and closes the context.
+    m.dispose();
+    let remaining = 0;
+    for (const arr of listeners.values()) remaining += arr.length;
+    assert.equal(remaining, 0, 'dispose removed all audio lifecycle listeners');
+  } finally {
+    if (hadWindow) globalThis.window = previousWindow; else delete globalThis.window;
+    if (hadDocument) globalThis.document = previousDocument; else delete globalThis.document;
+  }
+});
+
+check('Q-179 autosave guard: only an established live run off cooldown may flush', () => {
+  const live = {
+    screen: 'playing', sleeping: false, fadeTarget: 0, epilogueOpen: false,
+    progression: { beatIndex: 2 }, daysPlayed: 1, health: 90, clock: 600, dayEndMinute: 1560,
+  };
+  assert.equal(shouldFlushAutoSave(live), true);
+  assert.equal(shouldFlushAutoSave({ ...live, screen: 'title' }), false);
+  assert.equal(shouldFlushAutoSave({ ...live, screen: 'intro' }), false);
+  assert.equal(shouldFlushAutoSave({ ...live, sleeping: true }), false);
+  assert.equal(shouldFlushAutoSave({ ...live, fadeTarget: 1 }), false);
+  assert.equal(shouldFlushAutoSave({ ...live, epilogueOpen: true }), false);
+  assert.equal(shouldFlushAutoSave({ ...live, health: 0 }), false, 'a downed farmer belongs to the Cozy Fail path');
+  assert.equal(shouldFlushAutoSave({ ...live, clock: 1560 }), false, 'past pass-out belongs to the sleep path');
+  assert.equal(shouldFlushAutoSave({ ...live, progression: {} }), false, 'a fresh un-started run must not clobber a multi-day auto save');
+  assert.equal(shouldFlushAutoSave({ ...live, progression: null, daysPlayed: 1 }), false);
+  assert.equal(shouldFlushAutoSave({ ...live, progression: { starterChestClaimed: true } }), true, 'chest claimed = established');
+  assert.equal(shouldFlushAutoSave({ ...live, progression: { day1IntroDone: true } }), true);
+  assert.equal(shouldFlushAutoSave({ ...live, progression: { beatIndex: 1 } }), true);
+  assert.equal(shouldFlushAutoSave({ ...live, progression: {}, daysPlayed: 2 }), true, 'a rolled day = established');
+});
+
+check('Q-179 IntroOverlay: open pauses under intro, next/prev/keys drive slides, skip resumes and fires onDone once', () => {
+  const fakeDocument = {
+    body: makeFakeElement('body'),
+    head: makeFakeElement('head'),
+    createElement: (tag) => makeFakeElement(tag),
+  };
+  const previousDocument = globalThis.document;
+  globalThis.document = fakeDocument;
+  try {
+    const calls = [];
+    let keyListener = null;
+    const engine = {
+      input: { addKeyListener: (fn) => { keyListener = fn; return () => { keyListener = null; }; } },
+      pause: (reason) => calls.push(`pause:${reason}`),
+      resume: (reason) => calls.push(`resume:${reason}`),
+    };
+    const overlay = createIntroOverlay({ engine, onDone: () => calls.push('done') });
+    assert.ok(overlay != null, 'overlay builds with the fake DOM');
+    overlay.open();
+    assert.equal(overlay.isOpen(), true);
+    assert.equal(overlay.slideIndex(), 0);
+    assert.deepEqual(calls, ['pause:intro']);
+    overlay.next();
+    assert.equal(overlay.slideIndex(), 1);
+    overlay.prev();
+    assert.equal(overlay.slideIndex(), 0);
+    assert.equal(keyListener({ code: 'ArrowLeft' }), true, 'back at slide 0 is swallowed');
+    assert.equal(overlay.slideIndex(), 0);
+    keyListener({ code: 'ArrowRight' });
+    assert.equal(overlay.slideIndex(), 1);
+    keyListener({ code: 'Space' });
+    keyListener({ code: 'Enter' });
+    keyListener({ code: 'KeyE' });
+    assert.equal(overlay.slideIndex(), 4, 'last slide reached');
+    assert.equal(keyListener({ code: 'Escape' }), true);
+    assert.equal(overlay.isOpen(), false);
+    assert.deepEqual(calls, ['pause:intro', 'resume:intro', 'done'], 'skip closed once, resumed intro, ran onDone once');
+    // A second skip is a no-op (no duplicate onDone).
+    overlay.skip();
+    assert.deepEqual(calls, ['pause:intro', 'resume:intro', 'done']);
+    overlay.destroy();
+    assert.equal(keyListener, null, 'destroy unsubscribes the key listener');
+    assert.equal(fakeDocument.body.children.length, 0, 'destroy removes the card');
   } finally {
     if (previousDocument === undefined) delete globalThis.document;
     else globalThis.document = previousDocument;

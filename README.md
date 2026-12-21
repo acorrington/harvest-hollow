@@ -56,8 +56,8 @@ ES modules need an HTTP origin, so `npm start` runs a 60-line static server
 (`scripts/serve.mjs`) — no install step, no bundler.
 
 ```bash
-npm test           # 1,182 headless checks across 28 verification suites
-npm run audit      # architecture + port-fidelity audit (150 files, 0 errors)
+npm test           # 1,187 headless checks across 28 verification suites
+npm run audit      # architecture + port-fidelity audit (152 files, 0 errors)
 npm run assets     # regenerate the generated sprite sheets (skips hand-authored ones)
 ```
 
@@ -71,7 +71,7 @@ Three layers, with boundaries enforced by `npm run audit`:
 | [`js/`](js/) | Characters, locations, crops, terrain features, items, inventory, combat, persistence | Strictly **headless**: no DOM, canvas, or Web Audio. Runs under Node for the test suites. |
 | [`games/harvest-hollow/`](games/harvest-hollow/) | Shell, rendering, HUD, DOM overlays, touch controls, audio manager | The only place game content and presentation live. |
 
-- `tests/` holds the headless verification suites; `npm test` runs all 26.
+- `tests/` holds the headless verification suites; `npm test` runs all 28.
 - `docs/quirks.md` is the port's bug/quirks catalog: every deliberately preserved C# quirk
   is numbered (`Q-###`), cited by source line, and pinned by a test.
 - Type tests are answered **nominally** (rule 4): `feature.isHoeDirt`, `feature.isTree`,
@@ -98,6 +98,8 @@ Three layers, with boundaries enforced by `npm run audit`:
 | Soundtrack | Adaptive procedural audio (`Q-174`): day / night / mine mood buses crossfade by location and clock; the 0.42 s step sequencer plays sparse notes plus a heartbeat/dissonance threat layer that ramps in from 12 to 3 tiles from any live monster (Wailer weighted highest) and ducks the mood; three synthesized Wailer scream cues with distance-attenuated volume; all Web Audio, no assets |
 | Day Music | Day soundtrack revision (`Q-177`): the continuous day pad is gone — the day loop is a 12-step gentle phrase with soft short bass notes, then a 20-step silent break; occasional procedural bird chirps fill the breaks when outdoors in daytime (quiet in interiors, night, mines, and when a monster is near) |
 | Hint Bar | HUD hint-line legibility (`Q-178`): the bottom message/hover row now sits on a full-width dark strip with warm high-contrast text (`#f0e8d8` / `#d8ceb8`) instead of flat grey over bright grass, lifting with the touch hotbar strip |
+| Session Resilience | Mobile session resilience + Replay intro (`Q-179`): the AudioContext resumes after backgrounding/screen-lock (suspended or iOS interrupted, on next gesture/focus/visibility), the live run flushes into the sleep `'auto'` slot on `visibilitychange(hidden)` / `pagehide` (pure guard refuses title/fades/epilogue/downed/past-pass-out/un-established fresh runs), and the pause menu gains a `Replay intro` row that replays the storybook over the live run and returns straight to play |
+| Touch Ergonomics | Portrait touch ergonomics (`Q-180`): the right cluster is now a lantern ring + ONE smart context primary button (TALK / READ / INSPECT / HARVEST for prompts and ready crops; TILL / WATER / SOW / MINE / CHOP / SWING / USE for the held tool, hold-to-charge preserved; combat only steals a conversational prompt while the sword is in hand); the top row is MAP / II only (SAVE and CRAFT stay in the pause menu); touch portrait HUD panels use the compact 122-tall layout capped at 196 wide |
 | Stage C | Art pass (all slices): variable-cell sprite layout (`cellW`/`cellH` + per-cell `w`/`h`, `generated` flag); open-air ground baked from seamless sprite tiles with 4-bit path/soil/water autotile edges and animated water ripples (`ground_edges.png`, `water_anim.png`); 32x32 foliage trees + stump sprites; 4-direction farmer and townsfolk walk cycles + 4-frame monster loops (`farmer_walk.png`, `npc_walk.png`, `monster_anim.png`); interior/exterior building tiles + facade windows and 29 furniture/station/landmark prop sprites (`interiors.png`); distinct Moon-Bloom vs wildflower sprites and fence/log/bin sprites; visual-only, with per-tile procedural fallbacks |
 | Q-166 | Overworld tool verbs & scenery persistence: the axe fells scenery trees to stumps (wood/sap debris) and the pickaxe breaks scenery rocks (stone/coal debris); the fog-bound Crash Site Fallen Tree and closed firebreak refuse the axe until Beacon #3; chopped/damaged scenery persists in save format v8 (`locations.Overworld.scenery`, explicit v5→v6→v7→v8 migrations) |
 | M9 | The Hollow Wakes: Vance's diegetic road map & discovery (Tab / touch MAP) + signposts; a gameplay verb for each of the seven new interiors (Greenhouse beds, Old Mill recipes, Colony House hearth, Clinic cot, Church ledger, cabin cache & outpost bunk); Wick-Reed & Ember-Beet crops; lit-field growth bonus; Days 2–5 beacon leads; threat telegraphs, low-stamina warning, mine tiers & pacing invariants; townsfolk stops, commute walks and the 17:30 eve bell; save format v7 (`state.stations`) with a v6→v7 migration |

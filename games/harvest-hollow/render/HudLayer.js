@@ -148,12 +148,18 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
       // chip, the lantern meter and the safety badge. The charge notches are a secondary readout
       // and hide as soon as the panel narrows; the rounded bar counts move with the bar.
       const narrow = W < 560;
-      const compact = W < 400;
+      const canvasHotbarHidden = typeof hideCanvasHotbar === 'function' && hideCanvasHotbar() === true;
+      // Q-180: touch portrait screens also take the compact panel (W < 560, not only W < 400) and
+      // cap its width at 196 instead of 232, so the phone viewport is not half covered by the HUD
+      // card; the compact branch keeps every vital (date/clock/coins, three bars, hand chip,
+      // lantern meter, SAFE/EXPOSED) and drops only the numeric count texts and optional rows.
+      const compact = W < 400 || (canvasHotbarHidden && narrow);
       const panelX = 12;
-      // Narrow screens reserve the touch strip's top-right button block (94 CSS px, two rows), which
-      // sits over this same corner: at textScale 1.25 on a 320px phone the old 232-unit panel ran
-      // under it. Wide screens keep the full 232.
-      const panelW = Math.max(150, Math.min(232, W - 24 - (narrow ? 84 : 0)));
+      // Narrow screens reserve the touch strip's top-right button block (94 CSS px; Q-180 shrank it
+      // to one row of two 44px buttons), which sits over this same corner: at textScale 1.25 on a
+      // 320px phone the old 232-unit panel ran under it. Wide screens keep the full 232.
+      const panelMaxW = canvasHotbarHidden && narrow ? 196 : 232;
+      const panelW = Math.max(150, Math.min(panelMaxW, W - 24 - (narrow ? 84 : 0)));
       const panelR = panelX + panelW;
       const rowRight = panelR - 12;
       const goldX = panelR - 58;
@@ -262,7 +268,9 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
         ctx.fillRect(barXC + 2, 88 + offset, 14, 14);
         ctx.fillStyle = handSlot == null ? '#9c8f7d' : '#efe6d8';
         ctx.font = '12px ui-monospace, "Cascadia Mono", Consolas, monospace';
-        ctx.fillText(handChip.name, barXC + 20, 89 + offset);
+        // Q-180: the compact panel can be as narrow as 150-196 units — ellipsize a long held name
+        // against the chip's inner width so it never overprints the panel edge.
+        ctx.fillText(fitText(handChip.name, barWC - 24), barXC + 20, 89 + offset);
 
         drawBar(ctx, barXC, 110 + offset, 60, 6, clamp01(fuelC / 100), COLORS.lamp);
         // The bar IS the fuel readout at this width; a "lantern N%" label would run into SAFE.
@@ -510,9 +518,8 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
       }
 
       // Milestone 6 (Gate-1 Q4): touch mode swaps this row for the shell's DOM hotbar strip —
-      // the injected predicate answers true while the touch overlay owns slot selection, so the
-      // canvas row stays clean underneath the 44px tappable slots.
-      const canvasHotbarHidden = typeof hideCanvasHotbar === 'function' && hideCanvasHotbar() === true;
+      // `canvasHotbarHidden` (read at the top of the draw, Q-180) answers true while the touch
+      // overlay owns slot selection, so the canvas row stays clean under the 44px tappable slots.
       // Touch layout: the DOM hotbar strip owns the bottom of the screen (the canvas row AND the
       // hint line's desktop baseline sit where its slots are). `touchStripLift` is the shell's live
       // measurement of the strip's top edge plus the hint's own height gap, in CSS px — so the hint

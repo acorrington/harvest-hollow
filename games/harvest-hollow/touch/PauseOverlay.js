@@ -36,6 +36,8 @@
  * @param {() => void} options.onMuteToggle the session-only mute toggle (the shell calls
  *   `setMuted` afterwards to flip the label)
  * @param {() => void} options.onTitle the shell's `showTitle()` — which closes this overlay
+ * @param {(() => void)|null} [options.onReplayIntro] Q-179: replays the story intro over the live
+ *   run (the shell closes this menu and opens IntroOverlay); omitted -> no row is rendered
  * @param {(text: string) => void} [options.toast] the shell's toast, for action feedback
  * @param {object|undefined} options.settings the shell's settings store (reads for the labels,
  *   writes for the rows); omitted under a headless caller, which never reaches this module
@@ -43,7 +45,7 @@
  *            isOpen: () => boolean, setMuted: (muted: boolean) => void,
  *            destroy: () => void }|null}
  */
-export function createPauseOverlay({ engine, onSaveLoad, onCraftTorch, onMuteToggle, onTitle, settings = null }) {
+export function createPauseOverlay({ engine, onSaveLoad, onCraftTorch, onMuteToggle, onTitle, onReplayIntro = null, settings = null }) {
   if (typeof document === 'undefined' || !document.body || typeof document.createElement !== 'function') {
     return null;
   }
@@ -169,6 +171,11 @@ export function createPauseOverlay({ engine, onSaveLoad, onCraftTorch, onMuteTog
     settings?.set?.({ zoom: 'auto' });
     refreshLabels();
   });
+
+  // Q-179: returning players (existing saves, or anyone who skipped) can replay the Q-176 story
+  // intro from the live run. Rendered only when the shell wires the callback so a caller that
+  // omits it never gets an inert row.
+  if (typeof onReplayIntro === 'function') makeRow('Replay intro', () => onReplayIntro());
 
   makeRow('Return to Title', () => onTitle?.());
 
