@@ -74,6 +74,9 @@ import { createMapOverlay } from './render/MapOverlay.js';
 // (`chooseEpilogue`, the auto-save) stays in game.js's callbacks; the card only presents.
 import { createEpilogueOverlay } from './render/EpilogueOverlay.js';
 import { createPrecipitationLayer } from './render/PrecipitationLayer.js';
+// Q-171: the night fog layer — cool haze bands, creeping edge veils and slow world-space fog banks
+// that roll in as darkness falls (curfew -> nightfall), outdoors only.
+import { createNightFogLayer } from './render/NightFogLayer.js';
 // Milestone 6 (Gate-1 Q2): the shell's Web Audio half — the graph that renders the rules
 // `js/audio/cueRules.js` owns. The manager never decides a cue; the shell asks the rules and the
 // manager sounds them. Node-safe by contract (the tests inject a recording backend).
@@ -4664,48 +4667,11 @@ export function registerGame(engine, options = {}) {
     20,
   );
 
-  engine.addDrawLayer(
-    {
-      id: 'fog',
-      target: 'fog',
-      order: 25,
-      /**
-       * Milestone 2: the night fog. A new source-over buffer between the light and the ui — the bands
-       * sit over the lit world and under the HUD, so they veil the scene without multiplying it. Only
-       * the night draws them (`isNight`), and they drift on `state.drift` so the freeze during sleep or
-       * a pause holds the fog still. Each band is a horizontal strip whose alpha eases in and out, offset
-       * by a slow sine so the veil breathes rather than scrolls.
-       */
-      draw(ctx) {
-        if (!isNight(world.clock)) return;
-        // Milestone 2: fog is an outdoor night phenomenon — it never renders inside a non-dark
-        // interior (the shelter rule) and never in the dark Mine/shafts (a cave's dark is the
-        // lantern's job, not a fog veil).
-        const key = session.activeLocationKey;
-        const loc = session.activeLocation ?? world;
-        if (isDarkLocation(key) || loc.isOutdoors === false) return;
-        const view = engine.view;
-        ctx.save();
-        ctx.globalCompositeOperation = 'source-over';
-        const bands = 4;
-        const bandH = view.logicalHeight / bands;
-        // The fog's own strength follows the dark — it thickens as the night deepens.
-        const strength = Math.min(1, darknessAt(world.clock) / NIGHT_DARKNESS);
-        for (let i = 0; i < bands; i++) {
-          const drift = Math.sin(state.drift * 0.35 + i * 1.9) * bandH * 0.35;
-          const y = i * bandH + drift;
-          const grad = ctx.createLinearGradient(0, y, 0, y + bandH);
-          grad.addColorStop(0, 'rgba(20,26,48,0)');
-          grad.addColorStop(0.5, `rgba(20,26,48,${(0.14 * strength).toFixed(3)})`);
-          grad.addColorStop(1, 'rgba(20,26,48,0)');
-          ctx.fillStyle = grad;
-          ctx.fillRect(0, y, view.logicalWidth, bandH);
-        }
-        ctx.restore();
-      },
-    },
-    25,
-  );
+  // Q-171: the night fog layer. A source-over buffer between the light and the ui: cool haze
+  // bands, pale fog veils creeping in from the screen edges and slow world-space fog banks that
+  // drift across the active outdoor map as the dark comes on (curfew -> nightfall; the Mine,
+  // shafts and interiors stay fog-free). Drift rides `state.drift`, so a pause freezes the fog.
+  engine.addDrawLayer(createNightFogLayer({ session, world, state, camera, isDarkLocation }), 25);
 
 
   // Step 5: the three UI draw layers, built by their deps-injected factories.

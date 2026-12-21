@@ -37,6 +37,9 @@ import {
   BUILDING_STYLE_NAMES, hasBuildingStyle, paintBuildingExterior,
 } from '../games/harvest-hollow/render/buildingArt.js';
 import {
+  createNightFogLayer, fogDensityAt, fogBankField, FOG_BANK_SPACING_TILES,
+} from '../games/harvest-hollow/render/NightFogLayer.js';
+import {
   HollowLocation, OVERWORLD_KEY, buildHollowWorld,
 } from '../games/harvest-hollow/world/hollowWorld.js';
 import { ART_TILE, SIM_TILE, TILE_TYPE } from '../games/harvest-hollow/constants.js';
@@ -1271,6 +1274,126 @@ check('Q-170 exterior facades: every overworld building has a styled facade, bak
       else globalThis.document = savedDocument;
     }
   }
+});
+
+check('Q-171 night fog: density ramps with darkness, banks drift in world space, and the layer draws outdoors only', () => {
+  // Density curve: none through the day, ramp from the 18:00 curfew, full at the 19:30 nightfall.
+  assert.equal(fogDensityAt(360), 0, 'dawn: no fog');
+  assert.equal(fogDensityAt(960), 0, 'amber hour: no fog');
+  assert.equal(fogDensityAt(1080), 0, 'curfew edge: fog has not started');
+  const mid = fogDensityAt(1125);
+  assert.ok(mid > 0.45 && mid < 0.55, `halfway to nightfall is ~0.5 density, got ${mid}`);
+  assert.equal(fogDensityAt(1170), 1, 'nightfall: full fog');
+  assert.equal(fogDensityAt(1320), 1, 'deep night: full fog');
+
+  // The deterministic world-space bank field.
+  const pxW = 120 * 64;
+  const pxH = 96 * 64;
+  const field0 = fogBankField({ pixelWidth: pxW, pixelHeight: pxH, drift: 0 });
+  const field0b = fogBankField({ pixelWidth: pxW, pixelHeight: pxH, drift: 0 });
+  assert.deepEqual(field0, field0b, 'fog field is deterministic');
+  const cols = Math.ceil(120 / FOG_BANK_SPACING_TILES);
+  const rows = Math.ceil(96 / (FOG_BANK_SPACING_TILES * 0.75));
+  assert.equal(field0.length, cols * rows, 'one bank per fog grid cell');
+  for (const b of field0) {
+    assert.ok(b.x >= 0 && b.x < pxW && b.y >= 0 && b.y < pxH, 'bank centre wraps inside the map');
+    assert.ok(b.radiusTiles >= 4 && b.radiusTiles <= 7.2, 'bank radius in tiles');
+    assert.ok(b.alpha >= 0.55 && b.alpha <= 1, 'bank alpha multiplier in range');
+  }
+  const fieldLater = fogBankField({ pixelWidth: pxW, pixelHeight: pxH, drift: 12 });
+  assert.notDeepEqual(
+    fieldLater.map((b) => [Math.round(b.x), Math.round(b.y)]),
+    field0.map((b) => [Math.round(b.x), Math.round(b.y)]),
+    'banks drift with time',
+  );
+  assert.deepEqual(fogBankField({ pixelWidth: 0, pixelHeight: 10, drift: 0 }), [], 'empty bounds → no banks');
+
+  // A recording mock context for gradients + arcs + rects.
+  const makeFogCtx = () => {
+    const ops = [];
+    const ctx = {
+      globalCompositeOperation: 'source-over', globalAlpha: 1, fillStyle: '',
+      save() { ops.push(['save']); },
+      restore() { ops.push(['restore']); },
+      translate(x, y) { ops.push(['translate', x, y]); },
+      scale(x, y) { ops.push(['scale', x, y]); },
+      beginPath() { ops.push(['begin']); },
+      arc(x, y, r) { ops.push(['arc', x, y, r]); },
+      fill() { ops.push(['fill', this.fillStyle]); },
+      fillRect(x, y, w, h) { ops.push(['rect', this.fillStyle, x, y, w, h]); },
+      createLinearGradient(x0, y0, x1, y1) {
+        const g = { kind: 'linear', x0, y0, x1, y1, stops: [], addColorStop(o, c) { g.stops.push([o, c]); } };
+        return g;
+      },
+      createRadialGradient(x0, y0, r0, x1, y1, r1) {
+        const g = { kind: 'radial', x0, y0, r0, x1, y1, r1, stops: [], addColorStop(o, c) { g.stops.push([o, c]); } };
+        return g;
+      },
+    };
+    return { ctx, ops };
+  };
+  const locOverworld = { isOutdoors: true, width: 120, height: 96, pixelWidth: pxW, pixelHeight: pxH };
+  const camera = {
+    worldToLogical: (x, y) => ({ x: (x - pxW / 2) * 0.25 + 213, y: (y - pxH / 2) * 0.25 + 98 }),
+  };
+  const eng = { view: { logicalWidth: 426, logicalHeight: 197 } };
+  const makeLayer = ({ loc = locOverworld, clock = 1320, drift = 0, dark = false } = {}) => {
+    const layer = createNightFogLayer({
+      session: { activeLocationKey: 'Overworld', activeLocation: loc },
+      world: { clock }, state: { drift }, camera, isDarkLocation: () => dark,
+    });
+    return layer;
+  };
+  const gradientOps = (ops) => ops.filter((op) => (op[0] === 'rect' || op[0] === 'fill') && op[1]?.stops);
+  const countKind = (ops, kind) => gradientOps(ops).filter((op) => op[1].kind === kind).length;
+  const radialAlpha = (ops) => {
+    let max = 0;
+    for (const op of gradientOps(ops)) {
+      if (op[1].kind !== 'radial') continue;
+      for (const [, color] of op[1].stops) {
+        const m = /,([0-9.]+)\)$/.exec(color);
+        if (m) max = Math.max(max, Number(m[1]));
+      }
+    }
+    return max;
+  };
+
+  // Day: nothing. Dusk mid-ramp: fog begins. Night: denser fog.
+  const day = makeFogCtx();
+  makeLayer({ clock: 720 }).draw(day.ctx, eng);
+  assert.equal(day.ops.length, 0, 'no fog during the day');
+  const dusk = makeFogCtx();
+  makeLayer({ clock: 1125 }).draw(dusk.ctx, eng);
+  const night = makeFogCtx();
+  makeLayer({ clock: 1320 }).draw(night.ctx, eng);
+  assert.ok(dusk.ops.length > 0, 'fog starts as the dark comes on (curfew -> nightfall)');
+  assert.ok(countKind(dusk.ops, 'radial') >= 2, 'dusk draws drifting fog-bank lobes');
+  assert.ok(countKind(dusk.ops, 'linear') >= 8, 'dusk draws haze bands + edge veils');
+  assert.ok(countKind(night.ops, 'radial') >= 2, 'night draws drifting fog-bank lobes');
+  assert.ok(radialAlpha(night.ops) > radialAlpha(dusk.ops), 'night fog is denser than dusk fog');
+
+  // Determinism and drifting: same drift → identical ops; changing drift moves the banks.
+  const nightA = makeFogCtx();
+  makeLayer({ clock: 1320, drift: 5 }).draw(nightA.ctx, eng);
+  const nightB = makeFogCtx();
+  makeLayer({ clock: 1320, drift: 5 }).draw(nightB.ctx, eng);
+  const opsKey = (ops) => JSON.stringify(ops);
+  assert.equal(opsKey(nightA.ops), opsKey(nightB.ops), 'fog is deterministic at a fixed drift');
+  const nightC = makeFogCtx();
+  makeLayer({ clock: 1320, drift: 9 }).draw(nightC.ctx, eng);
+  assert.notEqual(opsKey(nightA.ops), opsKey(nightC.ops), 'fog banks drift with state.drift');
+
+  // Outdoors only: interiors and the dark Mine stay clear; the farm is outdoors and gets fog.
+  const indoor = makeFogCtx();
+  makeLayer({ clock: 1320, loc: { ...locOverworld, isOutdoors: false } }).draw(indoor.ctx, eng);
+  assert.equal(indoor.ops.length, 0, 'interiors never see the night fog');
+  const mine = makeFogCtx();
+  makeLayer({ clock: 1320, dark: true }).draw(mine.ctx, eng);
+  assert.equal(mine.ops.length, 0, 'dark Mine locations never see the night fog');
+  const farm = makeFogCtx();
+  const farmLoc = { isOutdoors: true, width: 80, height: 60, pixelWidth: 80 * 64, pixelHeight: 60 * 64 };
+  makeLayer({ clock: 1320, loc: farmLoc }).draw(farm.ctx, eng);
+  assert.ok(farm.ops.length > 0, 'the outdoor farm gets the night fog');
 });
 
 // ---------------------------------------------------------------------------
