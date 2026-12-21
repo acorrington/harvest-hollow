@@ -43,6 +43,8 @@
  */
 
 import { BEACON_RECIPES } from '../lighting/beacons.js';
+// M16 (Q-194): the echo-cycle counter rides the progression bag; the credits summary names it.
+import { echoCycle } from './valleyRemembers.js';
 import {
   ITEM_WOOD,
   ITEM_COPPER_BAR,
@@ -304,6 +306,7 @@ export function chooseEpilogue(progression, choice) {
 export function buildRunSummary(progression, { daysPlayed = 1, money = 0, beacons = null } = {}) {
   const lit = beacons == null ? 0 : (beacons.homestead ? 1 : 0) + (beacons.woods ? 1 : 0) + (beacons.mine ? 1 : 0);
   const watch = progression.ending === 'watch';
+  const cycle = echoCycle(progression);
   return {
     title: watch
       ? 'Harvest Hollow — The Long Watch'
@@ -317,6 +320,9 @@ export function buildRunSummary(progression, { daysPlayed = 1, money = 0, beacon
         : progression.endlessMode === true
           ? 'The road is open. You stayed anyway.'
           : 'The road is open. Vance drove you out at dawn.',
+      // M16 (Q-194): echo cycles name themselves on the credits card (omitted on an ordinary run
+      // so the pre-M16 title/lines stay byte-identical).
+      ...(cycle > 0 ? [`Echoes carried: Echo Cycle ${cycle}`] : []),
     ],
   };
 }

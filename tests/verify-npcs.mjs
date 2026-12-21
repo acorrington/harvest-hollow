@@ -304,6 +304,7 @@ check('isIndoor / ROUTINE_RESET_MINUTE: the bell is the indoor instant, pass-out
 check('POOL_PRIORITY is the settled gate order', () => {
   assert.deepEqual([...POOL_PRIORITY], [
     'lockedDoorKnock',
+    'remembers', // M16 (Q-194): echo-cycle first conversation (Marge on New Game+), above firstMeeting
     'firstMeeting',
     'beaconReactions',
     'afterBeacon', // M11 (Q-188): two-day afterglow pool sits just below near-beacon reactions

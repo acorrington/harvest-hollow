@@ -25,6 +25,7 @@
  * @module games/harvest-hollow/render/EpilogueOverlay
  */
 import { buildRunSummary } from '../../../js/progression/hollowProgression.js';
+import { nextEchoCycle } from '../../../js/progression/valleyRemembers.js';
 
 /**
  * Builds the epilogue/credits card.
@@ -40,11 +41,13 @@ import { buildRunSummary } from '../../../js/progression/hollowProgression.js';
  * @param {() => void} [deps.onStay] fired when Stay is chosen (game.js: endless mode)
  * @param {() => void} [deps.onTakeWatch] M11: fired when the alternative "Take the Watch" ending
  *   is chosen (game.js: chooseEpilogue('takeWatch') — endless mode with the Long Watch credits)
+ * @param {() => void} [deps.onNewGamePlus] M16 (Q-194): fired from the credits card to begin the
+ *   next echo cycle (New Game+); omitted -> no button/prompt/key is added
  * @param {() => void} [deps.onReturnToTitle] fired when Return to Title is chosen (game.js: showTitle)
  * @returns {{ root: HTMLElement, open: () => boolean, close: () => void,
  *            isOpen: () => boolean, destroy: () => void }|null}
  */
-export function createEpilogueOverlay({ engine, session, state, onDriveOut, onStay, onTakeWatch, onReturnToTitle }) {
+export function createEpilogueOverlay({ engine, session, state, onDriveOut, onStay, onTakeWatch, onNewGamePlus, onReturnToTitle }) {
   // DOM-safe: a real browser has `document.body`; the headless engine test installs a stub
   // document without one, and the overlay must not throw there (the shop overlay's pattern).
   if (typeof document === 'undefined' || !document.body || typeof document.createElement !== 'function') {
@@ -190,6 +193,14 @@ export function createEpilogueOverlay({ engine, session, state, onDriveOut, onSt
     close();
   }
 
+  // M16 (Q-194): begin the next echo cycle from the credits — the shell's callback rolls the
+  // fresh run back with the valley's echoes and lifts the card; close() is the idempotent safety.
+  function chooseNewGamePlus() {
+    if (typeof onNewGamePlus !== 'function') return;
+    onNewGamePlus();
+    close();
+  }
+
   // --- Phases ----------------------------------------------------------------------
   function renderEpilogue() {
     phase = 'epilogue';
@@ -220,11 +231,17 @@ export function createEpilogueOverlay({ engine, session, state, onDriveOut, onSt
       money: session.state.farmer?.money ?? 0,
       beacons: session.state.beacons ?? null,
     });
+    const hasNewGamePlus = typeof onNewGamePlus === 'function';
+    // M16 review nit: capped like PauseOverlay/beginNewGamePlus (maxCycle 99, never "Cycle 100").
+    const nextCycle = nextEchoCycle(session.state.progression);
     title.textContent = summary.title;
-    lines.textContent = `${summary.lines.join('\n')}\n\nThank you for playing Harvest Hollow.`;
-    prompt.textContent = '[S]/[Esc] Stay in the hollow   ·   [T] Return to Title';
+    lines.textContent = `${summary.lines.join('\n')}\n\nThank you for playing Harvest Hollow.`
+      + (hasNewGamePlus ? '\nThe valley remembers. Begin again and it will remember you.' : '');
+    prompt.textContent = '[S]/[Esc] Stay in the hollow   ·   [T] Return to Title'
+      + (hasNewGamePlus ? `   ·   [N] New Game+ (Echo Cycle ${nextCycle})` : '');
     renderActions([
       { label: 'Stay in the Hollow [S]', primary: true, run: dismissCredits },
+      ...(hasNewGamePlus ? [{ label: `Begin Again: Echo Cycle ${nextCycle} [N]`, run: chooseNewGamePlus }] : []),
       { label: 'Return to Title [T]', run: returnToTitle },
     ]);
   }
@@ -263,6 +280,10 @@ export function createEpilogueOverlay({ engine, session, state, onDriveOut, onSt
       // showTitle closes every overlay (this one included) and pauses under 'title'; the close()
       // after it is the idempotent no-op that guarantees the 'epilogue' reason is released.
       returnToTitle();
+      return true;
+    }
+    if (code === 'KeyN' && typeof onNewGamePlus === 'function') {
+      chooseNewGamePlus();
       return true;
     }
     return true;

@@ -381,7 +381,7 @@ check('M12 visible errand outcomes: every errand earns visible lamps; perkLights
 
 check('M12 state-reactive dialogue: 10-pool order, pools rotate with daytime chatter, and the curfew warning beats state commentary', () => {
   assert.deepEqual([...POOL_PRIORITY], [
-    'lockedDoorKnock', 'firstMeeting', 'beaconReactions', 'afterBeacon', 'preCurfewWarning',
+    'lockedDoorKnock', 'remembers', 'firstMeeting', 'beaconReactions', 'afterBeacon', 'preCurfewWarning',
     'wailerNight', 'weather', 'harvest', 'beaconLit', 'daytimeChatter',
   ]);
   // Every townsfolk has all four new pools with real lines.

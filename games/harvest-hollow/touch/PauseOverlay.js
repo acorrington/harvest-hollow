@@ -44,6 +44,11 @@
  *   (the shell opens FieldGuideOverlay first, then closes this menu); omitted -> no row
  * @param {(() => void)|null} [options.onFieldNotes] M11 (Q-188): opens the Field Notes journal
  *   (the shell opens FieldNotesOverlay first, then closes this menu); omitted -> no row
+ * @param {(() => void)|null} [options.onNewGamePlus] M16 (Q-194): begins the next echo cycle
+ *   from a won run; omitted -> no row is created. The row is shown only while
+ *   `canNewGamePlus()` answers true (refreshed on every open, like the settings labels).
+ * @param {(() => boolean)|null} [options.canNewGamePlus] visibility predicate for the NG+ row
+ * @param {(() => string)|null} [options.newGamePlusLabel] live label (e.g. "New Game+ · Echo Cycle 2")
  * @param {(text: string) => void} [options.toast] the shell's toast, for action feedback
  * @param {object|undefined} options.settings the shell's settings store (reads for the labels,
  *   writes for the rows); omitted under a headless caller, which never reaches this module
@@ -51,7 +56,7 @@
  *            isOpen: () => boolean, setMuted: (muted: boolean) => void,
  *            destroy: () => void }|null}
  */
-export function createPauseOverlay({ engine, onSaveLoad, onCraftTorch, onMuteToggle, onTitle, onReplayIntro = null, onPhotoMode = null, onFieldGuide = null, onFieldNotes = null, settings = null }) {
+export function createPauseOverlay({ engine, onSaveLoad, onCraftTorch, onMuteToggle, onTitle, onReplayIntro = null, onPhotoMode = null, onFieldGuide = null, onFieldNotes = null, onNewGamePlus = null, canNewGamePlus = null, newGamePlusLabel = null, settings = null }) {
   if (typeof document === 'undefined' || !document.body || typeof document.createElement !== 'function') {
     return null;
   }
@@ -191,6 +196,11 @@ export function createPauseOverlay({ engine, onSaveLoad, onCraftTorch, onMuteTog
   // omits it never gets an inert row.
   if (typeof onReplayIntro === 'function') makeRow('Replay intro', () => onReplayIntro());
 
+  // M16 (Q-194): New Game+ / echo cycle — only meaningful after a win, so the row exists whenever
+  // the shell wires `onNewGamePlus` but is shown/hidden and relabelled in refreshLabels().
+  let newGamePlusRow = null;
+  if (typeof onNewGamePlus === 'function') newGamePlusRow = makeRow('New Game+', () => onNewGamePlus());
+
   makeRow('Return to Title', () => onTitle?.());
 
   document.body.appendChild(root);
@@ -244,6 +254,13 @@ export function createPauseOverlay({ engine, onSaveLoad, onCraftTorch, onMuteTog
     textRow.textContent = `Text size: ${Math.round((s.textScale ?? 1) * 100)}%`;
     volumeRow.textContent = `Volume − (${Math.round((s.volume ?? 0.8) * 100)}%)`;
     volumeUpRow.textContent = 'Volume +';
+    // M16 (Q-194): the New Game+ row shows only on a won run and names the next echo cycle.
+    if (newGamePlusRow != null) {
+      const shown = typeof canNewGamePlus !== 'function' || canNewGamePlus() === true;
+      newGamePlusRow.style.display = shown ? '' : 'none';
+      const label = typeof newGamePlusLabel === 'function' ? newGamePlusLabel() : 'New Game+';
+      newGamePlusRow.textContent = typeof label === 'string' && label.length > 0 ? label : 'New Game+';
+    }
   }
 
   function destroy() {

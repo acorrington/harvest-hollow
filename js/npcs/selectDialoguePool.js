@@ -3,8 +3,12 @@
  * function that answers "which pool, and which line" from the interaction context. The priority
  * order is the one the architecture consult settled (Q2):
  *
- *   lockedDoorKnock > firstMeeting > beaconReactions > afterBeacon > preCurfewWarning >
+ *   lockedDoorKnock > remembers > firstMeeting > beaconReactions > afterBeacon > preCurfewWarning >
  *   wailerNight > weather > harvest > beaconLit > daytimeChatter
+ *
+ * `remembers` (M16, Q-194) is the echo-cycle gate: a townsperson who remembers the farmer from a
+ * previous run (Marge, on New Game+) answers the FIRST conversation of the cycle from their
+ * `remembers` pool instead of `firstMeeting`; once `met` flips, the ordinary pools take over.
  *
  * so a knock on a locked door always wins over everything else, a first meeting always wins over
  * chatter, and the amber-hour warning always beats the daytime/state pools. The M12 state
@@ -37,6 +41,7 @@ import { INDOOR_START_MINUTE } from './townsfolkData.js';
 /** The pool ids, in priority order — the first one whose gate passes wins. @type {ReadonlyArray<string>} */
 export const POOL_PRIORITY = Object.freeze([
   'lockedDoorKnock',
+  'remembers', // M16 (Q-194): echo-cycle first conversation — beats firstMeeting, yields to a locked-door knock
   'firstMeeting',
   'beaconReactions',
   'afterBeacon',
@@ -77,6 +82,9 @@ export function isPreCurfewHour(minute) {
  * @param {number} context.minute the absolute minute (360..1560)
  * @param {boolean} [context.lockedDoor=false] the NPC is indoors and the player is outside their locked door
  * @param {boolean} [context.met=false] the player has spoken to this NPC before (persisted flag)
+ * @param {boolean} [context.remembers=false] M16 (Q-194): on an echo (New Game+) cycle this NPC
+ *   remembers the farmer from a previous run — used only while not yet met, when the NPC's
+ *   `remembers` pool replaces `firstMeeting`
  * @param {boolean} [context.nearBeacon=false] the player is standing near a beacon
  * @param {boolean} [context.afterBeacon=false] M11: a Beacon was relit in the last two days — the
  *   townsfolk's `afterBeacon` afterglow pool beats pre-curfew/daytime chatter (not a first meeting
@@ -94,13 +102,18 @@ export function isPreCurfewHour(minute) {
  */
 export function selectDialoguePool(npc, context) {
   const {
-    minute, lockedDoor = false, met = false, nearBeacon = false, afterBeacon = false,
+    minute, lockedDoor = false, met = false, remembers = false, nearBeacon = false, afterBeacon = false,
     beaconsLit = 0, wailerNight = false, raining = false, carryingHarvest = false, rotation = 0,
   } = context;
   const pools = npc.dialogue;
 
   // The gate order IS the priority: lockedDoorKnock first, daytimeChatter as the fall-through.
   if (lockedDoor) return pick(pools.lockedDoorKnock, 'lockedDoorKnock', rotation);
+  // M16 (Q-194): an echo-cycle first conversation — only while not yet met, and only when the NPC
+  // actually carries a `remembers` pool (Marge); everyone else falls through to firstMeeting.
+  if (!met && remembers === true && Array.isArray(pools.remembers) && pools.remembers.length > 0) {
+    return pick(pools.remembers, 'remembers', rotation);
+  }
   if (!met) return pick(pools.firstMeeting, 'firstMeeting', rotation);
   if (nearBeacon) return pick(pools.beacon, 'beaconReactions', rotation);
   if (afterBeacon) return pick(pools.afterBeacon, 'afterBeacon', rotation);

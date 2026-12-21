@@ -14,6 +14,7 @@
 import { beginHud, panel } from '../../../engine/ui/hudHelpers.js';
 import { clamp01 } from '../../../engine/math.js';
 import { cap, formatClock, SEASON_DISPLAY } from '../constants.js';
+import { echoCycle, echoWailerCount } from '../../../js/progression/valleyRemembers.js';
 
 /**
  * Sleep wipe + the paused card. Both draw to the UI buffer so they sit above the light pass.
@@ -122,6 +123,9 @@ function createTitleLayer({ world, session, state, uiScale = () => 1, isTouch = 
 
       // Legend, per input mode. Keyboard lines are the four pairs the card has always carried;
       // touch lines name the strip's own controls instead of keys a thumb does not have.
+      const progression = session.state?.progression ?? {};
+      const cycle = echoCycle(progression);
+      const won = progression.gameWon === true;
       const legend = touch
         ? [
             'left stick  move (push far to run)  ·  double-tap  dodge',
@@ -135,6 +139,16 @@ function createTitleLayer({ world, session, state, uiScale = () => 1, isTouch = 
             'Esc  pause   T  sleep   N  notes   L  guide   K  photo   F5/F6  save',
             'X  enter the mine   M  farm/mine   Tab  road map   Z  lantern-bash',
           ];
+      // M16 (Q-194): a won run offers New Game+ from the title card; an echo cycle names itself
+      // and the echoes the valley carries.
+      if (won) {
+        legend.unshift(touch
+          ? 'New Game+: Pause → New Game+ · Echo Cycle'
+          : 'N  New Game+ — begin again; the valley remembers this run');
+      }
+      if (cycle > 0) {
+        legend.push(`Echo Cycle ${cycle} · Beacon #1 burns · ${echoWailerCount(cycle)} Wailers · thicker fog nights`);
+      }
 
       const mono = '"Cascadia Mono", Consolas, monospace';
       ctx.font = `12px ui-monospace, ${mono}`;
@@ -208,7 +222,8 @@ function createTitleLayer({ world, session, state, uiScale = () => 1, isTouch = 
       // the source's HUD does ("Spring 1, Year 1"), read off `session.state.date`.
       ctx.font = `bold 15px ui-monospace, ${mono}`;
       ctx.fillStyle = '#f0e6d6';
-      const dateLine = `${SEASON_DISPLAY[world.season] ?? cap(world.season)} ${world.day}, Year ${session.state.date?.year ?? 1} · ${formatClock(world.clock)} · seed ${world.seed}`;
+      const dateLine = `${SEASON_DISPLAY[world.season] ?? cap(world.season)} ${world.day}, Year ${session.state.date?.year ?? 1} · ${formatClock(world.clock)} · seed ${world.seed}`
+        + (cycle > 0 ? ` · Echo Cycle ${cycle}` : '');
       let dateText = dateLine;
       if (ctx.measureText(dateText).width > inner) {
         while (dateText.length > 8 && ctx.measureText(`${dateText}…`).width > inner) dateText = dateText.slice(0, -1);

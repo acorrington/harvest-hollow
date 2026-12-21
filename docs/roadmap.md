@@ -14,7 +14,7 @@ kept byte-deterministic.
 | **M13 — Signature Nights** | 4. One memorable set piece per few nights | A 7-day rhythm of distinct nights: watcher, Wailer’s first cry, storm night, fog-wall night, deeper-mine pressure rooms | **Implemented (Q-192)** |
 | **M14 — Combat Feel** | 5. Combat and tactile feel | Hitstop, knockback, dodge-step, distinct weapon rhythm, muted-phone telegraphs and haptics | **Implemented (Q-190)** |
 | **M15 — Atmosphere & Showcase** | 6. Atmosphere and showcase polish | Layered ambience, weather and dusk transitions, a photo mode, an in-game codex and first-time tips | **Implemented (Q-193)** |
-| **M16 — The Valley Remembers** | 7. Optional moonshot | Endless / New Game+ where the valley carries echoes of your last escape | Planned |
+| **M16 — The Valley Remembers** | 7. Optional moonshot | Endless / New Game+ where the valley carries echoes of your last escape | **Implemented (Q-194)** |
 
 ## M10 — Nightfield (item 1: the farm matters after dark)
 
@@ -85,8 +85,23 @@ nights derive from the clock).
 - Photo mode / postcard frame, in-game creature guide, contextual first-time tips, refreshed
   touch legend and a clearer porch-chest highlight.
 
-## M16 — The Valley Remembers (item 7: the moonshot)
+## M16 — The Valley Remembers (item 7: the moonshot) — **Implemented (Q-194)**
 
-- Endless / New Game+ where the valley reflects the previous run: an extra Wailer, a Beacon already
-  lit, a townsperson who remembers your name, and harder fog nights — replayability built from
-  existing systems and derived state.
+**Status:** Implemented. A won run (the Highway Exit's `gameWon` / endless mode) can begin again as
+an **Echo Cycle** from the credits card ("Begin Again"), the title card (`N`) or the pause menu.
+Everything the valley remembers is derived from one optional positive `progression.cycle` integer
+(save schema stays v8 — a conditional additive key, ordinary-run payloads unchanged):
+
+- **A Beacon already lit** — Beacon #1 at the Homestead starts the cycle burning, with its crown,
+  world topology and static light applied; Beacon #3 is never pre-lit (it would lift the night).
+- **An extra Wailer** — `echoWailerCount(cycle)` = 1 + min(2, cycle): 2 midnight Wailers on Echo
+  Cycle 1, 3 from Cycle 2 on.
+- **A townsperson who remembers your name** — Marge's first conversation of the cycle uses her
+  `remembers` dialogue pool (selected above `firstMeeting`, below a locked-door knock, only while
+  un-met).
+- **Harder fog nights** — echo Fog/Wall Nights fall on odd nights 3, 5, 7, … (Storm Nights 4, 10,
+  16 stay even and keep precedence), add 0/1/2 extra Homestead crop-wave Crawlers (wave cap 2 → 3
+  → 4) and thicken the fog-wall banks ×1.15 / ×1.30.
+- **Showcase** — the title card names the echo cycle and its echoes, the credits card offers
+  "Begin Again", the pause menu carries a New Game+ row once won, and starting New Game+ writes the
+  new cycle to the `'auto'` slot immediately; KeyR remains the plain cycle-0 fresh run.

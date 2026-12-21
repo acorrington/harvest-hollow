@@ -316,6 +316,8 @@ export function createDialogueOverlay({ engine, session, onBrowseShop = null, on
    * @param {string} id a key of {@link TOWNSFOLK}
    * @param {object} [context] the interaction context the shell supplies
    * @param {boolean} [context.lockedDoor] the NPC is indoors behind a locked door
+   * @param {boolean} [context.remembers] M16 (Q-194): on an echo (New Game+) cycle this NPC
+   *   remembers the farmer from a previous run — forwarded to the selector's `remembers` gate
    * @param {boolean} [context.nearBeacon] the player is standing near a beacon
    * @param {boolean} [context.afterBeacon] M11: a Beacon was relit in the last two days — the
    *   townsfolk's afterglow pool
@@ -339,6 +341,9 @@ export function createDialogueOverlay({ engine, session, onBrowseShop = null, on
       minute,
       lockedDoor: context.lockedDoor === true,
       met: entry.met === true,
+      // M16 (Q-194): echo-cycle memory — only the shell's `socialContext` sets this, and only for
+      // Marge with `met` still false; the selector still gives a locked-door knock precedence.
+      remembers: context.remembers === true,
       nearBeacon: context.nearBeacon === true,
       afterBeacon: context.afterBeacon === true,
       beaconsLit: Number.isInteger(context.beaconsLit) ? context.beaconsLit : 0,

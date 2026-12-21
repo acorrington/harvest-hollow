@@ -549,6 +549,13 @@ const MARGE = Object.freeze({
     firstMeeting: Object.freeze([
       'Marge wipes the counter. "Fresh face! Good. Sit down, eat something, and stop letting that thing outside win."',
     ]),
+    // M16 (Q-194): the echo-cycle first conversation — on New Game+ Marge remembers the farmer
+    // who walked out of (or stayed in) the hollow on the previous run. Selected only while
+    // `met` is still false and the shell passes `remembers: true`; once met, the other pools run.
+    remembers: Object.freeze([
+      'Marge looks up from the counter before you speak. "I remember you, honey — I remember your name. You came back."',
+      '"Back at my counter again. I remembered your face and your name the moment you walked in."',
+    ]),
     daytime: Object.freeze([
       '"Stew\'s hot, the pie\'s honest, and the notice board\'s got work for anyone brave enough."',
       '"You eat real food or you eat the dark, farmer. Your pick."',

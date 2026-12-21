@@ -67,6 +67,8 @@ export function stormNightAt({ daysPlayed = 1, day1IntroDone = false, beacons = 
  * @returns {{ active: boolean, reason: string }}
  */
 export function fogWallNightAt(state = {}) {
+  // M16 (Q-194): the full state (including `cycle`) rides into `fogNightAt` so echo cycles tighten
+  // the Fog-Wall cadence to odd nights 3, 5, 7, ... alongside the M10 schedule.
   const fog = fogNightAt(state);
   return { active: fog.active, reason: fog.active ? 'fog-wall-night' : fog.reason };
 }
@@ -86,11 +88,11 @@ export function firstCryAt({ daysPlayed = 1, day1IntroDone = false, beacons = nu
 
 /**
  * Tonight's signature identity, in precedence order. Always answers a frozen-shaped object.
- * @param {{ daysPlayed?: number, day1IntroDone?: boolean, beacons?: object|null }} [state]
+ * @param {{ daysPlayed?: number, day1IntroDone?: boolean, beacons?: object|null, cycle?: number }} [state]
  * @returns {{ id: string, label: string, reason: string, storm: boolean, fogWall: boolean,
  *   watcher: boolean, firstCry: boolean }}
  */
-export function signatureNightAt({ daysPlayed = 1, day1IntroDone = false, beacons = null } = {}) {
+export function signatureNightAt({ daysPlayed = 1, day1IntroDone = false, beacons = null, cycle = 0 } = {}) {
   const base = { storm: false, fogWall: false, watcher: false, firstCry: false };
   if (beacons?.mine === true) {
     return { ...base, id: 'lifted', label: 'The Fog Lifts', reason: 'beacon-3-highway-open' };
@@ -107,7 +109,7 @@ export function signatureNightAt({ daysPlayed = 1, day1IntroDone = false, beacon
   if (stormNightAt({ daysPlayed, day1IntroDone, beacons }).active) {
     return { ...base, id: 'storm', label: 'Storm Night', reason: 'storm-night', storm: true };
   }
-  if (fogWallNightAt({ daysPlayed, day1IntroDone, beacons }).active) {
+  if (fogWallNightAt({ daysPlayed, day1IntroDone, beacons, cycle }).active) {
     return { ...base, id: 'fogWall', label: 'Fog-Wall Night', reason: 'fog-wall-night', fogWall: true };
   }
   return { ...base, id: 'quiet', label: 'Quiet Night', reason: 'clear-night' };

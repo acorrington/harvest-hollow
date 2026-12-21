@@ -161,6 +161,10 @@ const { DAY_END_MINUTE } = await import('../games/harvest-hollow/constants.js');
 // entry point (`triggerCozyFail('passOut')`), so the rollover check below pins the 50/100 wake the
 // resolver hands `beginSleep` — not the full refill the bed and the KeyT debug rollover still give.
 const { FAIL_WAKE_STAMINA } = await import('../js/monsters/cozyFail.js');
+// M16 (Q-194): the pure echo rules and the overworld beacon landmarks the New Game+ check reads.
+const { echoCycle } = await import('../js/progression/valleyRemembers.js');
+const { OVERWORLD_KEY, OVERWORLD_LANDMARKS } = await import('../js/world/overworld.js');
+const { MineShaft } = await import('../js/locations/MineShaft.js');
 // Milestone 2: the three lighting modules — the day clock's arithmetic, the lantern bag and the
 // per-location light registry. main.js already pulled them in (same specifier resolution, so the
 // very instances the shell runs with); importing them directly lets the checks below pin the pure
@@ -3802,6 +3806,209 @@ check('M15 Atmosphere & Showcase: Photo Mode overlay is headless-safe null, post
     // Clear on title (runtime-only memory).
     game.showTitle();
     assert.deepEqual(game.state.tipsSeen, {}, 'showTitle clears the first-time tip memory');
+  } finally {
+    doc.getElementById = savedGetElementById;
+    doc.documentElement = savedDocumentElement;
+  }
+});
+
+check('M16 The Valley Remembers: New Game+ rolls a fresh echo cycle (pre-lit Beacon #1, extra Wailers, Marge remembers, odd-night fog) and KeyR returns to a plain run', () => {
+  const canvas = makeCanvas({ parentWidth: 2560, parentHeight: 1440 });
+  const savedGetElementById = doc.getElementById;
+  const savedDocumentElement = doc.documentElement;
+  doc.getElementById = (id) => (id === 'game' ? canvas : null);
+  doc.documentElement = { setAttribute() {}, dataset: {} };
+  try {
+    const game = mainModule.startGame({ canvas });
+    const engine = game.engine;
+    const { session } = game;
+    engine.stop();
+    own(engine);
+    engine.start();
+    keys.down('Enter');
+    keys.up('Enter');
+    drive(engine, 2);
+    const p = session.state.progression;
+    // Fresh run: not won, no echo cycle, nobody remembers you, New Game+ refused.
+    assert.equal(game.beginNewGamePlus(), false, 'New Game+ is refused before the run is won');
+    assert.equal(game.echoesNow().active, false, 'a fresh run carries no echoes');
+    assert.equal(echoCycle(p), 0);
+    assert.equal(game.socialContext(false, 'marge').remembers, false, 'Marge does not remember a first run');
+    // A won run (all three Beacons, highway open, epilogue done).
+    p.gameWon = true;
+    p.endlessMode = true;
+    p.day1IntroDone = true;
+    p.beatIndex = 4;
+    p.starterChestClaimed = true;
+    session.state.daysPlayed = 6;
+    session.state.beacons.homestead = true;
+    session.state.beacons.woods = true;
+    session.state.beacons.mine = true;
+    assert.equal(game.socialContext(false, 'marge').remembers, false, 'the first run itself is not an echo cycle');
+    // M16 review fix: beginNewGamePlus refuses mid-sleep and mid-fade (like KeyR).
+    game.state.sleeping = true;
+    assert.equal(game.beginNewGamePlus(), false, 'New Game+ refuses while sleeping');
+    game.state.sleeping = false;
+    game.state.fadeTarget = 1;
+    assert.equal(game.beginNewGamePlus(), false, 'New Game+ refuses mid-fade');
+    game.state.fadeTarget = 0;
+    assert.equal(session.state.progression.cycle, undefined, 'refused New Game+ never touches the progression');
+    // M16 review fix: dirty the overworld scenery and mine statics like a finished run would, so
+    // the New Game+ rollback (and its immediate auto-save) can prove they are reset.
+    const owDirty = session.locations.get(OVERWORLD_KEY);
+    const baseScenery = owDirty.sceneryBaseline?.[0];
+    assert.ok(baseScenery != null, 'the overworld exposes its scenery baseline');
+    owDirty.applySceneryChanges([{ kind: baseScenery.kind, tx: baseScenery.tx, ty: baseScenery.ty, removed: true }]);
+    assert.ok(owDirty.serializeSceneryChanges().length > 0, 'scenery damaged before New Game+');
+    assert.equal(owDirty.getObjectAt(baseScenery.tx, baseScenery.ty), null, 'baseline scenery prop removed');
+    MineShaft.permanentMineChanges.set(3, { platformContainersLeft: 2, chestsLeft: 0, coalCartsLeft: 0, elevator: 5 });
+    MineShaft.numberOfCraftedStairsUsedThisRun = 4;
+    MineShaft.mushroomLevelsGeneratedToday.add(4);
+    // Begin New Game+ (Echo Cycle 1).
+    assert.equal(game.beginNewGamePlus(), true, 'New Game+ begins from a won run');
+    assert.equal(session.state.progression.cycle, 1, 'progression carries the echo cycle');
+    assert.equal(session.state.progression.gameWon, false);
+    assert.equal(session.state.progression.endlessMode, false);
+    assert.equal(session.state.progression.beatIndex, 0);
+    assert.equal(session.state.progression.day1IntroDone, false);
+    assert.equal(session.state.progression.starterChestClaimed, false);
+    assert.deepEqual({ ...session.state.beacons }, { homestead: true, woods: false, mine: false }, 'Beacon #1 already lit');
+    const ow = session.locations.get(OVERWORLD_KEY);
+    const b1 = OVERWORLD_LANDMARKS.beacon1;
+    const b2 = OVERWORLD_LANDMARKS.beacon2;
+    assert.equal(ow.getObjectAt(b1.x, b1.y)?.lit, true, 'Beacon #1 crown burns');
+    assert.match(String(ow.interactableAt(b1.x, b1.y)?.message ?? ''), /burns steady/);
+    assert.notEqual(ow.getObjectAt(b2.x, b2.y)?.lit, true, 'Beacon #2 stays cold');
+    const lights = session.state.night.lightRegistry.lights;
+    assert.ok(lights.some((l) => l.locationKey === OVERWORLD_KEY && l.kind === 'beacon' && l.x === b1.x && l.y === b1.y),
+      'Beacon #1 static light seeded in the registry');
+    assert.equal(lights.some((l) => l.locationKey === OVERWORLD_KEY && l.kind === 'beacon' && l.x === b2.x && l.y === b2.y), false,
+      'Beacon #2 has no static light');
+    // M16 review fix: the rollback restored the pristine forest and reset the mine statics, and
+    // the auto-save snapshot carries the clean shapes (not the finished run's cleared world).
+    assert.equal(ow.serializeSceneryChanges().length, 0, 'NG+ restores pristine overworld scenery');
+    assert.ok(ow.getObjectAt(baseScenery.tx, baseScenery.ty) != null, 'the baseline scenery prop is restored');
+    assert.equal(MineShaft.permanentMineChanges.size, 0, 'NG+ resets permanentMineChanges');
+    assert.equal(MineShaft.numberOfCraftedStairsUsedThisRun, 0, 'NG+ resets crafted stairs');
+    assert.equal(MineShaft.mushroomLevelsGeneratedToday.size, 0, 'NG+ resets mushroom-level marks');
+    const echoSnap = session.exportSnapshot();
+    assert.equal(echoSnap.state.progression.cycle, 1, 'cycle is serialized');
+    assert.equal((echoSnap.mine?.permanentMineChanges ?? []).length, 0, 'auto-save snapshot carries clean mine statics');
+    assert.equal((echoSnap.locations?.Overworld?.scenery ?? []).length, 0, 'auto-save snapshot carries pristine scenery');
+    assert.equal(session.state.daysPlayed, 1);
+    assert.equal(game.world.day, 1);
+    assert.equal(game.world.clock, 360);
+    assert.equal(game.state.screen, 'playing');
+    assert.equal(game.state.introSeen, true, 'echo cycles skip the fresh-run storybook');
+    assert.match(game.state.toast, /Echo Cycle 1/);
+    // Marge remembers your name on the cycle; the others do not.
+    assert.equal(game.socialContext(false, 'marge').remembers, true, 'Marge remembers on an echo cycle');
+    assert.equal(game.socialContext(false, 'gideon').remembers, false);
+    assert.equal(game.socialContext(true, 'marge').remembers, true, 'the knock context carries it too');
+    // Fog nights on Echo Cycle 1: Day 5 (odd) is a fog/wall night; Day 6 is quiet.
+    session.state.progression.day1IntroDone = true;
+    session.state.daysPlayed = 5;
+    game.world.clock = 1320; // 22:00, night
+    game.state.phase = 'night';
+    assert.equal(game.isFogNightNow(), true, 'odd Night 5 is an echo fog night');
+    assert.equal(game.signatureNightNow().id, 'fogWall');
+    session.state.daysPlayed = 6;
+    assert.equal(game.isFogNightNow(), false, 'even Night 6 is quiet on cycle 1');
+    // Extra Wailer: on Night 2 at midnight Echo Cycle 1 raises 2 Wailers; a plain run raises 1.
+    session.state.daysPlayed = 2;
+    session.state.beacons.mine = false;
+    game.world.clock = 1439;
+    game.state.audioPrevMinute = 1439;
+    game.state.phase = 'night';
+    const countWailers = () => (session.activeLocation?.characters ?? [])
+      .filter((c) => c.isMonster === true && c.archetype === 'wailer' && c.outdoorRaid === true).length;
+    assert.equal(countWailers(), 0);
+    game.world.clock = 1440;
+    drive(engine, 4);
+    assert.equal(game.state.wailersSpawnedTonight, 2, `Echo Cycle 1 raises 2 Wailers (got ${game.state.wailersSpawnedTonight})`);
+    assert.equal(countWailers(), 2);
+    drive(engine, 4);
+    assert.equal(countWailers(), 2, 'the quota caps at 2 on cycle 1');
+    // KeyR is always a plain fresh run again: cycle gone, beacons dark again, echo hooks off.
+    keys.down('KeyR');
+    keys.up('KeyR');
+    drive(engine, 2);
+    assert.equal('cycle' in session.state.progression, false, 'KeyR clears the echo cycle');
+    assert.deepEqual({ ...session.state.beacons }, { homestead: false, woods: false, mine: false });
+    assert.equal(ow.getObjectAt(b1.x, b1.y)?.lit, false, 'KeyR un-lights Beacon #1 again');
+    assert.equal(game.echoesNow().active, false);
+    assert.equal(game.state.wailersSpawnedTonight, 0);
+    assert.match(game.state.toast, /Fresh farm, same seed/);
+    // M16 review fix: a legacy `wailerSpawnedTonight = true` with no count blocks on cycle 0 too.
+    session.state.progression.day1IntroDone = true;
+    session.state.daysPlayed = 2;
+    session.state.beacons.mine = false;
+    game.world.clock = 1439;
+    game.state.audioPrevMinute = 1439;
+    game.state.phase = 'night';
+    game.state.wailerSpawnedTonight = true;
+    game.state.wailersSpawnedTonight = 0;
+    game.world.clock = 1440;
+    drive(engine, 4);
+    assert.equal(countWailers(), 0, 'legacy wailerSpawnedTonight=true with count 0 blocks on a plain run');
+    game.state.wailerSpawnedTonight = false;
+    // ...and a plain night raises exactly 1 Wailer.
+    game.world.clock = 1439;
+    game.state.audioPrevMinute = 1439;
+    game.world.clock = 1440;
+    drive(engine, 4);
+    assert.equal(game.state.wailersSpawnedTonight, 1, 'a plain run still raises 1 Wailer');
+    assert.equal(countWailers(), 1);
+    // M16 review fix: reloading the Echo Cycle auto-save via SNAPSHOT_IMPORTED restores cycle 1 with
+    // Beacon #1 lit (world flip + static light) and Marge remembering.
+    session.importSnapshot(echoSnap);
+    drive(engine, 2);
+    assert.equal(session.state.progression.cycle, 1, 'reloaded echo save keeps cycle 1');
+    assert.deepEqual({ ...session.state.beacons }, { homestead: true, woods: false, mine: false });
+    assert.equal(ow.getObjectAt(b1.x, b1.y)?.lit, true, 'Beacon #1 relit from the restored bag');
+    const lightsAfterLoad = session.state.night.lightRegistry.lights;
+    assert.ok(lightsAfterLoad.some((l) => l.locationKey === OVERWORLD_KEY && l.kind === 'beacon' && l.x === b1.x && l.y === b1.y),
+      'Beacon #1 static light re-seeded on reload');
+    assert.equal(game.socialContext(false, 'marge').remembers, true, 'Marge still remembers after reload');
+    // M16 review fix: echo fog nights raise the Homestead crop-wave cap — 3 Crawlers on Cycle 1,
+    // 4 on Cycle 2 (with Beacon #1 already lit).
+    const runFogWave = (cycle) => {
+      game.resetToFreshRun(cycle);
+      session.state.progression.day1IntroDone = true;
+      session.state.daysPlayed = 5;
+      session.state.beacons.mine = false;
+      game.world.clock = 1169;
+      game.state.audioPrevMinute = 1169;
+      game.state.phase = 'dusk';
+      drive(engine, 1);
+      game.world.clock = 1170; // nightfall edge -> spawnNightThreats
+      drive(engine, 2);
+      return (session.activeLocation?.characters ?? [])
+        .filter((c) => c.isMonster === true && c.outdoorRaid === true && c.fogNightCrawler === true).length;
+    };
+    assert.equal(runFogWave(1), 3, 'Echo Cycle 1 fog wave cap is 3 (2 + 1)');
+    assert.equal(runFogWave(2), 4, 'Echo Cycle 2 fog wave cap is 4 (2 + 2)');
+    // Cycle 2 from an echo winner: 3 Wailers, and the title card's N begins Echo Cycle 3.
+    game.resetToFreshRun(1);
+    session.state.progression.gameWon = true;
+    session.state.progression.endlessMode = true;
+    session.state.progression.cycle = 1;
+    assert.equal(game.beginNewGamePlus(), true);
+    assert.equal(session.state.progression.cycle, 2);
+    assert.equal(game.echoesNow().wailersPerNight, 3, 'cycle 2 raises 3 Wailers');
+    assert.match(game.state.toast, /Echo Cycle 2/);
+    // Title path: a won live run -> showTitle -> KeyN begins the next cycle and lifts the card.
+    game.showTitle();
+    session.state.progression.gameWon = true;
+    session.state.progression.endlessMode = true;
+    keys.down('KeyN');
+    keys.up('KeyN');
+    drive(engine, 2);
+    assert.equal(game.state.screen, 'playing', 'N on the title lifts into the echo cycle');
+    assert.equal(session.state.progression.cycle, 3);
+    assert.equal(game.state.introSeen, true);
+    assert.match(game.state.toast, /Echo Cycle 3/);
+    game.showTitle();
   } finally {
     doc.getElementById = savedGetElementById;
     doc.documentElement = savedDocumentElement;

@@ -35,6 +35,7 @@
 
 import { OVERWORLD_KEY } from '../world/overworld.js';
 import { MIDNIGHT_MINUTE, DAY_END_MINUTE } from '../lighting/HollowClock.js';
+import { echoFogNightDue, normalizeEchoCycle } from '../progression/valleyRemembers.js';
 
 /** The night-1 rail's scripted pieces: crawler count range, the dormant-stare geometry. */
 export const NIGHT1_RAIL = Object.freeze({
@@ -186,13 +187,21 @@ export const FOG_NIGHT_EVERY = 3;
  * @param {number} [state.daysPlayed=1] 1-based day counter (Night N is played during Day N)
  * @param {boolean} [state.day1IntroDone=false] the Day-1 onboarding closed flag
  * @param {{ homestead: boolean, woods: boolean, mine: boolean }|null} [state.beacons=null]
+ * @param {number} [state.cycle=0] M16 (Q-194): the echo cycle — on NG+ (cycle >= 1) Fog Nights
+ *   fall every second night on odd nights from Night 3 (3, 5, 7, ...; Storm Nights 4, 10, 16 stay
+ *   even and keep their precedence). 0/omitted keeps the M10 cadence exactly.
  * @returns {{ active: boolean, reason: string }}
  */
-export function fogNightAt({ daysPlayed = 1, day1IntroDone = false, beacons = null } = {}) {
+export function fogNightAt({ daysPlayed = 1, day1IntroDone = false, beacons = null, cycle = 0 } = {}) {
   if (beacons?.mine === true) return { active: false, reason: 'beacon-3-highway-open' };
   if (day1IntroDone !== true) return { active: false, reason: 'day-1-onboarding' };
-  if (!(Number.isInteger(daysPlayed) && daysPlayed >= FOG_NIGHT_EVERY && daysPlayed % FOG_NIGHT_EVERY === 0)) {
+  if (!(Number.isInteger(daysPlayed) && daysPlayed >= FOG_NIGHT_EVERY)) {
     return { active: false, reason: 'clear-night' };
   }
+  // M16 (Q-194): echo cycles tighten the cadence to every second night (odd nights 3, 5, 7, ...).
+  const onCadence = normalizeEchoCycle(cycle) > 0
+    ? echoFogNightDue(daysPlayed, cycle)
+    : daysPlayed % FOG_NIGHT_EVERY === 0;
+  if (!onCadence) return { active: false, reason: 'clear-night' };
   return { active: true, reason: 'fog-night' };
 }

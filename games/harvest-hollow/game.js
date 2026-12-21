@@ -188,6 +188,16 @@ import {
   createProgressionState, advanceBeat, endDay1, claimStarterChest, nextLead,
   objective as progressionObjective, chooseEpilogue,
 } from '../../js/progression/hollowProgression.js';
+// M16 (The Valley Remembers, Q-194): the pure New Game+ / echo rules derived from one optional
+// `progression.cycle` integer (extra Wailers, pre-lit Beacon #1, Marge's memory, harder fog nights).
+import {
+  echoesFor, echoCycle, nextEchoCycle, echoWailerCount, echoFogWaveBonus, echoFogDensityScale,
+  echoStartToast,
+} from '../../js/progression/valleyRemembers.js';
+// M16 review fix: the mine's class-level statics (looted chests/carts/elevators, crafted stairs,
+// mushroom levels) — `resetToFreshRun` resets them with the serializer's own helper so a New Game+
+// cycle never inherits the finished run's cleared floors.
+import { MineShaft } from '../../js/locations/MineShaft.js';
 import { checkBeaconRecipe, relightBeacon, isBeaconLit } from '../../js/lighting/beacons.js';
 // Gate-2: `NIGHT1_RAIL` rides with the plan — Q-163 keeps the rail's distances (standoff, melt)
 // in the plan's own table, and the shell's watcher tile and melt radius read them from there.
@@ -528,21 +538,30 @@ export function registerGame(engine, options = {}) {
     return cropLightsFor(loc.terrainFeatures, { isNight: isNight(world.clock) });
   }
 
-  /** M10: is tonight a Fog Night (every third night from Night 3, onboarding closed, no Beacon #3)? */
+  /** M16 (Q-194): the live echo cycle carried by the progression bag (0 on an ordinary run). */
+  function echoesNow() { return echoesFor(echoCycle(session.state.progression)); }
+
+  /**
+   * M10 / M16: is tonight a Fog Night? Every third night from Night 3 on an ordinary run; on an
+   * echo cycle (New Game+) every second night — odd nights 3, 5, 7, ... (Storm Nights 4, 10, 16
+   * stay even). The echo cycle also adds extra Homestead fog-wave Crawlers and thicker fog banks.
+   */
   function isFogNightNow() {
     return fogNightAt({
       daysPlayed: session.state.daysPlayed,
       day1IntroDone: session.state.progression?.day1IntroDone === true,
       beacons: session.state.beacons,
+      cycle: echoCycle(session.state.progression),
     }).active;
   }
 
-  /** M13 (Q-192): the shared pure input read for the signature-night rules. */
+  /** M13 (Q-192): the shared pure input read for the signature-night rules (M16: carries cycle). */
   function signatureNightInput() {
     return {
       daysPlayed: session.state.daysPlayed,
       day1IntroDone: session.state.progression?.day1IntroDone === true,
       beacons: session.state.beacons,
+      cycle: echoCycle(session.state.progression),
     };
   }
   /** M13: tonight's signature identity (watcher / firstCry / storm / fogWall / quiet / lifted). */
@@ -1092,6 +1111,9 @@ export function registerGame(engine, options = {}) {
     // Q-172: runtime once-per-night latch for The Wailer's midnight spawn. Cleared in
     // despawnNightThreats (dawn, KeyR, load) — never serialized.
     wailerSpawnedTonight: false,
+    // M16 (Q-194): how many Wailers rose tonight (1 on an ordinary run, up to 3 on echo cycles).
+    // `wailerSpawnedTonight` stays the legacy "at least one rose" boolean the M12 dawn read uses.
+    wailersSpawnedTonight: 0,
     // Milestone 5: the epilogue card's open flag — `true` while the Highway Exit's credits card is
     // up (Drive Out / Stay / Return to Title). Runtime-only; a load always lands post-choice
     // (the `gameWon` save resumes endless), so it never restores open.
@@ -1787,6 +1809,12 @@ export function registerGame(engine, options = {}) {
       continueFromTitle();
       return true;
     }
+    if (event.code === 'KeyN') {
+      // M16 (Q-194): New Game+ from the title card — only once the live run is won (the title
+      // legend names the key then). A fresh/unwon session just swallows N like any other key.
+      if (session.state.progression?.gameWon === true) beginNewGamePlus();
+      return true;
+    }
     if (TITLE_KEYS.includes(event.code)) beginNewRun();
     // Everything else is swallowed too: on a title screen a stray `W` should not queue a step the
     // farmer takes the instant the card lifts.
@@ -1938,6 +1966,9 @@ export function registerGame(engine, options = {}) {
       }
       toast('Vance drives out at dawn — you take the lantern and keep the watch.');
     },
+    // M16 (Q-194): "Begin Again" on the credits card — lifts into the next echo cycle (the valley
+    // remembers: Beacon #1 already burns, extra Wailers, Marge remembers your name, harder fog).
+    onNewGamePlus: () => beginNewGamePlus(),
     onReturnToTitle: () => showTitle(),
   });
 
@@ -1984,6 +2015,69 @@ export function registerGame(engine, options = {}) {
       return true;
     }
     return startPlaying();
+  }
+
+  /**
+   * M16 (Q-194): New Game+ — begin the next echo cycle from a won run (`gameWon`). Callable from
+   * the epilogue credits (Drive Out / Take the Watch), the title card on a live won run (`N`) and
+   * the pause menu row (shown only once won). Rolls the fresh run back through
+   * `resetToFreshRun(nextCycle)` so every fresh-run invariant holds, closes any card still holding
+   * a pause, lifts the title if we came from the title card, and writes the new cycle to the
+   * `'auto'` slot immediately so Continue resumes the echo run across a reload.
+   * @returns {boolean} true when the echo cycle began
+   */
+  function beginNewGamePlus() {
+    const progression = session.state.progression;
+    if (progression == null || progression.gameWon !== true) return false;
+    if (state.sleeping || state.fadeTarget !== 0) return false;
+    const wasTitle = state.screen === 'title';
+    const next = nextEchoCycle(progression);
+    // Close the cards that could hold a pause reason or sit over the fresh valley. The title card
+    // pauses under 'title' (startPlaying lifts it below); the epilogue holds 'epilogue' here.
+    // M16 review fix: the mine prompt joins the list and `introReturn` resets like showTitle/load.
+    epilogueOverlay?.close();
+    pauseOverlay?.close();
+    introOverlay?.close();
+    minePrompt?.close();
+    introReturn = 'title';
+    photoOverlay?.close();
+    fieldGuideOverlay?.close();
+    fieldNotesOverlay?.close();
+    beaconVisionOverlay?.close();
+    mapOverlay?.close();
+    saveOverlay?.close();
+    shopOverlay?.close();
+    dialogueOverlay?.close();
+    npcShopOverlay?.close();
+    noticeBoardOverlay?.close();
+    resetToFreshRun(next);
+    // An echo cycle skips the fresh-run storybook (resetToFreshRun already sets introSeen).
+    state.introSeen = true;
+    if (wasTitle) {
+      // Lift the card through the normal seam so screen/mode/touch all land as a fresh start, then
+      // put the echo line over startPlaying's generic day toast.
+      startPlaying();
+      toast(echoStartToast(next));
+    } else if (state.screen !== 'playing') {
+      // M16 review fix: a stale intro/epilogue screen (e.g. a scripted call while the storybook
+      // closed underneath) still lands on the live play screen with the strip restored.
+      state.screen = 'playing';
+      if (touchMode.isTouch) touchControls?.show();
+      state.swallowUsePress = true;
+      engine.resume('intro');
+      engine.resume('title');
+      engine.resume('epilogue');
+      engine.gameMode = GameEngine.GameMode.Playing;
+      toast(echoStartToast(next));
+    }
+    // The new cycle is deliberate, so write it to the auto slot now (a KeyR fresh run never writes
+    // here on its own): a reload or Continue resumes the echo cycle instead of the finished run.
+    try {
+      session.dispatch({ type: 'SAVE_GAME', slot: 'auto' });
+    } catch {
+      // A refused write leaves the live cycle running; the next sleep auto-save retries.
+    }
+    return true;
   }
 
   // M11 (Q-188): the Beacon relight vision card + Field Notes journal. Both are DOM-safe (null
@@ -2093,11 +2187,15 @@ export function registerGame(engine, options = {}) {
   /**
    * M12 (Q-189): the shared situational context for townsfolk talk and locked-door knocks — the
    * M11 beacon fields plus the four new state-reactive inputs (Beacons lit, a Wailer last night,
-   * rain, produce carried).
+   * rain, produce carried). M16 (Q-194): `remembers` is true only on an echo cycle for the one
+   * townsperson who remembers the farmer (Marge), so her first conversation runs the `remembers`
+   * pool instead of `firstMeeting`.
    */
-  function socialContext(lockedDoor) {
+  function socialContext(lockedDoor, npcId = null) {
+    const echoes = echoesNow();
     return {
       lockedDoor,
+      remembers: npcId != null && echoes.remembersNpc === npcId,
       nearBeacon: beaconNear(),
       afterBeacon: beaconAfterglowActive(),
       beaconsLit: beaconsLitCount(),
@@ -2500,6 +2598,11 @@ export function registerGame(engine, options = {}) {
     onPhotoMode: () => openPhotoMode(),
     onFieldGuide: () => openFieldGuide(),
     onFieldNotes: () => openFieldNotes(),
+    // M16 (Q-194): New Game+ row — hidden until the live run is won (gameWon), labelled with the
+    // cycle it will begin (nextEchoCycle). Clicking it rolls straight into beginNewGamePlus().
+    onNewGamePlus: () => beginNewGamePlus(),
+    canNewGamePlus: () => session.state.progression?.gameWon === true,
+    newGamePlusLabel: () => `New Game+ · Echo Cycle ${nextEchoCycle(session.state.progression)}`,
     onTitle: () => showTitle(),
     settings,
   });
@@ -2842,6 +2945,235 @@ export function registerGame(engine, options = {}) {
   }
 
   /**
+   * M16 (Q-194) / KeyR: the shared fresh-run rollback. `cycle = 0` is the ordinary KeyR reset
+   * ("Fresh farm, same seed."); a positive echo cycle is a New Game+ ("The Valley Remembers") —
+   * the same rollback plus the valley's echoes, all derived from that single number: Beacon #1
+   * at the Homestead starts lit (world topology + static light applied), the progression carries
+   * `cycle`, and the toast names the extra Wailers, Marge's memory and the thicker fog nights.
+   * Everything else (empty purse at 50g, bare farm, dark woods/mine Beacons, closed highway,
+   * fresh clock, re-armed bells, reset bags/transients) is identical for both paths.
+   * @param {number} [cycle=0] 0 = ordinary fresh run; 1.. = echo cycle (New Game+)
+   */
+  function resetToFreshRun(cycle = 0) {
+    const echo = echoesFor(cycle);
+    // The farmer's own reset comes FIRST: neither `WARP_LOCATION` nor `ADVANCE_DAY` touches the
+    // player state — `warpFarmer` only moves the character map, tile and facing, and the
+    // stamina/exhaustion recovery lives in `beginSleep`. KeyR is a raw hotkey that can fire
+    // mid-swing, so without this an exhausted farmer would start Day 1 with 0 stamina, an
+    // in-flight `toolSwing` frozen (the dead state `Farmer.forceCanMove`, L7128-7143, exists to
+    // recover from), and the prior can/inventory on a freshly regenerated farm. `Player.reset`
+    // (Player.js L77-117) is that recovery: it clears the swing, refills stamina and health, tops the can and
+    // re-selects the hoe. It re-centres the spawn too, but the warp below is what re-members him
+    // after the rollover detaches him.
+    // Phase 14: a fresh run also forgets the forge and the skills. `ADVANCE_DAY` below ticks
+    // `farmer.dayupdate` (Game1.cs L7915), so a queued tool would count down on the reset day
+    // and finish on Day 1 of a run that never bought it; the XP/levels and the upgraded
+    // hotbar would carry into the new run as well. Clear them here, before the rollover —
+    // the stone-tier gear restock is the shape `Player` boots with (`Player#restockStartGear`),
+    // and the `player.reset()` below re-selects the hoe off it.
+    player.toolBeingUpgraded = null;
+    player.daysLeftForToolUpgrade = 0;
+    player.experiencePoints = [0, 0, 0, 0, 0, 0]; // Farmer.cs L211
+    player.farmingLevel = 0;
+    player.fishingLevel = 0;
+    player.foragingLevel = 0;
+    player.miningLevel = 0;
+    player.combatLevel = 0;
+    player.luckLevel = 0;
+    player.newLevels = []; // Farmer.cs L203
+    // Milestone 5: a fresh run starts EMPTY-HANDED — the five starter tools and the seed
+    // stacks are the porch chest's beat-2 loot (`grantStarterChestGear`), not birthright.
+    // `stripStartGear` nulls every slot (tools, seeds, backpack alike) and parks the hand on
+    // the empty hoe slot; `player.reset()` below still re-centres, refills and clears the
+    // swing, and its hoe selection lands on the (now empty) slot 0 — null-safe by contract.
+    player.stripStartGear();
+    player.reset();
+    // The session reset goes through the commands, not around them: `world.day = 1` alone used to
+    // leave `session.state.day` at the rolled value (the next ADVANCE_DAY jumped the farm's day
+    // straight back up) and left the mine cache, the shaft locations and the farmer's
+    // character-map membership pointing wherever the last warp put them. One dispatch rolls the
+    // farm back to Day 1 the way `clearActiveMines` does (MineShaft.cs L4758-4765): cache and
+    // every `UndergroundMine*` location go, the farmer detaches from the deleted shaft, and the
+    // active key clears — then the warp home below re-members him on the fresh farm.
+    session.dispatch({ type: 'ADVANCE_DAY' });
+    // M16 review fix: ADVANCE_DAY clears the shaft cache but not the class-level mine statics —
+    // reset them with the serializer's own helper so a New Game+ cycle never inherits the finished
+    // run's looted chests/carts/elevators, crafted stairs or mushroom-level marks (and the immediate
+    // NG+ auto-save never bakes them into the new cycle).
+    MineShaft.resetStaticState();
+    // Phase 14 + Milestone 3: the rollover above moved the calendar and the weather with it, so a
+    // fresh run goes back to the boot state — Autumn (Fall) 1, Year 1, one day played, the day-one
+    // sun forecast, no flags raised. `totalDays = 56` is Fall 1 Y1 — two 28-day seasons past Spring
+    // 1 Y1 (WorldDate.js L177-186) — the same date the session was constructed with.
+    const w = session.state;
+    w.date.totalDays = 56;
+    w.daysPlayed = 1;
+    w.day = 1;
+    w.weatherForTomorrow = 'Sun';
+    w.wasRainingYesterday = false;
+    for (const flag of ['isRaining', 'isSnowing', 'isLightning', 'isDebrisWeather', 'isGreenRain']) {
+      w[flag] = false;
+      w.defaultWeather[flag] = false;
+    }
+    w.defaultWeather.weather = 'Sun';
+    w.defaultWeather.weatherForTomorrow = 'Sun';
+    w.defaultWeather.monthlyNonRainyDayCount = 0;
+    // Mirror the boot weather and season onto every registered location — the ADVANCE_DAY mirror
+    // (commands.js), run backwards to day one. The boot season is Autumn (Milestone 3), so the
+    // mirror lands on 'fall'; `world.generate()` below sows the turnip plot against it.
+    for (const loc of session.locations.values()) {
+      loc.isRaining = false;
+      loc.season = 'fall';
+    }
+    // The source never resets `deepestMineLevel` within a run — it only ever grows (MineShaft.cs
+    // L3431) — so a `KeyR` fresh run would otherwise keep the elevator floors already unlocked. A
+    // demo reset is a new run by definition, so the lock goes back to zero.
+    w.deepestMineLevel = 0;
+    world.day = 1;
+    world.clock = DAY_START_MINUTE;
+    // Milestone 2+5: a fresh run forgets the night too. The ADVANCE_DAY rollover above snuffed the
+    // lantern and aged the torches, but a new run starts with NO lantern fuel — the Personal
+    // Lantern is Vance's beat-1 gift (`LANTERN_MAX_FUEL` lands when the beat fires), and there
+    // are no placed lights. The statics (porch/streetlamp) are world furniture and stay; the
+    // Beacon statics re-seed off the dark beacons bag below. `state.phase` re-syncs to the
+    // fresh dawn so the HUD badge and the time system's bell edge never read a stale night.
+    const night = w.night;
+    if (night) {
+      if (night.lantern) {
+        night.lantern.fuel = 0; // Milestone 5: empty until Vance hands over the Personal Lantern
+        night.lantern.isOn = false;
+        night.lantern.autoOnFiredToday = false;
+      }
+      if (night.lightRegistry) {
+        night.lightRegistry.lights = night.lightRegistry.lights.filter((l) => !l.placed);
+      }
+    }
+    // Milestone 3: a fresh run forgets the townsfolk and the board too — the dialogue flags
+    // (`met`/`rotation`, Vance's `taught`) and the errand bag reset to the same empty slate
+    // `createStardewState` seeds (commands.js L208-210). The parked actors re-park off the
+    // fresh clock after the warp home below.
+    w.npcs = Object.fromEntries(TOWNSFOLK_IDS.map((id) => [id, { met: false, rotation: 0 }]));
+    w.errands = createErrandState();
+    // Milestone 9: a fresh run forgets the stations bag too — nothing discovered on the map,
+    // empty Greenhouse beds, no station used today, no cache claimed — and re-arms the
+    // low-stamina warning.
+    w.stations = createStationsState();
+    state.lowStaminaTold = false;
+    // M11 (Q-188): the runtime two-day Beacon afterglow does not survive a fresh run.
+    state.beaconAfterglow = null;
+    // M12 (Q-189): the runtime town-life markers do not survive a fresh run either.
+    state.wailerLastNight = false;
+    state.townRitualKey = null;
+    state.townChatKey = null;
+    // M14 (Q-190): combat-feel transients clear on the fresh run.
+    resetCombatFeel();
+    // M13 (Q-192): signature-night / pressure-room transients clear on the fresh run.
+    resetSignatureNights();
+    resetAtmosphereState();
+    // Milestone 5: the Beacons go dark again and the Day-1 story bag rolls back to beat 0 —
+    // both IN PLACE, so the bag identities the closures and the serializer hold survive the
+    // reset. The fresh `foragedToday` empties with the rest (commands.js's ADVANCE_DAY clears
+    // it on the next rollover too, but a reset must not inherit yesterday's forage marks).
+    const beacons = w.beacons;
+    if (beacons != null) {
+      // M16 (Q-194): an echo cycle starts with Beacon #1 (Homestead) already lit; an ordinary run
+      // starts all-dark. Beacon #3 is never pre-lit (it would lift the whole night).
+      beacons.homestead = echo.beaconPreset === 'homestead';
+      beacons.woods = false;
+      beacons.mine = false;
+    }
+    if (w.progression != null) {
+      Object.assign(w.progression, createProgressionState());
+      // M11 review fix: the runtime-only Long Watch ending marker does not survive a fresh run.
+      delete w.progression.ending;
+      // M16 (Q-194): createProgressionState has no cycle key (the pinned fresh bag shape), so
+      // clear any old echo cycle explicitly and stamp the new one only on an echo run.
+      delete w.progression.cycle;
+      if (echo.active) w.progression.cycle = echo.cycle;
+    }
+    // Milestone 5/8: the overworld topology rolls back IN PLACE with the bag — the beacon
+    // crowns go cold, the glade fog returns and the SE Crash Site closes behind the Fallen
+    // Tree again (Q-7: a reset run ends up identical to a fresh boot's). The mine beacon
+    // needs no world flip: its brazier seed light is gated off the bag in commands.js.
+    const overworldLoc = session.locations.get(OVERWORLD_KEY);
+    if (overworldLoc != null) {
+      applyBeaconUnlight(overworldLoc, 'homestead');
+      applyBeaconUnlight(overworldLoc, 'woods');
+      applyHighwayState(overworldLoc, false);
+      // A fresh run's field is bare again: the worked soil/crops planted on the overworld in
+      // the old run belong to that run, the way `world.generate()` rebuilds the FarmWorld.
+      overworldLoc.terrainFeatures?.clear?.();
+      // M16 review fix: the forest and rocks are pristine again too — the old run's felled trees,
+      // stumps and broken rocks (Q-166 scenery) must never leak into an Echo Cycle or its auto-save.
+      overworldLoc.applySceneryChanges?.([]);
+      // M16 (Q-194): an echo cycle starts with Beacon #1 burning — its crown, message and forest
+      // canopy flip lit in place; the woods Beacon and the highway stay closed.
+      if (echo.beaconPreset === 'homestead') applyBeaconRelight(overworldLoc, echo.beaconPreset);
+    }
+    // The light rebuild runs AFTER the errand reset above, not at the placed-light filter higher
+    // up: the fresh bag earns no perk lamps, so the helper strips the old run's streetlamps and
+    // re-seeds the four statics the filter above kept. Running it before the reset would re-seed
+    // the OLD run's lamps off the stale bag.
+    rebuildWorldLights();
+    state.phase = phaseAt(world.clock);
+    // Milestone 6 (Gate-1 Q6): a fresh run's bell re-arms — the clock is dawn again, so the
+    // latch closes nowhere and the prev-minute edge starts clean.
+    state.audioBellRungToday = syncBellLatch(world.clock);
+    state.audioPrevMinute = world.clock;
+    // Milestone 4: a fresh run has no raid — the night's party (if the reset lands mid-night)
+    // leaves with the old run. The mine's band monsters carry no `outdoorRaid` tag and stay.
+    despawnNightThreats();
+    // Milestone 3: the Dusk Tonic's boost does not survive a fresh run — the timer and the
+    // stat it feeds go back together (`player.reset` above already zeroed `addedSpeed`).
+    state.speedBoostMinutesLeft = 0;
+    // Wallet: a fresh run seeds 50g (Milestone 3's purse) through the unearned bypass
+    // (Farmer.cs L2036-2039) so the seed never counts toward `totalMoneyEarned` — the `money`
+    // setter raises it on any increase (L2003-2006). `world.coins` forwards to the attached
+    // farmer, so the assignment below only keeps the standalone `_coins` fallback in step; the
+    // farmer is already at 50 by then, so the setter's raise guard (`value > previous`) stays
+    // quiet.
+    player.money = 0; // setter: a decrease never raises lifetime earnings
+    player.totalMoneyEarned = 0; // a fresh run is a new run: lifetime earnings start at zero
+    player.addUnearnedMoney(50); // L2036-2039: the unearned bypass
+    world.coins = 50; // forwards to the farmer (no raise) and syncs the fallback pot
+    world.harvested = 0;
+    // A fresh farm starts with an empty bin too: `generate()` rebuilds `buildings`/`shippingBin`
+    // but not the farm's shipped-item state, so the shared bin (Farm.cs L100-101) and the
+    // last-shipped record (L103-104) are cleared here, the way coins and the harvest count are.
+    world.sharedShippingBin.clear();
+    world.lastItemShipped = null;
+    world.generate();
+    // Warp to the fresh-run spawn unconditionally: Milestone 5 (Q-1) moved a new run's landing
+    // beside the Fallen Tree where Vance finds the farmer at 6:00 AM (beat 1); Milestone 8 puts
+    // that tree at the overworld's SE Crash Site (`OVERWORLD_START`). From a mine, shaft or
+    // interior this detaches him from the location the rollover just deleted. `player.reset`
+    // above re-centres the tile but touches no camera, so the `WARPED` listener snaps it.
+    session.dispatch({ type: 'WARP_LOCATION', ...OVERWORLD_START });
+    parkTownsfolk(); // the fresh dawn re-parks every townsfolk at their morning anchor
+    particles.clear();
+    state.readyToHarvest = 0;
+    state.exhaustionTold = false;
+    state.lowEnergyTold = false;
+    state.lowStaminaTold = false; // Milestone 9: the low-stamina warning re-arms at dawn / load
+    // Milestone 4: the fail-state transients die with the old run — a stale `pendingFail`
+    // latch would block the next real fail, and the resist-toast cooldown must not outlive it.
+    state.pendingFail = null;
+    state.resistToastCd = 0;
+    // Milestone 5: the story transients die with the old run too — the tree-inspect latch, the
+    // epilogue card's flag and the guardian-gate counter roll back to boot values (the rail
+    // watcher's reference went with `despawnNightThreats` above).
+    state.fallenTreeInspected = false;
+    state.epilogueOpen = false;
+    // M16 (Q-194): an echo cycle skips the fresh-run storybook (a returning player has seen it).
+    if (echo.active) state.introSeen = true;
+    state.f15GuardiansDown = 0;
+    engine.resume('menu');
+    // M16 (Q-194): ordinary run keeps 'Fresh farm, same seed.'; echo cycles name what changed.
+    toast(echoStartToast(echo.cycle));
+    return true;
+  }
+
+  /**
    * M4 (Q-154) / M5: the outdoor night spawn. On the phase edge INTO nightfall the shell asks the
    * pure {@link getNightSpawnPlan} ONE question and draws its answer: the plan decides WHAT spawns
    * tonight (the roster), WHERE the night-1 rail pieces stand, and the surge answer; the shell keeps
@@ -2889,10 +3221,12 @@ export function registerGame(engine, options = {}) {
     // `outdoorRaid`): a lit field — the counter-play — can leave the fog wave at 0 without letting
     // a re-entry top the normal roster up past its own cap of 3.
     const fogNight = isFogNightNow();
+    // M16 (Q-194): echo cycles raise the Homestead fog-wave cap by 0/1/2 (2 base -> 3 -> 4).
+    const fogWaveCap = FOG_NIGHT_WAVE_CAP + echoFogWaveBonus(echoCycle(session.state.progression));
     const spawnLights = cropLightsAt(loc);
     const normalAlive = () => loc.characters.filter((c) => c.isMonster === true && c.outdoorRaid === true && c.fogNightCrawler !== true).length;
     const fogAlive = () => loc.characters.filter((c) => c.isMonster === true && c.outdoorRaid === true && c.fogNightCrawler === true).length;
-    if (normalAlive() >= RAID_CAP && (!fogNight || fogAlive() >= FOG_NIGHT_WAVE_CAP)) return;
+    if (normalAlive() >= RAID_CAP && (!fogNight || fogAlive() >= fogWaveCap)) return;
     const rng = world.game1Random; // the location's seeded bag — the raid is deterministic per save
     const picked = new Set();
     const roster = plan.roster.map((id) => (id === 'wispLure' ? new WispLure() : new BlightCrawler()));
@@ -2931,7 +3265,7 @@ export function registerGame(engine, options = {}) {
       }
     }
     if (fogNight) {
-      spawnFogNightCrawlers(loc, night, key, Math.max(0, FOG_NIGHT_WAVE_CAP - fogAlive()), spawnLights, picked);
+      spawnFogNightCrawlers(loc, night, key, Math.max(0, fogWaveCap - fogAlive()), spawnLights, picked, fogWaveCap);
     }
   }
 
@@ -2943,7 +3277,7 @@ export function registerGame(engine, options = {}) {
    * unlit-crop targeting, so lighting the field with torches, wards or mature Wick-Reeds is the
    * counter-play. Tagged `fogNightCrawler` + `outdoorRaid`; capped at FOG_NIGHT_WAVE_CAP (2).
    */
-  function spawnFogNightCrawlers(loc, night, key, count, extraLights = cropLightsAt(loc), picked = new Set()) {
+  function spawnFogNightCrawlers(loc, night, key, count, extraLights = cropLightsAt(loc), picked = new Set(), waveCap = FOG_NIGHT_WAVE_CAP) {
     if (key !== OVERWORLD_KEY) return 0;
     const field = OVERWORLD_LANDMARKS.field;
     if (field == null || !(count > 0)) return 0;
@@ -2962,7 +3296,7 @@ export function registerGame(engine, options = {}) {
     const rng = world.game1Random;
     let spawned = 0;
     for (let n = 0; n < count; n++) {
-      if (fogAlive() >= FOG_NIGHT_WAVE_CAP) break;
+      if (fogAlive() >= waveCap) break; // M16: echo cycles raise the wave cap (FOG_NIGHT_WAVE_CAP + echo bonus)
       for (let attempt = 0; attempt < 80; attempt++) {
         const spanX = (field.x1 - field.x0 + 1) + 6;
         const spanY = (field.y1 - field.y0 + 1) + 6;
@@ -3100,8 +3434,14 @@ export function registerGame(engine, options = {}) {
       wailer.outdoorRaid = true;
       loc.addCharacter(wailer);
       wailer._refreshCache();
+      // M16 (Q-194): count tonight's Wailers so an echo cycle can raise its quota (1..3); the
+      // legacy boolean stays the "at least one rose" latch the M12 dawn read consumes. Review fix:
+      // only the FIRST Wailer of the night screams — extra echo Wailers rise silently so 2-3
+      // spawn calls on consecutive ticks never stack the same scream cue on top of itself.
+      const firstTonight = (state.wailersSpawnedTonight ?? 0) === 0 && state.wailerSpawnedTonight !== true;
+      state.wailersSpawnedTonight = (state.wailersSpawnedTonight ?? 0) + 1;
       state.wailerSpawnedTonight = true;
-      audio.cue('wailerScream', { volume: 0.65 });
+      if (firstTonight) audio.cue('wailerScream', { volume: 0.65 });
       return wailer;
     }
     return null;
@@ -3147,6 +3487,8 @@ export function registerGame(engine, options = {}) {
     state.railWatcher = null;
     // Q-172: the midnight Wailer's once-per-night latch resets with the same three events.
     state.wailerSpawnedTonight = false;
+    // M16 (Q-194): the echo-cycle per-night Wailer count resets with it.
+    state.wailersSpawnedTonight = 0;
   }
 
   /**
@@ -3370,202 +3712,10 @@ export function registerGame(engine, options = {}) {
       case 'KeyR': {
         // Guarded like every other raw hotkey: mid-sleep the scheduled rollover owns the day, and a
         // reset here would be swallowed by it (the fade callback still fires and rolls the fresh
-        // farm straight into Day 2).
+        // farm straight into Day 2). M16 (Q-194): KeyR always lands an ordinary cycle-0 run; New
+        // Game+ (echo cycles) enters through beginNewGamePlus() from credits/title/pause.
         if (state.sleeping || state.fadeTarget !== 0) return true;
-        // The farmer's own reset comes FIRST: neither `WARP_LOCATION` nor `ADVANCE_DAY` touches the
-        // player state — `warpFarmer` only moves the character map, tile and facing, and the
-        // stamina/exhaustion recovery lives in `beginSleep`. KeyR is a raw hotkey that can fire
-        // mid-swing, so without this an exhausted farmer would start Day 1 with 0 stamina, an
-        // in-flight `toolSwing` frozen (the dead state `Farmer.forceCanMove`, L7128-7143, exists to
-        // recover from), and the prior can/inventory on a freshly regenerated farm. `Player.reset`
-        // (Player.js L77-117) is that recovery: it clears the swing, refills stamina and health, tops the can and
-        // re-selects the hoe. It re-centres the spawn too, but the warp below is what re-members him
-        // after the rollover detaches him.
-        // Phase 14: a fresh run also forgets the forge and the skills. `ADVANCE_DAY` below ticks
-        // `farmer.dayupdate` (Game1.cs L7915), so a queued tool would count down on the reset day
-        // and finish on Day 1 of a run that never bought it; the XP/levels and the upgraded
-        // hotbar would carry into the new run as well. Clear them here, before the rollover —
-        // the stone-tier gear restock is the shape `Player` boots with (`Player#restockStartGear`),
-        // and the `player.reset()` below re-selects the hoe off it.
-        player.toolBeingUpgraded = null;
-        player.daysLeftForToolUpgrade = 0;
-        player.experiencePoints = [0, 0, 0, 0, 0, 0]; // Farmer.cs L211
-        player.farmingLevel = 0;
-        player.fishingLevel = 0;
-        player.foragingLevel = 0;
-        player.miningLevel = 0;
-        player.combatLevel = 0;
-        player.luckLevel = 0;
-        player.newLevels = []; // Farmer.cs L203
-        // Milestone 5: a fresh run starts EMPTY-HANDED — the five starter tools and the seed
-        // stacks are the porch chest's beat-2 loot (`grantStarterChestGear`), not birthright.
-        // `stripStartGear` nulls every slot (tools, seeds, backpack alike) and parks the hand on
-        // the empty hoe slot; `player.reset()` below still re-centres, refills and clears the
-        // swing, and its hoe selection lands on the (now empty) slot 0 — null-safe by contract.
-        player.stripStartGear();
-        player.reset();
-        // The session reset goes through the commands, not around them: `world.day = 1` alone used to
-        // leave `session.state.day` at the rolled value (the next ADVANCE_DAY jumped the farm's day
-        // straight back up) and left the mine cache, the shaft locations and the farmer's
-        // character-map membership pointing wherever the last warp put them. One dispatch rolls the
-        // farm back to Day 1 the way `clearActiveMines` does (MineShaft.cs L4758-4765): cache and
-        // every `UndergroundMine*` location go, the farmer detaches from the deleted shaft, and the
-        // active key clears — then the warp home below re-members him on the fresh farm.
-        session.dispatch({ type: 'ADVANCE_DAY' });
-        // Phase 14 + Milestone 3: the rollover above moved the calendar and the weather with it, so a
-        // fresh run goes back to the boot state — Autumn (Fall) 1, Year 1, one day played, the day-one
-        // sun forecast, no flags raised. `totalDays = 56` is Fall 1 Y1 — two 28-day seasons past Spring
-        // 1 Y1 (WorldDate.js L177-186) — the same date the session was constructed with.
-        const w = session.state;
-        w.date.totalDays = 56;
-        w.daysPlayed = 1;
-        w.day = 1;
-        w.weatherForTomorrow = 'Sun';
-        w.wasRainingYesterday = false;
-        for (const flag of ['isRaining', 'isSnowing', 'isLightning', 'isDebrisWeather', 'isGreenRain']) {
-          w[flag] = false;
-          w.defaultWeather[flag] = false;
-        }
-        w.defaultWeather.weather = 'Sun';
-        w.defaultWeather.weatherForTomorrow = 'Sun';
-        w.defaultWeather.monthlyNonRainyDayCount = 0;
-        // Mirror the boot weather and season onto every registered location — the ADVANCE_DAY mirror
-        // (commands.js), run backwards to day one. The boot season is Autumn (Milestone 3), so the
-        // mirror lands on 'fall'; `world.generate()` below sows the turnip plot against it.
-        for (const loc of session.locations.values()) {
-          loc.isRaining = false;
-          loc.season = 'fall';
-        }
-        // The source never resets `deepestMineLevel` within a run — it only ever grows (MineShaft.cs
-        // L3431) — so a `KeyR` fresh run would otherwise keep the elevator floors already unlocked. A
-        // demo reset is a new run by definition, so the lock goes back to zero.
-        w.deepestMineLevel = 0;
-        world.day = 1;
-        world.clock = DAY_START_MINUTE;
-        // Milestone 2+5: a fresh run forgets the night too. The ADVANCE_DAY rollover above snuffed the
-        // lantern and aged the torches, but a new run starts with NO lantern fuel — the Personal
-        // Lantern is Vance's beat-1 gift (`LANTERN_MAX_FUEL` lands when the beat fires), and there
-        // are no placed lights. The statics (porch/streetlamp) are world furniture and stay; the
-        // Beacon statics re-seed off the dark beacons bag below. `state.phase` re-syncs to the
-        // fresh dawn so the HUD badge and the time system's bell edge never read a stale night.
-        const night = w.night;
-        if (night) {
-          if (night.lantern) {
-            night.lantern.fuel = 0; // Milestone 5: empty until Vance hands over the Personal Lantern
-            night.lantern.isOn = false;
-            night.lantern.autoOnFiredToday = false;
-          }
-          if (night.lightRegistry) {
-            night.lightRegistry.lights = night.lightRegistry.lights.filter((l) => !l.placed);
-          }
-        }
-        // Milestone 3: a fresh run forgets the townsfolk and the board too — the dialogue flags
-        // (`met`/`rotation`, Vance's `taught`) and the errand bag reset to the same empty slate
-        // `createStardewState` seeds (commands.js L208-210). The parked actors re-park off the
-        // fresh clock after the warp home below.
-        w.npcs = Object.fromEntries(TOWNSFOLK_IDS.map((id) => [id, { met: false, rotation: 0 }]));
-        w.errands = createErrandState();
-        // Milestone 9: a fresh run forgets the stations bag too — nothing discovered on the map,
-        // empty Greenhouse beds, no station used today, no cache claimed — and re-arms the
-        // low-stamina warning.
-        w.stations = createStationsState();
-        state.lowStaminaTold = false;
-        // M11 (Q-188): the runtime two-day Beacon afterglow does not survive a fresh run.
-        state.beaconAfterglow = null;
-        // M12 (Q-189): the runtime town-life markers do not survive a fresh run either.
-        state.wailerLastNight = false;
-        state.townRitualKey = null;
-        state.townChatKey = null;
-        // M14 (Q-190): combat-feel transients clear on the fresh run.
-        resetCombatFeel();
-        // M13 (Q-192): signature-night / pressure-room transients clear on the fresh run.
-        resetSignatureNights();
-        resetAtmosphereState();
-        // Milestone 5: the Beacons go dark again and the Day-1 story bag rolls back to beat 0 —
-        // both IN PLACE, so the bag identities the closures and the serializer hold survive the
-        // reset. The fresh `foragedToday` empties with the rest (commands.js's ADVANCE_DAY clears
-        // it on the next rollover too, but a reset must not inherit yesterday's forage marks).
-        const beacons = w.beacons;
-        if (beacons != null) {
-          beacons.homestead = false;
-          beacons.woods = false;
-          beacons.mine = false;
-        }
-        if (w.progression != null) {
-          Object.assign(w.progression, createProgressionState());
-          // M11 review fix: the runtime-only Long Watch ending marker does not survive a fresh run.
-          delete w.progression.ending;
-        }
-        // Milestone 5/8: the overworld topology rolls back IN PLACE with the bag — the beacon
-        // crowns go cold, the glade fog returns and the SE Crash Site closes behind the Fallen
-        // Tree again (Q-7: a reset run ends up identical to a fresh boot's). The mine beacon
-        // needs no world flip: its brazier seed light is gated off the bag in commands.js.
-        const overworldLoc = session.locations.get(OVERWORLD_KEY);
-        if (overworldLoc != null) {
-          applyBeaconUnlight(overworldLoc, 'homestead');
-          applyBeaconUnlight(overworldLoc, 'woods');
-          applyHighwayState(overworldLoc, false);
-          // A fresh run's field is bare again: the worked soil/crops planted on the overworld in
-          // the old run belong to that run, the way `world.generate()` rebuilds the FarmWorld.
-          overworldLoc.terrainFeatures?.clear?.();
-        }
-        // The light rebuild runs AFTER the errand reset above, not at the placed-light filter higher
-        // up: the fresh bag earns no perk lamps, so the helper strips the old run's streetlamps and
-        // re-seeds the four statics the filter above kept. Running it before the reset would re-seed
-        // the OLD run's lamps off the stale bag.
-        rebuildWorldLights();
-        state.phase = phaseAt(world.clock);
-        // Milestone 6 (Gate-1 Q6): a fresh run's bell re-arms — the clock is dawn again, so the
-        // latch closes nowhere and the prev-minute edge starts clean.
-        state.audioBellRungToday = syncBellLatch(world.clock);
-        state.audioPrevMinute = world.clock;
-        // Milestone 4: a fresh run has no raid — the night's party (if the reset lands mid-night)
-        // leaves with the old run. The mine's band monsters carry no `outdoorRaid` tag and stay.
-        despawnNightThreats();
-        // Milestone 3: the Dusk Tonic's boost does not survive a fresh run — the timer and the
-        // stat it feeds go back together (`player.reset` above already zeroed `addedSpeed`).
-        state.speedBoostMinutesLeft = 0;
-        // Wallet: a fresh run seeds 50g (Milestone 3's purse) through the unearned bypass
-        // (Farmer.cs L2036-2039) so the seed never counts toward `totalMoneyEarned` — the `money`
-        // setter raises it on any increase (L2003-2006). `world.coins` forwards to the attached
-        // farmer, so the assignment below only keeps the standalone `_coins` fallback in step; the
-        // farmer is already at 50 by then, so the setter's raise guard (`value > previous`) stays
-        // quiet.
-        player.money = 0; // setter: a decrease never raises lifetime earnings
-        player.totalMoneyEarned = 0; // a fresh run is a new run: lifetime earnings start at zero
-        player.addUnearnedMoney(50); // L2036-2039: the unearned bypass
-        world.coins = 50; // forwards to the farmer (no raise) and syncs the fallback pot
-        world.harvested = 0;
-        // A fresh farm starts with an empty bin too: `generate()` rebuilds `buildings`/`shippingBin`
-        // but not the farm's shipped-item state, so the shared bin (Farm.cs L100-101) and the
-        // last-shipped record (L103-104) are cleared here, the way coins and the harvest count are.
-        world.sharedShippingBin.clear();
-        world.lastItemShipped = null;
-        world.generate();
-        // Warp to the fresh-run spawn unconditionally: Milestone 5 (Q-1) moved a new run's landing
-        // beside the Fallen Tree where Vance finds the farmer at 6:00 AM (beat 1); Milestone 8 puts
-        // that tree at the overworld's SE Crash Site (`OVERWORLD_START`). From a mine, shaft or
-        // interior this detaches him from the location the rollover just deleted. `player.reset`
-        // above re-centres the tile but touches no camera, so the `WARPED` listener snaps it.
-        session.dispatch({ type: 'WARP_LOCATION', ...OVERWORLD_START });
-        parkTownsfolk(); // the fresh dawn re-parks every townsfolk at their morning anchor
-        particles.clear();
-        state.readyToHarvest = 0;
-        state.exhaustionTold = false;
-        state.lowEnergyTold = false;
-        state.lowStaminaTold = false; // Milestone 9: the low-stamina warning re-arms at dawn / load
-        // Milestone 4: the fail-state transients die with the old run — a stale `pendingFail`
-        // latch would block the next real fail, and the resist-toast cooldown must not outlive it.
-        state.pendingFail = null;
-        state.resistToastCd = 0;
-        // Milestone 5: the story transients die with the old run too — the tree-inspect latch, the
-        // epilogue card's flag and the guardian-gate counter roll back to boot values (the rail
-        // watcher's reference went with `despawnNightThreats` above).
-        state.fallenTreeInspected = false;
-        state.epilogueOpen = false;
-        state.f15GuardiansDown = 0;
-        engine.resume('menu');
-        toast('Fresh farm, same seed.');
+        resetToFreshRun(0);
         return true;
       }
       case 'KeyT': {
@@ -3783,15 +3933,24 @@ export function registerGame(engine, options = {}) {
           if (isStormNightNow()) {
             toast('The 5:30 bell rings — wind is rising. A storm is coming with the dark; keep your own light close.');
           } else if (isFogNightNow()) {
-            toast('The 5:30 bell rings - the town closes up, and fog is gathering into a wall. Light your crops before dark.');
+            toast(echoCycle(session.state.progression) > 0
+              ? 'The 5:30 bell rings - the town closes up, and a thicker fog wall is gathering. Light your crops before dark.'
+              : 'The 5:30 bell rings - the town closes up, and fog is gathering into a wall. Light your crops before dark.');
           } else {
             toast('The 5:30 bell - the town is closing up. Doors lock at six.');
           }
         }
         audio.setCricket(cricketAmbient({ minute, isOutdoors: outdoors, nearestHollowedTiles: nearestLiveHollowedTiles(loc) }));
         // Q-172: The Wailer is due once per night after midnight (Night 2+, outdoors, Beacon #3 unlit).
+        // M16 (Q-194): an echo cycle (New Game+) raises the midnight quota — 1 + min(2, cycle), so
+        // 2 Wailers on Echo Cycle 1 and 3 from Cycle 2 on; `wailerSpawnAt` stays the pure due rule.
         const key = session.activeLocationKey;
         const isMineLoc = key === 'Mine' || /^UndergroundMine\d+$/.test(key ?? '');
+        const wailerQuota = echoWailerCount(echoCycle(session.state.progression));
+        // M16 review fix: a legacy `wailerSpawnedTonight: true` with no count still counts as one
+        // Wailer risen (the old once-per-night latch), and an echo cycle only closes the latch once
+        // the quota has actually risen.
+        const wailerCount = Math.max(state.wailersSpawnedTonight ?? 0, state.wailerSpawnedTonight === true ? 1 : 0);
         const wailerRule = wailerSpawnAt({
           minute,
           daysPlayed: session.state.daysPlayed,
@@ -3799,7 +3958,7 @@ export function registerGame(engine, options = {}) {
           beacons: session.state.beacons,
           isOutdoors: outdoors,
           isMine: isMineLoc,
-          alreadySpawnedTonight: state.wailerSpawnedTonight,
+          alreadySpawnedTonight: wailerCount >= wailerQuota,
         });
         if (wailerRule.spawn) spawnMidnightWailer(loc, session.state.night, key);
         // Q-174: adaptive soundtrack — day / night / mine mood plus the monster-proximity threat layer.
@@ -3877,7 +4036,9 @@ export function registerGame(engine, options = {}) {
             if (isStormNightNow()) {
               toast('Nightfall — a storm breaks over the valley. Rain lashes the lamps and streetlamps sputter.');
             } else if (isFogNightNow()) {
-              toast('Nightfall — a fog-wall night. Blight-Crawlers will crawl for unlit crops and hunt your lantern.');
+              toast(echoCycle(session.state.progression) > 0
+                ? 'Nightfall — a thicker fog-wall night, remembered from your last run. More Blight-Crawlers crawl for the unlit field and hunt your lantern.'
+                : 'Nightfall — a fog-wall night. Blight-Crawlers will crawl for unlit crops and hunt your lantern.');
             } else {
               toast('Nightfall — the dark rolls in, and the fog with it.');
             }
@@ -5358,7 +5519,7 @@ export function registerGame(engine, options = {}) {
       // touch block re-enables it on every close path (its own key listener, the title's
       // close list, SNAPSHOT_IMPORTED all resume the engine, and `paused` is false after).
       touchControls?.setEnabled(false);
-      dialogueOverlay.open(npc.npcId, socialContext(false));
+      dialogueOverlay.open(npc.npcId, socialContext(false, npc.npcId));
       // Milestone 5: the talk persists `met` during `open`, so the beat cursor's met-halves
       // (beats 1 and 3) check right here — the cursor never skips, a stalled beat waits.
       tryBeats();
@@ -5394,7 +5555,7 @@ export function registerGame(engine, options = {}) {
           const knocker = lockedDoorNpc(warp.key);
           if (knocker != null && dialogueOverlay != null && doorIsLocked(warp.key)) {
             touchControls?.setEnabled(false); // Milestone 6: pointer-transparent card — dim the strip under it, same seam as the talk arm
-            dialogueOverlay.open(knocker, socialContext(true));
+            dialogueOverlay.open(knocker, socialContext(true, knocker));
             tryBeats(); // Milestone 5: the knock persists `met` too — same cursor check as the talk arm
             return true;
           }
@@ -6451,6 +6612,8 @@ export function registerGame(engine, options = {}) {
     fogBoost: () => isFogNightNow(),
     // M13 (Q-192): Fog-Wall Nights thicken them another 22% on top (night-gated).
     fogWall: () => isFogWallEffectNow(),
+    // M16 (Q-194): echo cycles thicken Fog-Wall nights a further 1.15x / 1.30x (only while walled).
+    fogEcho: () => (isFogWallEffectNow() ? echoFogDensityScale(echoCycle(session.state.progression)) : 1),
     // M11: every relit Beacon thins the valley fog a little (10% per flame). Count the persisted
     // beacon bag directly (Beacon #3 lives in Mine F15 and has no overworld zone light row).
     fogThin: () => {
@@ -6569,6 +6732,11 @@ export function registerGame(engine, options = {}) {
   game.epilogueOverlay = epilogueOverlay;
   game.introOverlay = introOverlay;
   game.beginNewRun = beginNewRun;
+  // M16 (Q-194): The Valley Remembers — New Game+ seams for QA/tests (pure rules in valleyRemembers.js).
+  game.beginNewGamePlus = beginNewGamePlus;
+  game.resetToFreshRun = resetToFreshRun;
+  game.echoesNow = echoesNow;
+  game.socialContext = socialContext;
   game.replayIntro = replayIntro;
   game.flushAutoSave = flushAutoSave;
   game.readTouchAction = readAction;

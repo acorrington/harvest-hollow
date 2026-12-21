@@ -94,6 +94,9 @@ import { TOWNSFOLK_IDS } from '../../../js/npcs/townsfolkData.js';
 // Both are import-free headless leaves (the same paths `commands.js` imports them from).
 import { createBeaconState } from '../../../js/lighting/beacons.js';
 import { legacyProgressionState, BEATS_DONE } from '../../../js/progression/hollowProgression.js';
+// M16 (Q-194): the echo-cycle sanitizer — `progression.cycle` is an OPTIONAL additive key written
+// only on echo cycles (a first run's payload stays byte-identical, so the schema stays v8).
+import { normalizeEchoCycle } from '../../../js/progression/valleyRemembers.js';
 // Milestone 8 (v6): the unified overworld — the migration helper and the location key.
 import { OVERWORLD_KEY } from '../../../js/world/overworld.js';
 import { migrateV5ToV6 } from '../../../js/world/overworldMigration.js';
@@ -150,7 +153,11 @@ export const SAVE_GAME_TAG = 'harvest-hollow';
  * tree/rock props the player felled, chopped, broke or left as stumps/damaged (only non-default
  * state is stored; see `HollowLocation#serializeSceneryChanges` / `#applySceneryChanges`).
  * {@link migrateV7ToV8} (js/world/saveMigration.js) stamps version 8 and gives an existing
- * Overworld block an empty list; pre-v8 payloads load with a pristine overworld. */
+ * Overworld block an empty list; pre-v8 payloads load with a pristine overworld.
+ * M16 (Q-194): NO version bump — New Game+ adds one OPTIONAL additive `progression.cycle` integer,
+ * serialized only when positive (the conditional-key rule used by `npcs.taught` and
+ * `crop.blightCount`), so ordinary-run payloads keep their exact v8 shape and old saves load as
+ * first runs (cycle 0). The sanitizer caps corrupt values and drops non-positive/fractional ones. */
 export const SAVE_GAME_VERSION = 8;
 /** The four forge-upgradeable hotbar slots — mirrors ShopOverlay.js L48 `UPGRADE_SLOTS`. The
  * serializer is a headless leaf module, so the list is duplicated rather than imported from
@@ -713,6 +720,11 @@ function serialize(session) {
         foragedToday: Array.isArray(state.progression?.foragedToday)
           ? state.progression.foragedToday.filter((m) => typeof m === 'string')
           : [],
+        // M16 (Q-194): New Game+ echo cycle — written ONLY when positive (the `taught`/`blightCount`
+        // conditional-key rule), so an ordinary run's payload is unchanged and the schema stays v8.
+        ...(normalizeEchoCycle(state.progression?.cycle) > 0
+          ? { cycle: normalizeEchoCycle(state.progression.cycle) }
+          : {}),
       },
       // Milestone 9 (v7): the stations bag — always written in its sanitized shape.
       stations: sanitizeStations(state.stations),
@@ -1003,6 +1015,9 @@ function deserialize(session, payload) {
       endlessMode: saved.endlessMode === true,
       mineGuardiansCleared: saved.mineGuardiansCleared === true,
       foragedToday: Array.isArray(saved.foragedToday) ? saved.foragedToday.filter((m) => typeof m === 'string') : [],
+      // M16 (Q-194): a positive integer echo cycle rides through; absent/corrupt values keep the
+      // ordinary-run shape (no `cycle` key — legacyProgressionState stays the exact closed bag).
+      ...(normalizeEchoCycle(saved.cycle) > 0 ? { cycle: normalizeEchoCycle(saved.cycle) } : {}),
     };
     // The invariant, both directions: endless without a win is not a state — the win lands
     // underneath it. And a win WITHOUT endless (a save taken between the Drive Out choice and the

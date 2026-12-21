@@ -36,7 +36,7 @@ the game straight from the repository.
 | `C` / `B` | Craft · forge |
 | `M` | Toggle farm ⇄ mine |
 | `T` | Sleep |
-| `N` | Field Notes journal |
+| `N` | Field Notes journal (on a won title card: New Game+) |
 | `L` | Field Guide — The Hollow's Monsters (also Pause → Field Guide) |
 | `K` | Photo Mode — postcard snapshot with Save PNG (also Pause → Photo Mode) |
 | `Q` | Dodge-step in the held direction (costs 12 stamina, brief i-frames) |
@@ -63,8 +63,8 @@ ES modules need an HTTP origin, so `npm start` runs a 60-line static server
 (`scripts/serve.mjs`) — no install step, no bundler.
 
 ```bash
-npm test           # 1,239 headless checks across 35 verification suites
-npm run audit      # architecture audit (174 files, 0 errors)
+npm test           # 1,250 headless checks across 36 verification suites
+npm run audit      # architecture audit (176 files, 0 errors)
 npm run assets     # regenerate the generated sprite sheets (skips hand-authored ones)
 ```
 
@@ -78,8 +78,8 @@ Three layers, with boundaries enforced by `npm run audit`:
 | [`js/`](js/) | Characters, locations, crops, terrain features, items, inventory, combat, persistence | Strictly **headless**: no DOM, canvas, or Web Audio. Runs under Node for the test suites. |
 | [`games/harvest-hollow/`](games/harvest-hollow/) | Shell, rendering, HUD, DOM overlays, touch controls, audio manager | The only place game content and presentation live. |
 
-- `tests/` holds the headless verification suites; `npm test` runs all 35.
-- [`docs/roadmap.md`](docs/roadmap.md) lays out the next seven milestones (M10–M16) beyond the M1–M9 arc.
+- `tests/` holds the headless verification suites; `npm test` runs all 36.
+- [`docs/roadmap.md`](docs/roadmap.md) lays out the seven later milestones (M10–M16) beyond the M1–M9 arc — all implemented.
 - `docs/quirks.md` is the design and engineering quirks catalog: every intentional quirk or
   deliberate divergence is numbered (`Q-###`) and pinned by a test.
 - Type tests are answered **nominally** (rule 4): `feature.isHoeDirt`, `feature.isTree`,
@@ -119,6 +119,7 @@ Three layers, with boundaries enforced by `npm run audit`:
 | M12 Living Town | The town feels alive (`Q-189`): Gideon, Clara, Vance and Marge react to the Beacons you have lit, rain, last night's Wailer and the crops you carry; Clara and Vance walk door-to-door to the Greenhouse and Clinic instead of teleporting; afternoon walkers turn to face each other and chat (six pair conversations) when they pass within earshot; every completed notice-board errand leaves a visible lamp in the world (gate lantern, three streetlamps, Diner doorway lamp, Watchtower lantern); and the Morning Market, Diner Lunch Rush and Evening Rush give each day a rhythm with toasts and temporary warm daylit halos at the west gate / Diner doorway |
 | Field Guide | Harvest Hollow · Field Guide — The Hollow's Monsters in-game (`Q-191`): the web guide is now a searchable-in-a-tap codex card opened with `L` or Pause → Field Guide — Overview stats/glance/mine roster/sword hit table/light cheat-sheet plus five monster tabs with monster-sheet portraits, spawn notes, capabilities, kill tips, drops and per-tier hit counts; also linked from the web page |
 | M13 Signature Nights | A signature set piece every few nights (`Q-192`): **Night 1** the watcher whispers and flinches before vanishing with the dawn; **Night 2** the first distant Wailer cry rings out and torches gutter; **Storm Nights** (every 6th night from Night 4: 4, 10, 16…) bring wind-lashed rain, lightning/thunder and sputtering streetlamps; **Fog-Wall Nights** (every M10 Fog Night) thicken the fog 22% further, swallow Overworld landmarks and make Crawlers ignore crops/torches to chase the lantern; **deeper-mine pressure rooms** — F7 collapsing bridge, F8 pitch-dark chamber, F13 relic room (75g + 2 Shadow Dust once cleared) and F14 light-reactive guardian (1.5× damage in light, 0.5× in shadow) |
+| M16 The Valley Remembers | New Game+ / echo cycles (`Q-194`): a won run can begin again from the credits ("Begin Again"), the title (`N`) or the pause menu, and the valley remembers — **Beacon #1 starts already lit** (crown, topology and static light), **2 midnight Wailers** rise on Echo Cycle 1 and 3 from Cycle 2 on, **Marge remembers your name** on her first conversation (`remembers` dialogue pool), and **fog nights hit harder** (odd nights 3, 5, 7… instead of every third night, +1/+2 Homestead wave Crawlers, fog walls +15%/+30% thicker). Everything derives from one optional `progression.cycle` integer (schema stays v8, ordinary saves unchanged); KeyR stays the plain fresh run |
 | M15 Atmosphere & Showcase | Polish that makes it sing (`Q-193`): layered procedural ambience (wind/fog bed, Diner hum, Beacon music-box chimes near lit flames, distant curfew/eve bell echoes, stereo-panned Wailer screams, lower dusk variation of the day track); weather/time transitions (rain puddles + ripples, chimney smoke, fireflies at dusk, drifting leaves, warm outer light halos); **Photo Mode** (`K` or Pause → Photo Mode) snapshots the live canvas into a captioned postcard card with Save PNG; six contextual first-time tips; refreshed keyboard/touch title legends; and a pulsing gold halo/chevron over the porch chest while Day-1 beat 2 is live |
 | M14 Combat Feel | Tactical combat and tactile controls (`Q-190`): a stamina-priced **dodge-step** with brief i-frames (`Q`, or double-tap the touch joystick), per-tier sword rhythm with distinct arcs/reach (Rusty wide, Steel sweep 1.15 tiles, Warded crescent 1.3 tiles), **hitstop** and screen punch/flash/impact bursts on clean hits, a **lantern-bash** (`Z`) that knocks back and stuns monsters without killing (1 oil), muted-phone readability (Wailer wail-radius ring + orbiting pre-fire arrow, off-screen threat edge chevrons, curfew/eve bell ripple, clearer telegraphs), haptic buzzes for hits/kills/near-misses/hurt, and a 260 ms touch sword swing buffer |
 | Stage C | Art pass (all slices): variable-cell sprite layout (`cellW`/`cellH` + per-cell `w`/`h`, `generated` flag); open-air ground baked from seamless sprite tiles with 4-bit path/soil/water autotile edges and animated water ripples (`ground_edges.png`, `water_anim.png`); 32x32 foliage trees + stump sprites; 4-direction farmer and townsfolk walk cycles + 4-frame monster loops (`farmer_walk.png`, `npc_walk.png`, `monster_anim.png`); interior/exterior building tiles + facade windows and 29 furniture/station/landmark prop sprites (`interiors.png`); distinct Moon-Bloom vs wildflower sprites and fence/log/bin sprites; visual-only, with per-tile procedural fallbacks |

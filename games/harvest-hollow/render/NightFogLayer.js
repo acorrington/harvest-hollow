@@ -118,6 +118,8 @@ function drawFogLobe(ctx, cx, cy, radius, scaleX, scaleY, alpha) {
 export function createNightFogLayer({
   session, world, state, camera, isDarkLocation = () => false, fogBoost = () => false, fogThin = () => 0,
   fogWall = () => false,
+  // M16 (Q-194): echo-cycle fog-wall density multiplier (1..2, clamped; 1/omitted = pre-M16).
+  fogEcho = () => 1,
 }) {
   return {
     id: 'fog',
@@ -137,7 +139,10 @@ export function createNightFogLayer({
       const wall = typeof fogWall === 'function' && fogWall() === true;
       const thinRaw = typeof fogThin === 'function' ? Number(fogThin()) : 0;
       const thin = Number.isFinite(thinRaw) ? Math.max(0, Math.min(1, thinRaw)) : 0;
-      const strength = (boosted ? 1.55 : 1) * (wall ? 1.22 : 1) * (1 - 0.30 * thin);
+      // M16 (Q-194): echo cycles thicken the Fog-Wall strength a further 1.15x / 1.30x (clamped 1..2).
+      const echoRaw = typeof fogEcho === 'function' ? Number(fogEcho()) : 1;
+      const echo = wall && Number.isFinite(echoRaw) ? Math.max(1, Math.min(2, echoRaw)) : 1;
+      const strength = (boosted ? 1.55 : 1) * (wall ? 1.22 : 1) * echo * (1 - 0.30 * thin);
       const view = eng?.view ?? { logicalWidth: 0, logicalHeight: 0 };
       const W = view.logicalWidth;
       const H = view.logicalHeight;
