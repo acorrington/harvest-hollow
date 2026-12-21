@@ -171,3 +171,28 @@ export function wailerSpawnAt({
   if (!(minute >= MIDNIGHT_MINUTE && minute < DAY_END_MINUTE)) return { spawn: false, reason: 'not-midnight' };
   return { spawn: true, reason: 'midnight-wailer' };
 }
+
+/** M10: Fog Nights fall every third night from Night 3 (daysPlayed 3, 6, 9, …). */
+export const FOG_NIGHT_EVERY = 3;
+
+/**
+ * M10 (Nightfield): is tonight a Fog Night? Deterministic over the save's day counter and flags —
+ * no RNG, no stored state. A Fog Night is every third night from Night 3 on (`daysPlayed >= 3 &&
+ * daysPlayed % 3 === 0`), once the Day-1 onboarding has closed and while Beacon #3 has not lifted
+ * the valley fog. On a Fog Night the shell warns at the 17:30 bell and nightfall, thickens the
+ * night fog, and sends extra Blight-Crawlers onto the Homestead field to hunt unlit crops.
+ *
+ * @param {object} [state]
+ * @param {number} [state.daysPlayed=1] 1-based day counter (Night N is played during Day N)
+ * @param {boolean} [state.day1IntroDone=false] the Day-1 onboarding closed flag
+ * @param {{ homestead: boolean, woods: boolean, mine: boolean }|null} [state.beacons=null]
+ * @returns {{ active: boolean, reason: string }}
+ */
+export function fogNightAt({ daysPlayed = 1, day1IntroDone = false, beacons = null } = {}) {
+  if (beacons?.mine === true) return { active: false, reason: 'beacon-3-highway-open' };
+  if (day1IntroDone !== true) return { active: false, reason: 'day-1-onboarding' };
+  if (!(Number.isInteger(daysPlayed) && daysPlayed >= FOG_NIGHT_EVERY && daysPlayed % FOG_NIGHT_EVERY === 0)) {
+    return { active: false, reason: 'clear-night' };
+  }
+  return { active: true, reason: 'fog-night' };
+}

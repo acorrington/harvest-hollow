@@ -61,6 +61,7 @@ import { createLightRegistry, tickPlacedLights, pruneMineShaftLights, seedStatic
 // Milestone 9: the stations bag (greenhouse beds), the lit-field growth bonus and the crop table.
 import { createStationsState, greenhouseAdvanceDay } from '../../../js/world/hollowStations.js';
 import { litGrowthKeys, applyLitGrowth } from '../../../js/crops/litGrowth.js';
+import { cropLightsFor } from '../../../js/crops/cropLights.js';
 import { CROP_DATA } from '../constants.js';
 // Milestone 3 (townsfolk, dialogue & errands): the headless errand bag and the townsfolk table.
 // `createErrandState` seeds the notice board's persisted bag; `TOWNSFOLK_IDS` seeds a `{ met,
@@ -859,7 +860,14 @@ export const stardewCommands = {
     // with the farmer and never lights a field.
     const litRegistry = w.night?.lightRegistry ?? null;
     const overworldLit = litRegistry != null && session.locations.has(OVERWORLD_KEY) ? session.locations.get(OVERWORLD_KEY) : null;
-    const litKeys = overworldLit != null ? litGrowthKeys(overworldLit.terrainFeatures, lightsFor(litRegistry, OVERWORLD_KEY)) : [];
+    // M10: a mature Wick-Reed is a stationary repel light too (daytime snapshot, so `isNight:false`
+    // leaves the Moon-Bloom's night-only glow out) and grants the same lit-field bonus day.
+    const cropLightsAtRollover = overworldLit != null
+      ? cropLightsFor(overworldLit.terrainFeatures, { isNight: false })
+      : [];
+    const litKeys = overworldLit != null
+      ? litGrowthKeys(overworldLit.terrainFeatures, [...lightsFor(litRegistry, OVERWORLD_KEY), ...cropLightsAtRollover])
+      : [];
     let farmSummary = null;
     for (const [key, loc] of session.locations) {
       const result = loc.dayUpdate?.(w.day);

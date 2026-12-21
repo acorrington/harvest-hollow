@@ -57,8 +57,8 @@ ES modules need an HTTP origin, so `npm start` runs a 60-line static server
 (`scripts/serve.mjs`) — no install step, no bundler.
 
 ```bash
-npm test           # 1,192 headless checks across 28 verification suites
-npm run audit      # architecture audit (153 files, 0 errors)
+npm test           # 1,201 headless checks across 29 verification suites
+npm run audit      # architecture audit (155 files, 0 errors)
 npm run assets     # regenerate the generated sprite sheets (skips hand-authored ones)
 ```
 
@@ -72,7 +72,8 @@ Three layers, with boundaries enforced by `npm run audit`:
 | [`js/`](js/) | Characters, locations, crops, terrain features, items, inventory, combat, persistence | Strictly **headless**: no DOM, canvas, or Web Audio. Runs under Node for the test suites. |
 | [`games/harvest-hollow/`](games/harvest-hollow/) | Shell, rendering, HUD, DOM overlays, touch controls, audio manager | The only place game content and presentation live. |
 
-- `tests/` holds the headless verification suites; `npm test` runs all 28.
+- `tests/` holds the headless verification suites; `npm test` runs all 29.
+- [`docs/roadmap.md`](docs/roadmap.md) lays out the next seven milestones (M10–M16) beyond the M1–M9 arc.
 - `docs/quirks.md` is the design and engineering quirks catalog: every intentional quirk or
   deliberate divergence is numbered (`Q-###`) and pinned by a test.
 - Type tests are answered **nominally** (rule 4): `feature.isHoeDirt`, `feature.isTree`,
@@ -107,6 +108,7 @@ Three layers, with boundaries enforced by `npm run audit`:
 | Click Guard | Opening-click guard (`Q-184`): a touch that opens a card on pointerdown (TALK opening a dialogue, MAP / II opening a map or menu, tapping the title into the intro) swallows its own trailing synthetic click, so it can no longer ghost-click a button in the newly opened card (e.g. TALK on Vance jumping straight to his shop) |
 | Dialogue Card | Touch dialogue placement (`Q-185`): on touch layouts the conversation card is centred clear of the joystick and the LAMP / TALK thumb cluster (desktop keeps the bottom dialogue slot), so its full-width Browse shop / Forge rows no longer sit under the button the thumb just tapped |
 | Town Strolls | Afternoon errand strolls (`Q-186`): between the noon and evening commutes (12:30–17:20) the four townsfolk no longer stand frozen at the Crossroads — each walks a repeating closed loop around their errand post (Gideon by the Forge corner, Clara past the Apothecary, Vance around the square, Marge by the Diner) with a pause back at the post between loops, animated by the 16×32 walk sprites |
+| M10 Nightfield | Make the farm matter after dark (`Q-187`): mature Moon-Bloom glows moon-blue after dark (soft 2.5-tile light, SAFE, shields neighbouring crops from Blight-Crawlers) and mature Wick-Reed burns as a hard 2.5-tile ward day and night (Hollowed halt, lit-field growth bonus); **Fog Nights** fall every third night from Night 3 — eve-bell and nightfall warnings, thicker fog banks, and two extra Blight-Crawlers hunting unlit crops on the Homestead field (raid cap 5); light crops get distinct amber/moon-blue mature heads |
 | Stage C | Art pass (all slices): variable-cell sprite layout (`cellW`/`cellH` + per-cell `w`/`h`, `generated` flag); open-air ground baked from seamless sprite tiles with 4-bit path/soil/water autotile edges and animated water ripples (`ground_edges.png`, `water_anim.png`); 32x32 foliage trees + stump sprites; 4-direction farmer and townsfolk walk cycles + 4-frame monster loops (`farmer_walk.png`, `npc_walk.png`, `monster_anim.png`); interior/exterior building tiles + facade windows and 29 furniture/station/landmark prop sprites (`interiors.png`); distinct Moon-Bloom vs wildflower sprites and fence/log/bin sprites; visual-only, with per-tile procedural fallbacks |
 | Q-166 | Overworld tool verbs & scenery persistence: the axe fells scenery trees to stumps (wood/sap debris) and the pickaxe breaks scenery rocks (stone/coal debris); the fog-bound Crash Site Fallen Tree and closed firebreak refuse the axe until Beacon #3; chopped/damaged scenery persists in save format v8 (`locations.Overworld.scenery`, explicit v5→v6→v7→v8 migrations) |
 | M9 | The Hollow Wakes: Vance's diegetic road map & discovery (Tab / touch MAP) + signposts; a gameplay verb for each of the seven new interiors (Greenhouse beds, Old Mill recipes, Colony House hearth, Clinic cot, Church ledger, cabin cache & outpost bunk); Wick-Reed & Ember-Beet crops; lit-field growth bonus; Days 2–5 beacon leads; threat telegraphs, low-stamina warning, mine tiers & pacing invariants; townsfolk stops, commute walks and the 17:30 eve bell; save format v7 (`state.stations`) with a v6→v7 migration |

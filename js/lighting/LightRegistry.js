@@ -249,7 +249,9 @@ export function importPlacedLights(registry, rows = []) {
  *   `lantern` is the player's dynamic light `{ x, y, radius, repels, tier }` when the lantern is lit
  *   (null when dark or empty-dim — the shell decides; a dim aura passes `repels: false` and is
  *   excluded from coverage either way — `tier` is the coverage rank, and omitting it ranks 0 and
- *   never shields, so callers pass `tier: 'soft'` explicitly), `dark` marks a cave dark at every
+ *   never shields, so callers pass `tier: 'soft'` explicitly), `extraLights` is an optional array
+ *   of additional dynamic lights merged with the lantern (M10 crop lights — never persisted in the
+ *   registry), `dark` marks a cave dark at every
  *   hour (the Mine), and `indoor` marks a non-dark interior — shelter, safe at any hour.
  * @returns {{ safe: boolean, tier: 'none'|'soft'|'small'|'hard'|'absolute' }}
  *   `tier` is the strongest REPEL light covering the tile ('none' when nothing covers it);
@@ -285,8 +287,15 @@ function bestCoverTier(lights, x, y, excludeId = null) {
 }
 
 export function getSafetyState(registry, locationKey, x, y, lightCtx = {}) {
-  const { minute = 0, lantern = null, dark = false, indoor = false } = lightCtx;
-  const lights = lightsFor(registry, locationKey, lantern ? [lantern] : []);
+  const { minute = 0, lantern = null, dark = false, indoor = false, extraLights = null } = lightCtx;
+  // M10: optional dynamic lights beyond the lantern (crop lights — Moon-Bloom glow / Wick-Reed
+  // ward) ride the same coverage query as the lantern; omitted/empty keeps the old behaviour.
+  const dynamic = [];
+  if (Array.isArray(extraLights)) {
+    for (const light of extraLights) if (light != null) dynamic.push(light);
+  }
+  if (lantern) dynamic.push(lantern);
+  const lights = lightsFor(registry, locationKey, dynamic);
   const tier = bestCoverTier(lights, x, y);
 
   // A dark location (the Mine) is dark at every hour and always needs a repel light. Outdoors,
@@ -315,8 +324,13 @@ export function getSafetyState(registry, locationKey, x, y, lightCtx = {}) {
  * @returns {{ safe: boolean, tier: 'none'|'soft'|'small'|'hard'|'absolute' }}
  */
 export function getSafetyStateExcluding(registry, locationKey, x, y, lightCtx = {}, excludeLightId = null) {
-  const { minute = 0, lantern = null, dark = false, indoor = false } = lightCtx;
-  const lights = lightsFor(registry, locationKey, lantern ? [lantern] : []);
+  const { minute = 0, lantern = null, dark = false, indoor = false, extraLights = null } = lightCtx;
+  const dynamic = [];
+  if (Array.isArray(extraLights)) {
+    for (const light of extraLights) if (light != null) dynamic.push(light);
+  }
+  if (lantern) dynamic.push(lantern);
+  const lights = lightsFor(registry, locationKey, dynamic);
   const tier = bestCoverTier(lights, x, y, excludeLightId);
   const needsLight = dark || (isNight(minute) && !indoor);
   const safe = !needsLight || tier !== 'none';

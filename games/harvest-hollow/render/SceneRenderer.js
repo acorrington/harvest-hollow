@@ -33,6 +33,7 @@
 import { drawEntity, drawMineTiles } from './renderer.js';
 import { SOURCE_TILE_SIZE } from '../../../js/constants.js';
 import { DIRT_STATE } from '../../../js/terrain/HoeDirt.js';
+import { CROP_LIGHT_SPECS } from '../../../js/crops/cropLights.js';
 
 /** Tiles of slack kept around the viewport when deciding whether an entity is visible. */
 const CULL_MARGIN_TILES = 2;
@@ -454,12 +455,26 @@ export class SceneRenderer {
       );
     }
 
-    // head + its top pixel, only once ready
+    // head + its top pixel, only once ready. M10: the two light crops wear their own head colour
+    // (Moon-Bloom moon-blue, Wick-Reed ember-amber) so they read apart from food crops by day.
     if (ready) {
+      const seedId = String(crop.seedIndex ?? '');
+      const isMoonBloom = seedId === CROP_LIGHT_SPECS.moonBloom.seedIndex;
+      const isWickReed = seedId === CROP_LIGHT_SPECS.wickReed.seedIndex;
       const head = Math.max(2, Math.round(size * 0.38));
-      ctx.fillStyle = '#f2e2a8';
+      const headColor = isMoonBloom
+        ? '#bfe0ff'
+        : isWickReed
+          ? '#ffb347'
+          : '#f2e2a8';
+      const headHi = isMoonBloom
+        ? 'rgba(244,251,255,0.85)'
+        : isWickReed
+          ? 'rgba(255,230,160,0.9)'
+          : 'rgba(255,255,255,0.35)';
+      ctx.fillStyle = headColor;
       ctx.fillRect(x + Math.round((size - head) / 2), baseY - height - head, head, head);
-      ctx.fillStyle = 'rgba(255,255,255,0.35)';
+      ctx.fillStyle = headHi;
       ctx.fillRect(x + Math.round((size - head) / 2), baseY - height - head, head, 1);
     }
   }

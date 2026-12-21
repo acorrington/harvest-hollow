@@ -154,7 +154,10 @@ import {
 import { checkBeaconRecipe, relightBeacon, isBeaconLit } from '../../js/lighting/beacons.js';
 // Gate-2: `NIGHT1_RAIL` rides with the plan — Q-163 keeps the rail's distances (standoff, melt)
 // in the plan's own table, and the shell's watcher tile and melt radius read them from there.
-import { getNightSpawnPlan, wailerSpawnAt, NIGHT1_RAIL } from '../../js/monsters/nightSpawnPlan.js';
+import { getNightSpawnPlan, wailerSpawnAt, fogNightAt, NIGHT1_RAIL } from '../../js/monsters/nightSpawnPlan.js';
+// M10 (Nightfield): the light crops — mature Moon-Bloom (night glow) and Wick-Reed (ward) emit
+// dynamic lights derived from live HoeDirt features.
+import { cropLightsFor } from '../../js/crops/cropLights.js';
 import { canHarvestCrop, harvestBlockReason } from '../../js/crops/harvestGates.js';
 // Milestone 6: the touch layer — the pure virtual-code input state machine, the pointer-coarse
 // mode detector and the two DOM overlays (the control strip and the pause menu). All four are
@@ -466,6 +469,28 @@ export function registerGame(engine, options = {}) {
     const p = session.state.progression;
     if (p == null || p.day1IntroDone === true || (session.state.daysPlayed ?? 1) > 1) return false;
     return (p.beatIndex ?? 0) === 0;
+  }
+
+  /**
+   * M10 (Nightfield): the dynamic lights the farm's light crops emit at `loc` right now. Outdoor
+   * locations only; Moon-Bloom joins at night (`isNight`), Wick-Reed burns all day. The array is
+   * cheap (a handful of mature light crops) and is merged into the HUD safety query, the monster
+   * AI's `worldCtx.extraLights`, the raid spawn gates and the night light pass.
+   * @param {object|null} loc the active location
+   * @returns {Array<object>}
+   */
+  function cropLightsAt(loc) {
+    if (loc == null || loc.isOutdoors !== true) return [];
+    return cropLightsFor(loc.terrainFeatures, { isNight: isNight(world.clock) });
+  }
+
+  /** M10: is tonight a Fog Night (every third night from Night 3, onboarding closed, no Beacon #3)? */
+  function isFogNightNow() {
+    return fogNightAt({
+      daysPlayed: session.state.daysPlayed,
+      day1IntroDone: session.state.progression?.day1IntroDone === true,
+      beacons: session.state.beacons,
+    }).active;
   }
 
   /**
@@ -2155,12 +2180,20 @@ export function registerGame(engine, options = {}) {
       return;
     }
     if (!plan.allowRaid) return; // quiet: night-1 outside the Homestead region, or Beacon #3's lifted fog
-    const alive = loc.characters.filter((c) => c.isMonster === true && c.outdoorRaid === true).length;
-    if (alive >= 3) return; // the raid's cap: one party per night, no accumulation
+    // M10 Fog Night: the normal raid party is capped at 3 and the Homestead crop wave at 2 (5
+    // total). The pools are counted SEPARATELY (the fog pair carries `fogNightCrawler` as well as
+    // `outdoorRaid`): a lit field — the counter-play — can leave the fog wave at 0 without letting
+    // a re-entry top the normal roster up past its own cap of 3.
+    const fogNight = isFogNightNow();
+    const spawnLights = cropLightsAt(loc);
+    const normalAlive = () => loc.characters.filter((c) => c.isMonster === true && c.outdoorRaid === true && c.fogNightCrawler !== true).length;
+    const fogAlive = () => loc.characters.filter((c) => c.isMonster === true && c.outdoorRaid === true && c.fogNightCrawler === true).length;
+    if (normalAlive() >= RAID_CAP && (!fogNight || fogAlive() >= FOG_NIGHT_WAVE_CAP)) return;
     const rng = world.game1Random; // the location's seeded bag — the raid is deterministic per save
     const picked = new Set();
     const roster = plan.roster.map((id) => (id === 'wispLure' ? new WispLure() : new BlightCrawler()));
     for (const monster of roster) {
+      if (normalAlive() >= RAID_CAP) break;
       for (let attempt = 0; attempt < 40; attempt++) {
         // Milestone 8: the overworld is 120x96 (6.7x the legacy zones), so a uniform pick across
         // the map would spawn raids far off-screen. Sample a ring around the farmer instead:
@@ -2177,9 +2210,9 @@ export function registerGame(engine, options = {}) {
         const dx = tx - player.tilePoint.x;
         const dy = ty - player.tilePoint.y;
         if (dx * dx + dy * dy < 64) continue; // 8 tiles, squared
-        // No lit ground: a tile under ANY cover (porch, streetlamp, a planted torch) is safe
-        // ground, and the raid never spawns inside the light it would have to fight.
-        if (getSafetyState(night.lightRegistry, key, tx, ty, {}).tier !== 'none') continue;
+        // No lit ground: a tile under ANY cover (porch, streetlamp, a planted torch, a light crop)
+        // is safe ground, and the raid never spawns inside the light it would have to fight.
+        if (getSafetyState(night.lightRegistry, key, tx, ty, { extraLights: spawnLights }).tier !== 'none') continue;
         // Clear ground: the monster's single-tile box (the ported geometry, x+8/y+16/48x32).
         const box = { x: tx * loc.tileSize + 8, y: ty * loc.tileSize + 16, width: 48, height: 32 };
         if (loc.isCollidingPosition(box, player)) continue;
@@ -2193,11 +2226,73 @@ export function registerGame(engine, options = {}) {
         break;
       }
     }
+    if (fogNight) {
+      spawnFogNightCrawlers(loc, night, key, Math.max(0, FOG_NIGHT_WAVE_CAP - fogAlive()), spawnLights, picked);
+    }
+  }
+
+  /**
+   * M10 (Nightfield): the Fog Night crop wave — up to `count` Blight-Crawlers rise on unlit, clear
+   * tiles around the Homestead field (the `OVERWORLD_LANDMARKS.field` rectangle expanded by 3 tiles,
+   * seeded by `world.game1Random`, never on a lit tile — the active lantern light is included in the
+   * safety query — and never within 4 tiles of the farmer). They use the Blight-Crawler's own
+   * unlit-crop targeting, so lighting the field with torches, wards or mature Wick-Reeds is the
+   * counter-play. Tagged `fogNightCrawler` + `outdoorRaid`; capped at FOG_NIGHT_WAVE_CAP (2).
+   */
+  function spawnFogNightCrawlers(loc, night, key, count, extraLights = cropLightsAt(loc), picked = new Set()) {
+    if (key !== OVERWORLD_KEY) return 0;
+    const field = OVERWORLD_LANDMARKS.field;
+    if (field == null || !(count > 0)) return 0;
+    const lantern = night?.lantern ?? null;
+    const lanternLight = lantern?.isOn
+      ? {
+          x: player.tilePoint.x,
+          y: player.tilePoint.y,
+          radius: lanternRadius(lantern),
+          repels: lanternRepels(lantern),
+          tier: 'soft',
+        }
+      : null;
+    const safetyCtx = lanternLight ? { extraLights: [...extraLights, lanternLight] } : { extraLights };
+    const fogAlive = () => loc.characters.filter((c) => c.isMonster === true && c.outdoorRaid === true && c.fogNightCrawler === true).length;
+    const rng = world.game1Random;
+    let spawned = 0;
+    for (let n = 0; n < count; n++) {
+      if (fogAlive() >= FOG_NIGHT_WAVE_CAP) break;
+      for (let attempt = 0; attempt < 80; attempt++) {
+        const spanX = (field.x1 - field.x0 + 1) + 6;
+        const spanY = (field.y1 - field.y0 + 1) + 6;
+        const tx = field.x0 - 3 + rng.Next(spanX);
+        const ty = field.y0 - 3 + rng.Next(spanY);
+        const mark = `${tx},${ty}`;
+        if (picked.has(mark)) continue;
+        if (!loc.isTileOnMap(tx, ty)) continue;
+        const dx = tx - player.tilePoint.x;
+        const dy = ty - player.tilePoint.y;
+        if (dx * dx + dy * dy < 16) continue; // at least 4 tiles from the farmer
+        if (getSafetyState(night.lightRegistry, key, tx, ty, safetyCtx).tier !== 'none') continue;
+        const box = { x: tx * loc.tileSize + 8, y: ty * loc.tileSize + 16, width: 48, height: 32 };
+        if (loc.isCollidingPosition(box, player)) continue;
+        const crawler = new BlightCrawler();
+        crawler.setTilePosition(tx, ty);
+        crawler.outdoorRaid = true;
+        crawler.fogNightCrawler = true; // M10: the crop-wave pool, capped separately from the raid
+        loc.addCharacter(crawler);
+        crawler._refreshCache();
+        picked.add(mark);
+        spawned += 1;
+        break;
+      }
+    }
+    return spawned;
   }
 
   /** The raid spawn ring around the farmer, in tiles (Milestone 8: the overworld is 120x96). */
   const RAID_SPAWN_MIN_TILES = 10;
   const RAID_SPAWN_MAX_TILES = 24;
+  /** M10 Fog Night caps: the normal raid party (3) and the Homestead crop wave (2) are separate. */
+  const RAID_CAP = 3;
+  const FOG_NIGHT_WAVE_CAP = 2;
 
   /**
    * The Night-1 rail's pinned geometry (M5, Q-163 band). Neither rail distance is re-declared
@@ -2246,6 +2341,7 @@ export function registerGame(engine, options = {}) {
     }
     const [lo, hi] = rail.crawlerCountRange;
     const count = lo + rng.Next(hi - lo + 1); // the seeded roll: 1 or 2 crawlers tonight
+    const extraLights = cropLightsAt(loc);
     const picked = new Set();
     for (let n = 0; n < count; n++) {
       for (let attempt = 0; attempt < 40; attempt++) {
@@ -2256,7 +2352,7 @@ export function registerGame(engine, options = {}) {
         const dx = tx - player.tilePoint.x;
         const dy = ty - player.tilePoint.y;
         if (dx * dx + dy * dy < 64) continue; // 8 tiles, squared — the raid's own distance gate
-        if (getSafetyState(night.lightRegistry, key, tx, ty, {}).tier !== 'none') continue;
+        if (getSafetyState(night.lightRegistry, key, tx, ty, { extraLights }).tier !== 'none') continue;
         const box = { x: tx * loc.tileSize + 8, y: ty * loc.tileSize + 16, width: 48, height: 32 };
         if (loc.isCollidingPosition(box, player)) continue;
         const crawler = new BlightCrawler();
@@ -2279,6 +2375,7 @@ export function registerGame(engine, options = {}) {
   function spawnMidnightWailer(loc, night, key) {
     if (night?.lightRegistry == null) return null;
     const rng = world.game1Random;
+    const extraLights = cropLightsAt(loc);
     for (let attempt = 0; attempt < 40; attempt++) {
       const angle = rng.NextDouble() * Math.PI * 2;
       const dist = 12 + rng.NextDouble() * 10;
@@ -2291,7 +2388,7 @@ export function registerGame(engine, options = {}) {
       const dx = tx - player.tilePoint.x;
       const dy = ty - player.tilePoint.y;
       if (dx * dx + dy * dy < 144) continue; // 12 tiles, squared — spawns out in the dark
-      if (getSafetyState(night.lightRegistry, key, tx, ty, {}).tier !== 'none') continue;
+      if (getSafetyState(night.lightRegistry, key, tx, ty, { extraLights }).tier !== 'none') continue;
       const box = { x: tx * loc.tileSize + 8, y: ty * loc.tileSize + 16, width: 48, height: 32 };
       if (loc.isCollidingPosition(box, player)) continue;
       const wailer = new Wailer();
@@ -2905,7 +3002,10 @@ export function registerGame(engine, options = {}) {
         // [1050, 1080), arriving indoors exactly as the 18:00 curfew locks the doors.
         if (curfewEveEdge({ prevMinute, minute })) {
           audio.cue('curfewBell');
-          toast('The 5:30 bell — the town is closing up. Doors lock at six.');
+          // M10: a Fog Night gets an early warning at the eve bell so the player can light the field.
+          toast(isFogNightNow()
+            ? 'The 5:30 bell rings - the town closes up, and fog is gathering. Light your crops before dark.'
+            : 'The 5:30 bell — the town is closing up. Doors lock at six.');
         }
         audio.setCricket(cricketAmbient({ minute, isOutdoors: outdoors, nearestHollowedTiles: nearestLiveHollowedTiles(loc) }));
         // Q-172: The Wailer is due once per night after midnight (Night 2+, outdoors, Beacon #3 unlit).
@@ -2989,7 +3089,9 @@ export function registerGame(engine, options = {}) {
             }
           }
           else if (phase === 'night') {
-            toast('Nightfall — the dark rolls in, and the fog with it.');
+            toast(isFogNightNow()
+              ? 'Nightfall — a fog night. Blight-Crawlers will crawl for unlit crops.'
+              : 'Nightfall — the dark rolls in, and the fog with it.');
             // Milestone 4 (Q-154): the outdoor raid spawns on the night edge — surface locations
             // only, capped, and cleared again at dawn (the sleep callback) / KeyR / a load.
             spawnNightThreats();
@@ -3401,6 +3503,9 @@ export function registerGame(engine, options = {}) {
           locationKey: session.activeLocationKey,
           minute: world.clock,
           lantern: lanternLight,
+          // M10: light crops (Moon-Bloom glow / Wick-Reed ward) join every getSafetyState call the
+          // monster AI makes — lit crops, Hollowed standoffs and the Wailer's absolute-light check.
+          extraLights: cropLightsAt(loc),
           dark: isDarkLocation(session.activeLocationKey),
           indoor: loc.isOutdoors === false,
           location: loc,
@@ -4948,7 +5053,11 @@ export function registerGame(engine, options = {}) {
                 repels: lanternRepels(lantern),
               }
             : null;
-        const lights = night ? lightsFor(night.lightRegistry, key, lanternLight ? [lanternLight] : []) : [];
+        // M10: crop lights ride the same dynamic-light list as the lantern — a mature Moon-Bloom
+        // emits a cool glow at night, a mature Wick-Reed a warm ward, both visible in the dark.
+        const cropLights = cropLightsAt(loc);
+        const lightExtras = lanternLight ? [...cropLights, lanternLight] : cropLights;
+        const lights = night ? lightsFor(night.lightRegistry, key, lightExtras) : [];
         // Milestone 8: cull the light pass to the active viewport (+2 tiles) — the destination-out
         // punch and the warm glow only paint for lights whose tile-AABB (radius included) touches
         // the visible window. On the 120x96 overworld the registry can hold many lights; this is
@@ -4968,8 +5077,13 @@ export function registerGame(engine, options = {}) {
               : camera.worldToLogical((light.x + 0.5) * SIM_TILE, (light.y + 0.5) * SIM_TILE);
           let radiusPx = light.radius * ART_TILE;
           // The flicker tier (1..24 fuel) breathes on the drift accumulator; steady and dim do not.
+          // M10: light crops shimmer on the same clock — Moon-Bloom a slow tide, Wick-Reed a gentle ember.
           if (light.kind === 'lantern' && flickerTier === 'flicker') {
             radiusPx *= 0.85 + 0.15 * Math.sin(state.drift * 9);
+          } else if (light.kind === 'moonBloom') {
+            radiusPx *= 0.92 + 0.08 * Math.sin(state.drift * 2.2 + light.x * 1.3 + light.y * 0.7);
+          } else if (light.kind === 'wickReed') {
+            radiusPx *= 0.95 + 0.05 * Math.sin(state.drift * 5 + light.x * 1.1);
           }
           // Punch: solid at the core, soft at the rim — the light fully clears the tint near its centre.
           const punch = ctx.createRadialGradient(c.x, c.y, radiusPx * 0.15, c.x, c.y, radiusPx);
@@ -4982,10 +5096,19 @@ export function registerGame(engine, options = {}) {
           ctx.beginPath();
           ctx.arc(c.x, c.y, radiusPx, 0, Math.PI * 2);
           ctx.fill();
-          // Warm glow: `#ffb85c` over the punched ground, so every lit tile reads lamplit, not just clear.
+          // Warm glow: `#ffb85c` over the punched ground, so every lit tile reads lamplit, not just
+          // clear. M10: Moon-Bloom paints cool moon-blue and Wick-Reed an ember-amber.
           const glow = ctx.createRadialGradient(c.x, c.y, 0, c.x, c.y, radiusPx);
-          glow.addColorStop(0, 'rgba(255,184,92,0.30)');
-          glow.addColorStop(1, 'rgba(255,184,92,0)');
+          if (light.kind === 'moonBloom') {
+            glow.addColorStop(0, 'rgba(150,215,255,0.36)');
+            glow.addColorStop(1, 'rgba(150,215,255,0)');
+          } else if (light.kind === 'wickReed') {
+            glow.addColorStop(0, 'rgba(255,176,86,0.36)');
+            glow.addColorStop(1, 'rgba(255,176,86,0)');
+          } else {
+            glow.addColorStop(0, 'rgba(255,184,92,0.30)');
+            glow.addColorStop(1, 'rgba(255,184,92,0)');
+          }
           ctx.globalCompositeOperation = 'source-over';
           ctx.fillStyle = glow;
           ctx.beginPath();
@@ -5023,7 +5146,11 @@ export function registerGame(engine, options = {}) {
   // bands, pale fog veils creeping in from the screen edges and slow world-space fog banks that
   // drift across the active outdoor map as the dark comes on (curfew -> nightfall; the Mine,
   // shafts and interiors stay fog-free). Drift rides `state.drift`, so a pause freezes the fog.
-  engine.addDrawLayer(createNightFogLayer({ session, world, state, camera, isDarkLocation }), 25);
+  engine.addDrawLayer(createNightFogLayer({
+    session, world, state, camera, isDarkLocation,
+    // M10: Fog Nights thicken the drifting banks (opt-in read so ordinary nights are unchanged).
+    fogBoost: () => isFogNightNow(),
+  }), 25);
 
 
   // Step 5: the three UI draw layers, built by their deps-injected factories.
@@ -5041,6 +5168,8 @@ export function registerGame(engine, options = {}) {
   engine.addDrawLayer(
     createHudLayer({
       world, player, session, state, isDarkLocation,
+      // M10: crop lights count toward the HUD's SAFE/EXPOSED badge, like a lit lantern.
+      extraLights: () => cropLightsAt(session.activeLocation ?? world),
       beaconTracker: () => ({ total: litBeaconLights().length, near: beaconNear() }),
       objectiveTracker: readObjective,
       // Milestone 6 (Gate-1 Q4): the canvas hotbar row stands down in touch mode — the
@@ -5111,6 +5240,8 @@ export function registerGame(engine, options = {}) {
   game.replayIntro = replayIntro;
   game.flushAutoSave = flushAutoSave;
   game.readTouchAction = readAction;
+  game.cropLightsAt = cropLightsAt;
+  game.isFogNightNow = isFogNightNow;
   game.saves = saves;
   game.settings = settings;
   game.audio = audio;

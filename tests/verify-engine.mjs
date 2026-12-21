@@ -101,7 +101,7 @@ function makeCanvas({ parentWidth = 1600, parentHeight = 900 } = {}) {
 
 class StubTarget extends EventTarget {}
 const win = new StubTarget();
-setMaxListeners(140, win);
+setMaxListeners(320, win);
 win.innerWidth = 1600;
 win.innerHeight = 900;
 win.matchMedia = undefined;
@@ -109,7 +109,7 @@ globalThis.window = win;
 globalThis.ResizeObserver = undefined;
 
 const doc = new StubTarget();
-setMaxListeners(140, doc);
+setMaxListeners(320, doc);
 doc.hidden = false;
 doc.createElement = (tag) => (tag === 'canvas' ? makeCanvas() : {});
 globalThis.document = doc;
@@ -2836,8 +2836,9 @@ check('Milestone 8: Night 2+ raids spawn in a 10-24 tile ring around the farmer 
     drive(engine, 2);
     assert.equal(session.activeLocationKey, 'Overworld');
     const loc = session.activeLocation;
-    // Day 3, intro closed, no beacon lit: the standard outdoor raid is allowed on the Overworld.
-    session.state.daysPlayed = 3;
+    // Day 4 (a clear night — Day 3 is an M10 Fog Night), intro closed, no beacon lit: the standard
+    // outdoor raid is allowed on the Overworld with its three-monster cap.
+    session.state.daysPlayed = 4;
     session.state.progression.day1IntroDone = true;
     session.state.beacons = { homestead: false, woods: false, mine: false };
     // Force the dusk -> night phase edge: one tick at dusk, then the tick that crosses nightfall.
@@ -3284,6 +3285,99 @@ check('Milestone 9: townsfolk walk their commute routes on the Overworld at noon
     assert.deepEqual(indoors.tilePoint, { x: 7, y: 5 });
     assert.equal(actorOf('gideon').key, 'Forge', 'Gideon is indoors at the curfew too');
     assert.equal(actorOf('marge').key, 'Diner');
+  } finally {
+    doc.getElementById = savedGetElementById;
+    doc.documentElement = savedDocumentElement;
+  }
+});
+
+check('M10 Nightfield: Fog Nights raise the raid to five crawlers with a Homestead crop wave, and light crops feed cropLightsAt', () => {
+  const canvas = makeCanvas({ parentWidth: 2560, parentHeight: 1440 });
+  const savedGetElementById = doc.getElementById;
+  const savedDocumentElement = doc.documentElement;
+  doc.getElementById = (id) => (id === 'game' ? canvas : null);
+  doc.documentElement = { setAttribute() {}, dataset: {} };
+  try {
+    const game = mainModule.startGame({ canvas });
+    const engine = game.engine;
+    const { session } = game;
+    engine.stop();
+    own(engine);
+    engine.start();
+    keys.down('Enter');
+    keys.up('Enter');
+    drive(engine, 2);
+    // Night 3, onboarding closed, no Beacon lit: a Fog Night.
+    session.state.progression.beatIndex = 1;
+    session.state.daysPlayed = 3;
+    session.state.progression.day1IntroDone = true;
+    session.state.beacons = { homestead: false, woods: false, mine: false };
+    assert.equal(game.isFogNightNow(), true, 'Night 3 is a fog night');
+    // 17:30 eve-bell warning: crossing the 1050 edge warns early (phase already amber so the
+    // golden-hour toast does not overwrite it).
+    game.state.phase = 'amber';
+    game.state.audioPrevMinute = 1049.8;
+    game.world.clock = 1050.01;
+    drive(engine, 1);
+    assert.ok(String(game.state.toast).includes('fog is gathering'), `the 17:30 bell warns of the fog night, got "${game.state.toast}"`);
+    // Force the dusk -> night phase edge: one tick at dusk, then the tick that crosses nightfall.
+    game.state.phase = 'dusk';
+    game.world.clock = hollowClockModule.NIGHTFALL_MINUTE - 0.5;
+    drive(engine, 1);
+    game.world.clock = hollowClockModule.NIGHTFALL_MINUTE + 0.1;
+    drive(engine, 1);
+    const loc = session.activeLocation;
+    const isRaid = (c) => c.isMonster === true && c.outdoorRaid === true;
+    const raid = () => loc.characters.filter(isRaid);
+    const normal = () => loc.characters.filter((c) => isRaid(c) && c.fogNightCrawler !== true);
+    const fogWave = () => loc.characters.filter((c) => isRaid(c) && c.fogNightCrawler === true);
+    assert.equal(normal().length, 3, 'the normal raid party stays capped at three');
+    assert.ok(fogWave().length >= 1 && fogWave().length <= 2, `the fog wave adds 1-2 Homestead crawlers, got ${fogWave().length}`);
+    assert.ok(raid().length <= 5, 'fog night total stays within 5');
+    assert.ok(String(game.state.toast).includes('Blight-Crawlers'), `nightfall warns of the fog-night crop wave, got "${game.state.toast}"`);
+    for (const c of fogWave()) {
+      assert.equal(c.archetype, 'blightCrawler', 'the fog wave is Blight-Crawlers');
+      const tx = c.tilePoint.x;
+      const ty = c.tilePoint.y;
+      assert.ok(tx >= 9 && tx <= 24 && ty >= 19 && ty <= 32, `fog crawler at (${tx},${ty}) sits in the Homestead field rect expanded by 3`);
+    }
+    // Re-entering the night edge (phase re-toggled) never duplicates the normal roster or the fog pair.
+    const countBefore = raid().length;
+    const wispsBefore = raid().filter((c) => c.archetype === 'wispLure').length;
+    game.state.phase = 'dusk';
+    game.world.clock = hollowClockModule.NIGHTFALL_MINUTE - 0.5;
+    drive(engine, 1);
+    game.world.clock = hollowClockModule.NIGHTFALL_MINUTE + 0.1;
+    drive(engine, 1);
+    assert.equal(raid().length, countBefore, 'a second night edge spawns no extra monsters');
+    assert.equal(raid().filter((c) => c.archetype === 'wispLure').length, wispsBefore, 'no duplicate Wisp-Lures');
+    // Light the whole Homestead field (and clear the fog pair): the next edge adds no fog wave AND no
+    // extra normal-roster monsters (the separate-pool cap fix).
+    for (const c of [...fogWave()]) loc.removeCharacter(c);
+    session.state.night.lightRegistry.lights.push({
+      id: 'test|ward|field', locationKey: 'Overworld', kind: 'ward', x: 16, y: 25, radius: 12, tier: 'hard', repels: true,
+    });
+    game.state.phase = 'dusk';
+    game.world.clock = hollowClockModule.NIGHTFALL_MINUTE - 0.5;
+    drive(engine, 1);
+    game.world.clock = hollowClockModule.NIGHTFALL_MINUTE + 0.1;
+    drive(engine, 1);
+    assert.equal(fogWave().length, 0, 'a lit field suppresses the fog wave');
+    assert.equal(normal().length, 3, 'a lit field never lets a re-entry top the normal roster past 3');
+    // Crop lights: a mature Wick-Reed wards day and night, a mature Moon-Bloom joins only at night.
+    loc.terrainFeatures.set('90,80', {
+      isHoeDirt: true, tile: { x: 90, y: 80 }, state: 1,
+      crop: { seedIndex: '966', isMature: true, dead: false },
+    });
+    loc.terrainFeatures.set('91,80', {
+      isHoeDirt: true, tile: { x: 91, y: 80 }, state: 1,
+      crop: { seedIndex: '964', isMature: true, dead: false },
+    });
+    assert.deepEqual(game.cropLightsAt(loc).map((l) => l.kind).sort(), ['moonBloom', 'wickReed'], 'night: both light crops glow');
+    game.world.clock = 720;
+    assert.deepEqual(game.cropLightsAt(loc).map((l) => l.kind), ['wickReed'], 'day: only the Wick-Reed ward');
+    session.state.daysPlayed = 4;
+    assert.equal(game.isFogNightNow(), false, 'Night 4 is a clear night');
   } finally {
     doc.getElementById = savedGetElementById;
     doc.documentElement = savedDocumentElement;

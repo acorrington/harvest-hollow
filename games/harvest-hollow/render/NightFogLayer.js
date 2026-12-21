@@ -109,9 +109,11 @@ function drawFogLobe(ctx, cx, cy, radius, scaleX, scaleY, alpha) {
  * @param {{ drift: number }} deps.state shell runtime state (frozen drift while paused)
  * @param {{ worldToLogical: (x:number, y:number) => { x:number, y:number } }} deps.camera camera
  * @param {(key: string) => boolean} [deps.isDarkLocation] dark-location predicate (Mine/shafts)
+ * @param {() => boolean} [deps.fogBoost] M10 Fog Night read — true multiplies the band/veil/bank
+ *   alphas by 1.55 (clamped at 1); omitted/false keeps the pre-M10 density exactly
  * @returns {{ id: string, target: string, order: number, draw: (ctx: CanvasRenderingContext2D, eng: { view: { logicalWidth: number, logicalHeight: number } }) => void }}
  */
-export function createNightFogLayer({ session, world, state, camera, isDarkLocation = () => false }) {
+export function createNightFogLayer({ session, world, state, camera, isDarkLocation = () => false, fogBoost = () => false }) {
   return {
     id: 'fog',
     target: 'fog',
@@ -123,6 +125,9 @@ export function createNightFogLayer({ session, world, state, camera, isDarkLocat
       if (isDarkLocation(key) || loc.isOutdoors !== true) return;
       const density = fogDensityAt(world.clock);
       if (!(density > 0.01)) return;
+      // M10 Fog Night: the banks thicken (and their alpha rises ~55%) when the evening is a fog night.
+      const boosted = typeof fogBoost === 'function' && fogBoost() === true;
+      const strength = boosted ? 1.55 : 1;
       const view = eng?.view ?? { logicalWidth: 0, logicalHeight: 0 };
       const W = view.logicalWidth;
       const H = view.logicalHeight;
@@ -140,7 +145,7 @@ export function createNightFogLayer({ session, world, state, camera, isDarkLocat
         const y = i * bandH + Math.sin(drift * 0.22 + i * 1.9) * bandH * 0.22;
         const g = ctx.createLinearGradient(0, y, 0, y + bandH * 1.15);
         g.addColorStop(0, 'rgba(18,24,44,0)');
-        g.addColorStop(0.5, `rgba(18,24,44,${(0.13 * density).toFixed(3)})`);
+        g.addColorStop(0.5, `rgba(18,24,44,${Math.min(1, 0.13 * density * strength).toFixed(3)})`);
         g.addColorStop(1, 'rgba(18,24,44,0)');
         ctx.fillStyle = g;
         ctx.fillRect(0, y, W, bandH * 1.15);
@@ -156,7 +161,7 @@ export function createNightFogLayer({ session, world, state, camera, isDarkLocat
       ];
       for (const [x, y, w, h, x0, y0, x1, y1, a] of edgeVeils) {
         const g = ctx.createLinearGradient(x0, y0, x1, y1);
-        g.addColorStop(0, `rgba(150,172,200,${(a * density).toFixed(3)})`);
+        g.addColorStop(0, `rgba(150,172,200,${Math.min(1, a * density * strength).toFixed(3)})`);
         g.addColorStop(1, 'rgba(150,172,200,0)');
         ctx.fillStyle = g;
         ctx.fillRect(x, y, w, h);
@@ -173,8 +178,8 @@ export function createNightFogLayer({ session, world, state, camera, isDarkLocat
           const reachX = r * 1.9;
           const reachY = r * 1.0;
           if (c.x < -reachX || c.x > W + reachX || c.y < -reachY || c.y > H + reachY) continue;
-          drawFogLobe(ctx, c.x, c.y, r, 1.65, 0.62, 0.14 * density * b.alpha);
-          drawFogLobe(ctx, c.x + b.ox * r, c.y + b.oy * r, r * b.r2, 1.45, 0.58, 0.09 * density * b.alpha);
+          drawFogLobe(ctx, c.x, c.y, r, 1.65, 0.62, Math.min(1, 0.14 * density * strength * b.alpha));
+          drawFogLobe(ctx, c.x + b.ox * r, c.y + b.oy * r, r * b.r2, 1.45, 0.58, Math.min(1, 0.09 * density * strength * b.alpha));
         }
       }
 

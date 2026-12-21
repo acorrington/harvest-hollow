@@ -82,7 +82,12 @@ import { ERRANDS } from '../../../js/errands/errandDefs.js';
  */
 const TOUCH_STRIP_TOAST_LIFT = 48;
 
-function createHudLayer({ world, player, session, state, isDarkLocation, beaconTracker, objectiveTracker, hideCanvasHotbar, touchStripLift, uiScale }) {
+function createHudLayer({ world, player, session, state, isDarkLocation, beaconTracker, objectiveTracker, hideCanvasHotbar, touchStripLift, uiScale, extraLights = null }) {
+  /** M10: extraLights may be a callback (the shell's live read) or a plain array of lights. */
+  const readExtraLights = () => {
+    if (typeof extraLights === 'function') return extraLights();
+    return Array.isArray(extraLights) ? extraLights : null;
+  };
   return {
     id: 'hud',
     target: 'ui',
@@ -238,6 +243,7 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
           ? getSafetyState(nightC.lightRegistry, session.activeLocationKey, player.tilePoint.x, player.tilePoint.y, {
               minute: world.clock,
               lantern: lanternLightC,
+              extraLights: readExtraLights(),
               dark: isDarkLocation(session.activeLocationKey),
               indoor: session.activeLocation?.isOutdoors === false,
             })
@@ -453,6 +459,7 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
         ? getSafetyState(night.lightRegistry, session.activeLocationKey, player.tilePoint.x, player.tilePoint.y, {
             minute: world.clock,
             lantern: lanternLight,
+            extraLights: readExtraLights(),
             dark: isDarkLocation(session.activeLocationKey),
             indoor: session.activeLocation?.isOutdoors === false,
           })
