@@ -622,19 +622,39 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
       // the viewport, and the right-hand hover readout is skipped entirely — it is a mouse-cursor
       // debug line, and on a phone its fallback text collided with the message on the shared
       // baseline (portrait verification).
+      //
+      // Q-178: the hint line sits over the world (bright grass by day), where the old flat grey
+      // #8d8375 text was nearly unreadable on a phone. It now paints a full-width dark strip
+      // behind the row (with a subtle top highlight) and uses warm high-contrast text (#f0e8d8 /
+      // #d8ceb8); the flash colour stays bright red. The strip moves with the touch lift.
+      const hintY = H - 22 - stripLift;
+      const hintText = fitText(player.message ?? '', W - 28);
+      const hoverText = !canvasHotbarHidden && !narrow
+        ? (state.hover.valid
+            ? `tile ${state.hover.tx},${state.hover.ty}  ${tileName(world, state.hover.tx, state.hover.ty)}`
+            : `${player.running ? 'run' : 'walk'} x${player.speed}  facing ${FACING_NAME[player.facingDirection]}  tile ${player.tilePoint.x},${player.tilePoint.y}`)
+        : '';
+      if (hintText.length > 0 || hoverText.length > 0) {
+        const barY = hintY - 12;
+        ctx.fillStyle = 'rgba(8,12,16,0.68)';
+        ctx.fillRect(0, barY, W, 17);
+        ctx.fillStyle = 'rgba(240,230,214,0.14)';
+        ctx.fillRect(0, barY, W, 1);
+        ctx.fillStyle = 'rgba(8,12,16,0.28)';
+        ctx.fillRect(0, barY + 17, W, 2);
+      }
       ctx.font = '11px ui-monospace, "Cascadia Mono", Consolas, monospace';
-      ctx.fillStyle = player.flash > 0 ? '#ff7a6b' : '#8d8375';
-      ctx.fillText(fitText(player.message, W - 28), 14, H - 22 - stripLift);
+      if (hintText.length > 0) {
+        ctx.fillStyle = player.flash > 0 ? '#ff8a7b' : '#f0e8d8';
+        ctx.fillText(hintText, 14, hintY);
+      }
 
       // The right-hand readout is a mouse-cursor debug line (and the hover text). Touch mode already
       // hides it; Milestone 7 also hides it on a narrow HUD, where it collided with the message.
-      if (!canvasHotbarHidden && !narrow) {
-        const hover = state.hover.valid
-          ? `tile ${state.hover.tx},${state.hover.ty}  ${tileName(world, state.hover.tx, state.hover.ty)}`
-          : `${player.running ? 'run' : 'walk'} x${player.speed}  facing ${FACING_NAME[player.facingDirection]}  tile ${player.tilePoint.x},${player.tilePoint.y}`;
+      if (hoverText.length > 0) {
         ctx.textAlign = 'right';
-        ctx.fillStyle = '#8d8375';
-        ctx.fillText(hover, W - 14, H - 22 - stripLift);
+        ctx.fillStyle = '#d8ceb8';
+        ctx.fillText(hoverText, W - 14, hintY);
         ctx.textAlign = 'left';
       }
       hud.restore();

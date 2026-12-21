@@ -229,6 +229,7 @@ Copy this block for every new quirk. Choose a category from: `Integer Division`,
 | `Q-175` | Post-M9 Stage C follow-up (Crash Site Fallen Tree legibility: horizontal uprooted `foliage/fallenTree` cell + `fallen` prop flag preserved through scenery baseline, wide shadow, procedural fallback and a faced-tile Inspect prompt) | none - demo art/UX; the Fallen Tree stays the same locked scenery tree prop (Q-166), visual-only + prompt string | `tests/verify-stagec.mjs`, `tests/verify-engine.mjs` |
 | `Q-176` | Post-M9 Stage C follow-up (Story intro for fresh runs: 5-panel skippable DOM storybook between the title card and play, explaining the highway, the Fallen Tree, the fog watchers, the three Beacons and Vance; inline SVG vignettes) | none - demo narrative/UI; the story beats, panel art and overlay flow are authored presentation content, runtime-only, headless-safe (factory returns null without document.body; fresh-run latch never serialized) | `tests/verify-milestone6.mjs` |
 | `Q-177` | Post-M9 Stage C follow-up (Day music revision: removed the continuous day pad/drone, 32-step day loop with a 12-step phrase + 20-step silent break, soft short bass notes, occasional procedural bird chirps outdoors during breaks, birds quiet near monsters) | none - demo audio; the phrase/rest shape, bird synthesis patterns and outdoor-only birds rule are authored procedural Web Audio choices (no assets) | `tests/verify-milestone6.mjs` |
+| `Q-178` | Post-M9 Stage C follow-up (HUD hint-line legibility: dark backing strip + warm high-contrast text for the bottom message/hover row, moving with the touch strip lift) | none - demo UI; pure readability styling over the world, no gameplay/state change | browser QA (HUD layer rendered in verify-engine smoke) |
 
 ---
 
@@ -1657,3 +1658,17 @@ Nothing maps to it - demo audio. The day loop is a short phrase, a real quiet ga
 A reader sees the day bus with no pad voices, a 32-step day melody mostly filled with `null`, and high-frequency chirps that vanish when `threat` rises. All intentional: silence is the gap between tunes (with birds filling it outdoors), and birds going quiet around a nearby monster is part of the threat layer.
 **JS Preservation Note**
 Keep the day bus free of sustained pad oscillators; schedule day voices only from `tickMusic` so the phrase/rest shape stays exact. Keep `birds` pure in `soundtrackAt` (outdoor day only) and gate chirps on `m.birds && m.threat < 0.35`. Keep the one-step-per-call clamp and quantized `setMusic` de-dupe (now including birds), and update the Q-177 verify-milestone6 check if the day pattern slots change.
+
+### Q-178: HUD hint-line legibility - the bottom message / hover row gets a dark backing strip and warm high-contrast text (demo UI; visual-only)
+
+- **Phase:** Post-Milestone 9 Stage C follow-up (mobile HUD readability polish)
+- **Category:** Demo Simplification
+- **C# Source:** none - demo HUD styling. The ported HUD panel and hint row are this project's own; no gameplay values change.
+- **JS Port:** `games/harvest-hollow/render/HudLayer.js` - the bottom hint row (player.message, left; desktop hover/walk readout, right) computed `hintY = H - 22 - stripLift`; when either line is non-empty it now draws a full-width dark strip behind the row (`rgba(8,12,16,0.68)`, 17 px tall with a 1 px top highlight and 2 px soft lower edge), then paints the message in warm `#f0e8d8` (flash stays `#ff8a7b`) and the hover readout in `#d8ceb8` instead of the old flat `#8d8375` over bright grass. The strip moves with the touch hotbar lift (`stripLift`), so touch portrait/landscape and desktop all keep the text clear of the hotbar and readable over any terrain; empty messages paint no strip.
+- **Locked by Test:** browser QA: touch portrait (430x932) HUD screenshot with the hint row readable over bright grass above the DOM hotbar strip; desktop smoke passes; `npm test` / `npm run audit` unchanged and green.
+- **Observed C# Behavior**
+Nothing maps to it - demo HUD styling.
+- **Why It Looks Like a Bug**
+A reader sees a translucent black bar pinned to the bottom hint baseline and two new hex colors. Intentional: the old grey text vanished against daylight grass on phones; the strip guarantees contrast while preserving the existing layout and touch lift.
+**JS Preservation Note**
+Keep the strip anchored to `hintY` (the same `H - 22 - stripLift` baseline the prompt/hotbar/touch layout depends on) and skip it when both hint and hover are empty. Keep flash text red; keep the left-right alignment dance around the hover readout.
