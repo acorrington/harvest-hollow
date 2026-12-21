@@ -195,7 +195,7 @@ check('progression: the BEATS table pins the four Day-1 beats verbatim', () => {
     ['beat1', 'beat2', 'beat3', 'beat4'],
   );
   assert.equal(BEATS[0].objective, 'The highway is down. Find Vance at the Crash Site - past the fallen tree.');
-  assert.equal(BEATS[1].objective, 'The fog is walking you home. Reach the Homestead and open the porch chest.');
+  assert.equal(BEATS[1].objective, 'The fog is rolling in. Head to the Homestead and open the porch chest for your tools.');
   assert.equal(BEATS[2].objective, 'Meet the Crossroads: Clara at the Apothecary, Gideon at the Forge, Marge at the Diner.');
   assert.equal(BEATS[3].objective, 'The 6:00 bell locks the doors. Be inside — or be ready — for your first night.');
   assert.equal(BEATS_DONE, 4);

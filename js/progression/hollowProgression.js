@@ -10,7 +10,7 @@
  *   beat1  6:00 AM   the SE Crash Site - the fallen tree, Vance's greeting, the Personal
  *                    Lantern + Homestead key hand-off. Completed by the shell when Vance is met
  *                    AND the fallen tree has been inspected.
- *   beat2  ~7:00 AM  the fog walks the player to the Homestead west edge — the porch chest
+ *   beat2  ~7:00 AM  the fog rolls in and sends the player to the Homestead west edge - the porch chest
  *                    (starter tools + seeds) and the rusted Beacon #1 recipe read. Completed by
  *                    the shell when the starter chest is claimed.
  *   beat3  ~11:00 AM the Crossroads midday — Clara (free oil + the pressing explainer), Gideon
@@ -63,7 +63,7 @@ export const BEATS = Object.freeze([
   }),
   Object.freeze({
     id: 'beat2',
-    objective: 'The fog is walking you home. Reach the Homestead and open the porch chest.',
+    objective: 'The fog is rolling in. Head to the Homestead and open the porch chest for your tools.',
   }),
   Object.freeze({
     id: 'beat3',
