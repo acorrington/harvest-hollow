@@ -1,0 +1,488 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Harvest Hollow — Monster Field Guide</title>
+<style>
+  :root {
+    --bg: #10161f;
+    --panel: #1a2330;
+    --panel-2: #141c27;
+    --line: #2d3c4f;
+    --text: #e8e2d0;
+    --muted: #a9b3bd;
+    --amber: #e8b45a;
+    --green: #6fba5f;
+    --red: #e06455;
+    --violet: #b48ce8;
+    --cyan: #8fd3d8;
+    --orange: #f0a05a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(circle at 50% 0, #182538 0, var(--bg) 55%);
+    color: var(--text);
+    font: 16px/1.55 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+  }
+  main { max-width: 980px; margin: 0 auto; padding: 24px 16px 56px; }
+  header { text-align: center; padding: 10px 0 18px; }
+  .eyebrow { color: var(--amber); letter-spacing: .18em; text-transform: uppercase; font-size: 12px; font-weight: 700; }
+  h1 { margin: 6px 0 8px; font-size: clamp(28px, 5vw, 44px); line-height: 1.1; }
+  header p { color: var(--muted); max-width: 720px; margin: 0 auto; }
+  h2 { margin: 34px 0 14px; font-size: 24px; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+  h3 { margin: 0 0 4px; font-size: 22px; }
+  a { color: var(--cyan); }
+  .tag { display: inline-block; border: 1px solid var(--line); background: var(--panel-2); color: var(--muted); border-radius: 999px; padding: 2px 10px; font-size: 12px; margin: 2px 4px 2px 0; }
+  .grid { display: grid; gap: 14px; }
+  .stats { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+  .stat { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+  .stat b { display: block; font-size: 22px; color: var(--amber); }
+  .stat span { color: var(--muted); font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; font-size: 14px; }
+  th, td { padding: 9px 10px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { background: #223044; color: var(--amber); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; }
+  tr:last-child td { border-bottom: 0; }
+  .table-wrap { overflow-x: auto; }
+  .card {
+    background: linear-gradient(180deg, var(--panel) 0, var(--panel-2) 100%);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 18px;
+    margin: 18px 0;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .25);
+  }
+  .card-head { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
+  .portrait {
+    width: 176px; height: 176px; flex: 0 0 176px;
+    display: grid; place-items: center;
+    border-radius: 16px;
+    border: 1px solid var(--line);
+    background: radial-gradient(circle at 50% 55%, var(--glow, #26394d) 0, #0c131c 72%);
+    overflow: hidden;
+  }
+  .sprite {
+    width: 192px; height: 192px;
+    background-image: url('../games/harvest-hollow/assets/monster_anim.png');
+    background-repeat: no-repeat;
+    background-size: 768px 960px;
+    background-position: 0 var(--y);
+    image-rendering: pixelated;
+    animation: mframe var(--dur, 1.4s) steps(4) infinite;
+    transform: scale(.88);
+  }
+  @keyframes mframe {
+    from { background-position: 0 var(--y); }
+    to { background-position: -768px var(--y); }
+  }
+  @media (prefers-reduced-motion: reduce) { .sprite { animation: none; } }
+  .sprite.crawler { --y: -192px; --dur: .571s; }
+  .sprite.wisp { --y: -384px; --dur: 1.333s; }
+  .sprite.hollowed { --y: -576px; --dur: 1.6s; }
+  .sprite.dweller { --y: -768px; --dur: 1.6s; }
+  .crawler-glow { --glow: #4b2b25; }
+  .wisp-glow { --glow: #1f4a52; }
+  .hollowed-glow { --glow: #3c3444; }
+  .dweller-glow { --glow: #3d2c20; }
+  .card h3 .role { color: var(--muted); font-weight: 400; font-size: 15px; }
+  .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; margin-top: 14px; }
+  .block h4 { margin: 0 0 6px; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--amber); }
+  .block ul { margin: 0; padding-left: 18px; }
+  .block li { margin: 4px 0; }
+  .hit-table { width: 100%; font-size: 13px; }
+  .hit-table th, .hit-table td { padding: 6px 8px; }
+  .ok { color: var(--green); font-weight: 700; }
+  .no { color: var(--red); font-weight: 700; }
+  .note { background: #1d2a22; border: 1px solid #36543c; border-radius: 12px; padding: 12px 14px; margin: 14px 0; }
+  .warn { background: #2d221c; border: 1px solid #6a4631; }
+  .figure { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px; margin: 14px 0; }
+  .figure svg { width: 100%; height: auto; display: block; border-radius: 8px; }
+  .figure figcaption { color: var(--muted); font-size: 13px; margin-top: 8px; }
+  .floor-strip { display: grid; grid-template-columns: 86px 1fr; gap: 8px; align-items: stretch; margin: 8px 0; }
+  .floor-label { background: #223044; border: 1px solid var(--line); border-radius: 10px; display: grid; place-items: center; font-weight: 700; color: var(--amber); font-size: 14px; }
+  .floor-body { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: var(--panel-2); font-size: 14px; }
+  .pill { display: inline-block; border-radius: 999px; padding: 1px 8px; font-size: 12px; font-weight: 700; margin-right: 4px; }
+  .p-crawler { background: #5b2f26; color: #ffc1a8; }
+  .p-wisp { background: #1f4a52; color: #b9f3f3; }
+  .p-hollowed { background: #3c3444; color: #e0d2f5; }
+  .p-dweller { background: #43301c; color: #ffd39c; }
+  footer { color: var(--muted); text-align: center; font-size: 13px; margin-top: 34px; }
+  @media (max-width: 520px) {
+    .portrait { width: 132px; height: 132px; flex-basis: 132px; }
+    .sprite { transform: scale(.66); }
+    .card { padding: 14px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="eyebrow">Harvest Hollow · Field Guide</div>
+    <h1>The Hollow’s Monsters</h1>
+    <p>Four things hunt the valley after dark — and only one of them cannot be killed with a plain blade. Here is where each one lives, what it does, and exactly how many swings it takes.</p>
+  </header>
+
+  <section class="grid stats" aria-label="Quick stats">
+    <div class="stat"><b>3 tiers</b><span>Rusty 8 · Steel 18 · Warded 30 damage</span></div>
+    <div class="stat"><b>19:30</b><span>Nightfall — outdoor raids spawn at the phase edge</span></div>
+    <div class="stat"><b>10–24 tiles</b><span>Outdoor raid spawn ring around the farmer</span></div>
+    <div class="stat"><b>Floors 1–15</b><span>Mine bands; Floor 15 is the fixed finale</span></div>
+  </section>
+
+  <h2>At a glance</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>Monster</th><th>HP</th><th>Hit</th><th>Speed</th><th>Where</th><th>Kill with</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><span class="pill p-crawler">Blight-Crawler</span></td>
+          <td>24</td><td>8 dmg</td><td>1.15× (fastest)</td>
+          <td>Outdoor nights (Night 1 rail, standard raids) + Mine F1–10</td>
+          <td>Rusty 3 · Steel 2 · Warded 1 hit</td>
+        </tr>
+        <tr>
+          <td><span class="pill p-wisp">Wisp-Lure</span></td>
+          <td>20</td><td>12 dmg + 10 stamina</td><td>0.9× (after lunge)</td>
+          <td>Outdoor nights (standard raids) + Mine F11–14</td>
+          <td>Rusty 3 · Steel 2 · Warded 1 hit</td>
+        </tr>
+        <tr>
+          <td><span class="pill p-hollowed">The Hollowed</span></td>
+          <td>90</td><td>22 dmg</td><td>0.65× (slowest)</td>
+          <td>Night 1 watcher (Homestead) + Mine F15 finale</td>
+          <td><strong>Warded Sword only</strong> — 3 hits</td>
+        </tr>
+        <tr>
+          <td><span class="pill p-dweller">Deep-Dweller</span></td>
+          <td>65</td><td>18 dmg</td><td>0.75×</td>
+          <td>Mine F6–15 only</td>
+          <td>Rusty 9 · Steel 4 · Warded 3 hits</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- ================================================================ -->
+  <div class="card" id="blight-crawler">
+    <div class="card-head">
+      <div class="portrait crawler-glow"><div class="sprite crawler" role="img" aria-label="Blight-Crawler animated sprite"></div></div>
+      <div style="flex:1; min-width:240px">
+        <h3>Blight-Crawler <span class="role">· the night raider</span></h3>
+        <span class="tag">24 HP</span><span class="tag">8 damage</span><span class="tag">1.15× walk speed</span><span class="tag">Telegraph 1.8 tiles</span>
+        <p>Fast, fragile, and the only monster that attacks your <em>lights and crops</em> instead of just you.</p>
+        <div>
+          <span class="pill p-crawler">Mine F1–5 · 2–3 (all Crawlers)</span>
+          <span class="pill p-crawler">Mine F6–10 · 2–4 (50% each)</span>
+          <span class="pill p-crawler">Outdoors · standard raids 2 per night</span>
+        </div>
+      </div>
+    </div>
+    <div class="cols">
+      <div class="block">
+        <h4>Where it spawns</h4>
+        <ul>
+          <li><strong>Night 1 · Homestead rail:</strong> 1–2 Crawlers on the <em>south two rows of the tilled field</em>, rolled from the save seed — never within 8 tiles of you.</li>
+          <li><strong>Night 2+ · outdoors:</strong> the standard raid brings <strong>2 Blight-Crawlers + 1 Wisp-Lure</strong>, 10–24 tiles from you, away from any lit tile.</li>
+          <li><strong>Beacon #1 (Homestead region):</strong> Crawlers are suppressed there — raids become a single Wisp-Lure.</li>
+          <li><strong>Beacon #3 lit:</strong> no outdoor night raids anywhere.</li>
+          <li><strong>Mine:</strong> all of floors 1–5; half of the F6–10 band roll.</li>
+        </ul>
+      </div>
+      <div class="block">
+        <h4>Capabilities</h4>
+        <ul>
+          <li><strong>Fastest monster:</strong> 1.15× walk — faster than your walk, slower than a sprint.</li>
+          <li><strong>Torch-hunter:</strong> picks the nearest <em>lone</em> torch (no other repel light covers its tile) and stops for a <strong>3-second channel</strong> on that tile to snuff it out permanently.</li>
+          <li><strong>Crop-blight:</strong> stepping onto an unlit, immature crop delays its growth by <strong>1 day</strong>. A second separate visit <strong>destroys the crop</strong>. Lit crops (torch, lantern, Ward Post, streetlamp, porch) are immune.</li>
+          <li>With no torch or crop target, it chases and bites for 8 damage.</li>
+        </ul>
+      </div>
+      <div class="block">
+        <h4>How to kill it</h4>
+        <ul>
+          <li>Rusty Sword: <strong>3 hits</strong> · Steel: <strong>2 hits</strong> · Warded: <strong>1 hit</strong>.</li>
+          <li>Sprint away to break its chase, then turn and swing; it dies in one critical if you get lucky.</li>
+          <li>Protect crops with a <em>pair</em> of overlapping torches or a lantern / Ward Post — then no torch is “lone” and no crop is unlit.</li>
+          <li>It stops while channeling a torch: hit it during the 3-second channel.</li>
+        </ul>
+        <p style="margin:8px 0 0;color:var(--muted)">Drops: <strong>1 Shadow Dust — 60%</strong>.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================================================================ -->
+  <div class="card" id="wisp-lure">
+    <div class="card-head">
+      <div class="portrait wisp-glow"><div class="sprite wisp" role="img" aria-label="Wisp-Lure animated sprite"></div></div>
+      <div style="flex:1; min-width:240px">
+        <h3>Wisp-Lure <span class="role">· the disguised trap</span></h3>
+        <span class="tag">20 HP</span><span class="tag">12 damage</span><span class="tag">+10 stamina drain</span><span class="tag">0.9× walk speed</span><span class="tag">Telegraph 2.9 tiles</span>
+        <p>Looks like a pale, tempting light in the dark. It is not.</p>
+        <div>
+          <span class="pill p-wisp">Outdoors · 1 per standard raid</span>
+          <span class="pill p-wisp">Mine F11–14 · 3–5 band, 40% each</span>
+        </div>
+      </div>
+    </div>
+    <div class="cols">
+      <div class="block">
+        <h4>Where it spawns</h4>
+        <ul>
+          <li><strong>Outdoors Night 2+:</strong> one in every standard raid (2 Crawlers + 1 Wisp-Lure). In the Homestead region after Beacon #1, the raid is <strong>only</strong> this single Wisp-Lure.</li>
+          <li><strong>Mine F11–14:</strong> the F11–15 band rolls 3–5 monsters, <strong>60% Deep-Dweller / 40% Wisp-Lure</strong>.</li>
+          <li>Night 1 other regions are quiet, and it does not appear in the F15 finale.</li>
+        </ul>
+      </div>
+      <div class="block">
+        <h4>Capabilities</h4>
+        <ul>
+          <li><strong>Disguised:</strong> starts frozen in place, disguised as a pale wisp-like lure — it does nothing until triggered.</li>
+          <li><strong>Lunge:</strong> when you come within <strong>2.5 tiles</strong>, it springs at you once, drops the disguise and then chases you without any distance gate.</li>
+          <li><strong>Stamina drain:</strong> a landed hit deals 12 damage and drains <strong>10 stamina</strong> (clamped at 0; the drain alone never causes exhaustion or pass-out).</li>
+          <li>Slowest chaser once revealed (0.9× walk) — easy to outwalk if you keep moving.</li>
+        </ul>
+      </div>
+      <div class="block">
+        <h4>How to kill it</h4>
+        <ul>
+          <li>Rusty Sword: <strong>3 hits</strong> · Steel: <strong>2 hits</strong> · Warded: <strong>1 hit</strong>.</li>
+          <li>Don’t walk into its 2.5-tile bait radius while disguised — approach so it lunges past you, then swing as it recovers, or simply back away and let it chase into your sword.</li>
+          <li>If you are low on stamina, keep your distance: the drain only lands on contact.</li>
+        </ul>
+        <p style="margin:8px 0 0;color:var(--muted)">Drops: <strong>1 Shadow Dust — 100%</strong>. The reliable dust farm.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================================================================ -->
+  <div class="card" id="hollowed">
+    <div class="card-head">
+      <div class="portrait hollowed-glow"><div class="sprite hollowed" role="img" aria-label="The Hollowed animated sprite"></div></div>
+      <div style="flex:1; min-width:240px">
+        <h3>The Hollowed <span class="role">· the safe-zone edge guardian</span></h3>
+        <span class="tag">90 HP</span><span class="tag">22 damage</span><span class="tag">0.65× walk speed</span><span class="tag">Immune to non-warded swords</span><span class="tag">Telegraph 3.0 tiles</span>
+        <p>The slowest and toughest monster. A plain or Steel sword can only stagger it.</p>
+        <div>
+          <span class="pill p-hollowed">Night 1 · Homestead watcher (scripted, melts)</span>
+          <span class="pill p-hollowed">Mine F15 finale · 1 fixed guardian</span>
+        </div>
+      </div>
+    </div>
+    <div class="cols">
+      <div class="block">
+        <h4>Where it spawns</h4>
+        <ul>
+          <li><strong>Night 1 · Homestead rail:</strong> one dormant watcher stands exactly <strong>8 tiles due south of the porch light</strong>, facing the porch. It is a scripted scare: approach within <strong>2.5 tiles</strong> or swing at it and it melts back into the pines with no fight and no loot.</li>
+          <li><strong>Mine Floor 15 (Finale Chamber):</strong> one fixed Hollowed at tile <strong>(5, 6)</strong>, just outside the Beacon #3 brazier’s safe radius — the only real Hollowed fight in the valley.</li>
+          <li>It never joins random bands or outdoor raids.</li>
+        </ul>
+      </div>
+      <div class="block">
+        <h4>Capabilities</h4>
+        <ul>
+          <li><strong>Warded-only death:</strong> any non-warded hit deals <strong>0 damage</strong> — only knockback and a <strong>2-second stun</strong>.</li>
+          <li><strong>Safe-zone standoff:</strong> it chases you, but stops at the edge of a <strong>hard or absolute</strong> light (Ward Post, streetlamp, porch/beacon light) and stares. Torches (small) and your lantern (soft) do <em>not</em> stop it.</li>
+          <li><strong>Silence:</strong> within <strong>8 tiles</strong> of a live Hollowed the night ambience (crickets) fades to complete silence — a strong warning cue.</li>
+          <li>Slow but heavy: 22 damage per contact.</li>
+        </ul>
+      </div>
+      <div class="block">
+        <h4>How to kill it</h4>
+        <ul>
+          <li><strong>Only the Warded Sword can hurt it</strong> — 3 hits × 30 damage = 90 HP.</li>
+          <li>Forge the Warded Sword at Gideon’s blacksmith counter (<kbd>B</kbd> / the Forge counter on touch): Steel Sword + <strong>500g + 3 Gold Bars + 3 Shadow Dust + 2 Moon-Blooms</strong>. The upgrade is immediate (no queue).</li>
+          <li>Steel Sword recipe: Rusty Sword + <strong>400g + 5 Iron Bars</strong>.</li>
+          <li>Use a Ward Post, streetlamp or porch edge to hold it at arm’s length, then strike from the safe side. A non-warded swing can buy 2 seconds of stun to escape.</li>
+        </ul>
+        <p style="margin:8px 0 0;color:var(--muted)">Drops: <strong>2 Shadow Dust — 100%</strong> + <strong>1 Moon-Bloom — 30%</strong>.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================================================================ -->
+  <div class="card" id="deep-dweller">
+    <div class="card-head">
+      <div class="portrait dweller-glow"><div class="sprite dweller" role="img" aria-label="Deep-Dweller animated sprite"></div></div>
+      <div style="flex:1; min-width:240px">
+        <h3>Deep-Dweller <span class="role">· the deep-vein guard</span></h3>
+        <span class="tag">65 HP</span><span class="tag">18 damage</span><span class="tag">0.75× walk speed</span><span class="tag">Heavy knockback resistance (0.25×)</span><span class="tag">Telegraph 2.2 tiles</span>
+        <p>A mine-only ambusher that stands still like part of the rock until you practically step on it.</p>
+        <div>
+          <span class="pill p-dweller">Mine F6–10 · 2–4 band, 50% each</span>
+          <span class="pill p-dweller">Mine F11–14 · 3–5 band, 60% each</span>
+          <span class="pill p-dweller">Mine F15 · 2 fixed guards</span>
+        </div>
+      </div>
+    </div>
+    <div class="cols">
+      <div class="block">
+        <h4>Where it spawns</h4>
+        <ul>
+          <li><strong>Mine F6–10:</strong> 2–4 monsters per floor, <strong>50% Deep-Dweller / 50% Blight-Crawler</strong>.</li>
+          <li><strong>Mine F11–14:</strong> 3–5 monsters per floor, <strong>60% Deep-Dweller / 40% Wisp-Lure</strong>.</li>
+          <li><strong>Mine F15 Finale:</strong> two fixed Deep-Dwellers at tiles <strong>(10, 6)</strong> and <strong>(16, 6)</strong>, inside the Beacon #3 brazier’s safe radius — safe light does not bother them.</li>
+          <li>Never spawns outdoors. Band monsters are always placed more than 5 tiles from the ladder/elevator.</li>
+        </ul>
+      </div>
+      <div class="block">
+        <h4>Capabilities</h4>
+        <ul>
+          <li><strong>Stationary guard:</strong> holds its vein tile until you stand on its exact tile, then starts chasing you.</li>
+          <li><strong>Heavy:</strong> knockback is scaled to <strong>0.25×</strong> — you cannot bat it away like the lighter monsters.</li>
+          <li><strong>Ignores safe zones:</strong> will stand right inside the brazier light.</li>
+          <li>18 damage a hit; slow enough to walk away from if you keep clear of dead ends.</li>
+        </ul>
+      </div>
+      <div class="block">
+        <h4>How to kill it</h4>
+        <ul>
+          <li>Rusty Sword: <strong>9 hits</strong> · Steel: <strong>4 hits</strong> · Warded: <strong>3 hits</strong>.</li>
+          <li>Fight it in open tunnel, not a corner: back away between swings because knockback barely moves it.</li>
+          <li>You take one hit every 1.2 s at most (post-hit invulnerability), so disengage and strafe rather than trading blows.</li>
+          <li>Best early source of <strong>Gold Ore</strong> and a second source of <strong>Moon-Bloom</strong>.</li>
+        </ul>
+        <p style="margin:8px 0 0;color:var(--muted)">Drops: <strong>2–3 Iron/Gold Ore — 100%</strong> (each piece iron or gold) · <strong>1 Shadow Dust — 50%</strong> · <strong>1 Moon-Bloom — 25%</strong>.</p>
+      </div>
+    </div>
+  </div>
+
+  <h2>Spawn pictures</h2>
+
+  <figure class="figure">
+    <svg viewBox="0 0 760 270" role="img" aria-label="Schematic of the Mine floors 1 to 15 and which monsters spawn on each band">
+      <rect width="760" height="270" fill="#0e151e"/>
+      <text x="20" y="28" fill="#e8b45a" font-size="15" font-weight="700" font-family="system-ui, sans-serif">THE MINE — FLOORS 1–15</text>
+      <text x="20" y="47" fill="#a9b3bd" font-size="12" font-family="system-ui, sans-serif">Each level rolls its own party once (seeded). Monsters always stand 5+ tiles from the ladder/elevator. They stay until killed.</text>
+      <!-- F1-5 -->
+      <rect x="20" y="64" width="720" height="38" rx="8" fill="#1d2836" stroke="#2d3c4f"/>
+      <rect x="20" y="64" width="86" height="38" rx="8" fill="#4b2b25"/>
+      <text x="63" y="88" text-anchor="middle" fill="#ffc1a8" font-size="15" font-weight="700" font-family="system-ui, sans-serif">F1–5</text>
+      <text x="120" y="81" fill="#e8e2d0" font-size="13" font-family="system-ui, sans-serif">2–3 monsters · 100% Blight-Crawler</text>
+      <text x="120" y="96" fill="#a9b3bd" font-size="11" font-family="system-ui, sans-serif">Copper · Coal · Stone ore band</text>
+      <circle cx="655" cy="83" r="8" fill="#8a4a3a"/><circle cx="675" cy="83" r="8" fill="#8a4a3a"/>
+      <!-- F6-10 -->
+      <rect x="20" y="108" width="720" height="38" rx="8" fill="#1d2836" stroke="#2d3c4f"/>
+      <rect x="20" y="108" width="86" height="38" rx="8" fill="#43301c"/>
+      <text x="63" y="132" text-anchor="middle" fill="#ffd39c" font-size="15" font-weight="700" font-family="system-ui, sans-serif">F6–10</text>
+      <text x="120" y="125" fill="#e8e2d0" font-size="13" font-family="system-ui, sans-serif">2–4 monsters · 50% Blight-Crawler / 50% Deep-Dweller</text>
+      <text x="120" y="140" fill="#a9b3bd" font-size="11" font-family="system-ui, sans-serif">Iron · Copper · Coal ore band</text>
+      <circle cx="640" cy="127" r="8" fill="#8a4a3a"/><circle cx="660" cy="127" r="8" fill="#b47a4a"/><circle cx="680" cy="127" r="8" fill="#8a4a3a"/>
+      <!-- F11-14 -->
+      <rect x="20" y="152" width="720" height="38" rx="8" fill="#1d2836" stroke="#2d3c4f"/>
+      <rect x="20" y="152" width="86" height="38" rx="8" fill="#1f4a52"/>
+      <text x="63" y="176" text-anchor="middle" fill="#b9f3f3" font-size="15" font-weight="700" font-family="system-ui, sans-serif">F11–14</text>
+      <text x="120" y="169" fill="#e8e2d0" font-size="13" font-family="system-ui, sans-serif">3–5 monsters · 60% Deep-Dweller / 40% Wisp-Lure</text>
+      <text x="120" y="184" fill="#a9b3bd" font-size="11" font-family="system-ui, sans-serif">Gold · Iron ore band</text>
+      <circle cx="630" cy="171" r="8" fill="#b47a4a"/><circle cx="650" cy="171" r="8" fill="#b47a4a"/><circle cx="670" cy="171" r="8" fill="#4f8f96"/><circle cx="690" cy="171" r="8" fill="#b47a4a"/>
+      <!-- F15 -->
+      <rect x="20" y="196" width="720" height="54" rx="8" fill="#241d2e" stroke="#5e4a7a"/>
+      <rect x="20" y="196" width="86" height="54" rx="8" fill="#3c3444"/>
+      <text x="63" y="220" text-anchor="middle" fill="#e0d2f5" font-size="15" font-weight="700" font-family="system-ui, sans-serif">F15</text>
+      <text x="63" y="236" text-anchor="middle" fill="#a9b3bd" font-size="10" font-family="system-ui, sans-serif">FINALE</text>
+      <text x="120" y="214" fill="#e8e2d0" font-size="13" font-weight="700" font-family="system-ui, sans-serif">Fixed chamber · 2 Deep-Dwellers at (10,6) &amp; (16,6) + 1 Hollowed at (5,6)</text>
+      <text x="120" y="232" fill="#a9b3bd" font-size="12" font-family="system-ui, sans-serif">Brazier safe light at (14,6), radius 7.5 — the Dwellers stand inside it, the Hollowed waits outside.</text>
+      <circle cx="640" cy="220" r="9" fill="#b47a4a"/><circle cx="662" cy="220" r="9" fill="#b47a4a"/><circle cx="684" cy="220" r="9" fill="#6a5a7a"/><circle cx="706" cy="220" r="9" fill="#6a5a7a"/>
+    </svg>
+    <figcaption>Mine floors: F1–5 Crawlers only; F6–10 Crawler/Deep-Dweller mix; F11–14 Deep-Dweller/Wisp-Lure mix; F15 the fixed finale — the only place The Hollowed fights back.</figcaption>
+  </figure>
+
+  <figure class="figure">
+    <svg viewBox="0 0 760 308" role="img" aria-label="Schematic of the Night 1 Homestead safety rail and the Night 2 plus outdoor raid ring">
+      <rect width="760" height="308" fill="#0e151e"/>
+      <text x="20" y="28" fill="#e8b45a" font-size="15" font-weight="700" font-family="system-ui, sans-serif">THE OVERWORLD — OUTDOOR NIGHT SPAWNS</text>
+      <!-- Night 1 rail: left panel -->
+      <rect x="20" y="44" width="350" height="226" rx="10" fill="#13221b" stroke="#2d3c4f"/>
+      <text x="34" y="64" fill="#e8e2d0" font-size="13" font-weight="700" font-family="system-ui, sans-serif">NIGHT 1 · HOMESTEAD SAFETY RAIL</text>
+      <!-- porch light -->
+      <rect x="104" y="76" width="120" height="20" rx="4" fill="#3a2c22" stroke="#6b4a2c"/>
+      <text x="164" y="90" text-anchor="middle" fill="#f0d090" font-size="10" font-family="system-ui, sans-serif">FARMHOUSE PORCH</text>
+      <circle cx="164" cy="105" r="27" fill="rgba(240,190,90,.15)" stroke="#e8b45a" stroke-dasharray="4 3"/>
+      <circle cx="164" cy="105" r="4" fill="#ffd77a"/>
+      <!-- field -->
+      <rect x="44" y="120" width="170" height="68" rx="4" fill="#2a2118" stroke="#6b4a2c"/>
+      <text x="129" y="136" text-anchor="middle" fill="#b9a68c" font-size="10" font-family="system-ui, sans-serif">TILLED FIELD</text>
+      <!-- south two rows crawler band -->
+      <rect x="44" y="164" width="170" height="24" rx="3" fill="rgba(224,100,85,.30)" stroke="#e06455" stroke-dasharray="4 3"/>
+      <circle cx="76" cy="176" r="6" fill="#b0523f"/><circle cx="128" cy="176" r="6" fill="#b0523f"/><circle cx="182" cy="176" r="6" fill="#b0523f"/>
+      <text x="226" y="168" fill="#ffc1a8" font-size="10" font-family="system-ui, sans-serif">1–2 Crawlers</text>
+      <text x="226" y="181" fill="#ffc1a8" font-size="10" font-family="system-ui, sans-serif">south 2 rows</text>
+      <!-- watcher 8 tiles due south of porch -->
+      <line x1="164" y1="109" x2="164" y2="202" stroke="#b48ce8" stroke-width="2" stroke-dasharray="5 4"/>
+      <circle cx="164" cy="212" r="12" fill="rgba(180,140,232,.15)" stroke="#b48ce8" stroke-dasharray="3 3"/>
+      <circle cx="164" cy="212" r="6" fill="#6a5a7a" stroke="#e0d2f5"/>
+      <text x="164" y="244" text-anchor="middle" fill="#e0d2f5" font-size="10" font-family="system-ui, sans-serif">Dormant Hollowed — 8 tiles south of the porch light</text>
+      <text x="164" y="258" text-anchor="middle" fill="#b9a3d6" font-size="10" font-family="system-ui, sans-serif">Melts if you come within 2.5 tiles or swing at it</text>
+      <!-- Night 2+ ring: right panel -->
+      <rect x="390" y="44" width="350" height="226" rx="10" fill="#101b26" stroke="#2d3c4f"/>
+      <text x="404" y="64" fill="#e8e2d0" font-size="13" font-weight="700" font-family="system-ui, sans-serif">NIGHT 2+ · RAID SPAWN RING</text>
+      <text x="404" y="80" fill="#a9b3bd" font-size="10" font-family="system-ui, sans-serif">Spawns only on clear tiles with NO light cover</text>
+      <!-- concentric circles around farmer at (540,178) -->
+      <circle cx="540" cy="178" r="74" fill="rgba(232,180,90,.10)" stroke="#e8b45a" stroke-width="2" stroke-dasharray="6 4"/>
+      <circle cx="540" cy="178" r="36" fill="rgba(16,22,31,.55)" stroke="#3d5064" stroke-dasharray="3 3"/>
+      <circle cx="540" cy="178" r="8" fill="#5b8fd6"/>
+      <text x="540" y="200" text-anchor="middle" fill="#a9b3bd" font-size="10" font-family="system-ui, sans-serif">farmer</text>
+      <text x="540" y="100" text-anchor="middle" fill="#e8b45a" font-size="10" font-family="system-ui, sans-serif">10–24 tiles · spawn ring</text>
+      <text x="540" y="152" text-anchor="middle" fill="#a9b3bd" font-size="10" font-family="system-ui, sans-serif">under 8 tiles: never</text>
+      <!-- sample spawns -->
+      <circle cx="478" cy="128" r="7" fill="#b0523f"/><circle cx="606" cy="196" r="7" fill="#4f8f96"/><circle cx="560" cy="250" r="7" fill="#b0523f"/>
+      <!-- lit safe zone -->
+      <rect x="652" y="94" width="76" height="56" rx="6" fill="#3a2c22" stroke="#6b4a2c"/>
+      <text x="690" y="108" text-anchor="middle" fill="#f0d090" font-size="9" font-family="system-ui, sans-serif">LIT = SKIPPED</text>
+      <circle cx="690" cy="130" r="15" fill="rgba(240,190,90,.16)" stroke="#e8b45a" stroke-dasharray="4 3"/>
+      <circle cx="690" cy="130" r="3" fill="#ffd77a"/>
+      <text x="404" y="284" fill="#a9b3bd" font-size="10" font-family="system-ui, sans-serif">Nightfall 19:30 · max 3 raid monsters alive · cleared at dawn, load, or new run</text>
+      <text x="404" y="298" fill="#a9b3bd" font-size="10" font-family="system-ui, sans-serif">Beacon #3 lit stops outdoor night raids everywhere</text>
+    </svg>
+    <figcaption>Night 1 replaces the raid with the Homestead safety rail (Crawlers on the field’s south rows + the melting watcher). From Night 2 the standard raid rings the farmer 10–24 tiles out, never on lit ground. Beacon #1 turns Homestead raids into a lone Wisp-Lure; Beacon #3 stops them everywhere.</figcaption>
+  </figure>
+
+  <h2>Mine floor roster</h2>
+  <div class="floor-strip"><div class="floor-label">F1–5</div><div class="floor-body"><strong>2–3 monsters</strong> · <span class="pill p-crawler">Blight-Crawler 100%</span> <span style="color:var(--muted)">· Copper / Coal / Stone ore</span></div></div>
+  <div class="floor-strip"><div class="floor-label">F6–10</div><div class="floor-body"><strong>2–4 monsters</strong> · <span class="pill p-crawler">Blight-Crawler 50%</span> <span class="pill p-dweller">Deep-Dweller 50%</span> <span style="color:var(--muted)">· Iron / Copper / Coal ore</span></div></div>
+  <div class="floor-strip"><div class="floor-label">F11–14</div><div class="floor-body"><strong>3–5 monsters</strong> · <span class="pill p-dweller">Deep-Dweller 60%</span> <span class="pill p-wisp">Wisp-Lure 40%</span> <span style="color:var(--muted)">· Gold / Iron ore</span></div></div>
+  <div class="floor-strip"><div class="floor-label">F15</div><div class="floor-body"><strong>Fixed finale chamber</strong> · <span class="pill p-dweller">Deep-Dweller ×2 at (10,6) &amp; (16,6)</span> <span class="pill p-hollowed">The Hollowed ×1 at (5,6)</span></div></div>
+
+  <h2>Swords, hits, and staying alive</h2>
+  <div class="table-wrap">
+    <table class="hit-table">
+      <thead><tr><th>Sword</th><th>Damage</th><th>How to get it</th><th>Blight-Crawler (24 HP)</th><th>Wisp-Lure (20 HP)</th><th>The Hollowed (90 HP)</th><th>Deep-Dweller (65 HP)</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Rusty Sword</strong></td><td>8</td><td>Starts in weapon slot 6</td><td class="ok">3 hits</td><td class="ok">3 hits</td><td class="no">0 dmg (immune)</td><td class="ok">9 hits</td></tr>
+        <tr><td><strong>Steel Sword</strong></td><td>18</td><td>Gideon’s counter: 400g + 5 Iron Bars</td><td class="ok">2 hits</td><td class="ok">2 hits</td><td class="no">0 dmg (immune)</td><td class="ok">4 hits</td></tr>
+        <tr><td><strong>Warded Sword</strong></td><td>30 · warded</td><td>Gideon’s counter: Steel Sword + 500g + 3 Gold Bars + 3 Shadow Dust + 2 Moon-Blooms</td><td class="ok">1 hit</td><td class="ok">1 hit</td><td class="ok">3 hits</td><td class="ok">3 hits</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="cols" style="margin-top:14px">
+    <div class="block note">
+      <h4>Combat basics</h4>
+      <ul>
+        <li>Hold the sword (slot 6 / tap the sword in the hotbar) and press <kbd>Space</kbd> / click / <strong>USE</strong> to swing — one swing per press, sword swings cost no stamina.</li>
+        <li>Crit chance is 2% for ×3 damage; all sword tiers share it.</li>
+        <li>After you take a hit you get about <strong>1.2 seconds of invulnerability</strong>, so kiting and spacing beat face-tanking.</li>
+        <li>Contact damage rolls ±25% (minimum 1). The Wisp-Lure’s stamina drain only applies when its hit actually lands.</li>
+        <li>Each archetype shows a <strong>danger telegraph</strong> when you enter its strike band (Crawler 1.8, Wisp 2.9, Dweller 2.2, Hollowed 3.0 tiles).</li>
+      </ul>
+    </div>
+    <div class="block note warn">
+      <h4>Light &amp; safety cheat-sheet</h4>
+      <ul>
+        <li><strong>Absolute (radius 7–7.5):</strong> porch light, streetlamps, beacons — spawns never land on them; they repel The Hollowed.</li>
+        <li><strong>Hard (radius 5.5):</strong> Ward Post — repels The Hollowed; stops it at the edge.</li>
+        <li><strong>Small (radius 3):</strong> Torch (burns 2 nights) — keeps crops safe and lights ground, but <em>lone</em> torches get snuffed by Crawlers and it does <strong>not</strong> stop The Hollowed.</li>
+        <li><strong>Soft (radius 3.5 / 2 / 1 by fuel):</strong> your lantern — makes a tile “lit” for crop blight, but does <strong>not</strong> stop The Hollowed.</li>
+        <li>Outdoor night raids spawn only on clear tiles with <em>no</em> light cover at all, and are capped at 3 alive at once.</li>
+      </ul>
+    </div>
+  </div>
+
+  <footer>
+    Harvest Hollow field guide · values match the current build · sprite sheet: <code>assets/monster_anim.png</code>
+  </footer>
+</main>
+</body>
+</html>
