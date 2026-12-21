@@ -34,6 +34,9 @@ import {
 import { generatedSheetNames } from '../scripts/generate-stageb-assets.mjs';
 import { paintMonsterArt, paintNpcArt, paintPlayerArt, paintProp } from '../games/harvest-hollow/render/painters.js';
 import {
+  BUILDING_STYLE_NAMES, hasBuildingStyle, paintBuildingExterior,
+} from '../games/harvest-hollow/render/buildingArt.js';
+import {
   HollowLocation, OVERWORLD_KEY, buildHollowWorld,
 } from '../games/harvest-hollow/world/hollowWorld.js';
 import { ART_TILE, SIM_TILE, TILE_TYPE } from '../games/harvest-hollow/constants.js';
@@ -1134,6 +1137,140 @@ check('Q-169 Interior Cozy Pass: the other eleven interiors use the kit, keep st
   keep.importSnapshot(keepPayload);
   assert.deepEqual({ x: keepFarmer.tile.x, y: keepFarmer.tile.y }, { x: 6, y: 4 }, 'a still-walkable Diner tile is preserved');
   assert.deepEqual({ x: keepFarmer.position.x, y: keepFarmer.position.y }, { x: 6 * 64 + 12, y: 4 * 64 + 8 }, 'sub-tile Diner position preserved');
+});
+
+check('Q-170 exterior facades: every overworld building has a styled facade, baked tiles hand off to buildingArt, and unstyled footprints keep the old tiles', () => {
+  const built = buildHollowWorld();
+  const ow = built.locations.get(OVERWORLD_KEY);
+  const styleSet = [...BUILDING_STYLE_NAMES].sort();
+  assert.equal(ow.footprints.length, 12, 'twelve overworld building footprints');
+  assert.deepEqual(ow.footprints.map((fp) => fp.style).sort(), styleSet, 'each style is used once');
+  for (const fp of ow.footprints) {
+    assert.equal(hasBuildingStyle(fp.style), true, `${fp.style} is a known style`);
+    const inFp = ow.litWindows.filter(
+      (w) => w.x >= fp.x0 && w.y >= fp.y0 && w.x + w.w - 1 <= fp.x1 && w.y + w.h - 1 <= fp.y1,
+    );
+    assert.equal(inFp.length, 2, `${fp.style} has two lit windows inside its footprint`);
+  }
+  const recordCtx = () => {
+    const rects = [];
+    const ctx = {
+      fillStyle: '',
+      save() {},
+      restore() {},
+      fillRect(x, y, w, h) { rects.push([x, y, w, h, this.fillStyle]); },
+    };
+    return { ctx, rects };
+  };
+  const signatures = new Map();
+  for (const fp of ow.footprints) {
+    const bw = (fp.x1 - fp.x0 + 1) * 16;
+    const bh = (fp.y1 - fp.y0 + 1) * 16;
+    const bx = fp.x0 * 16;
+    const by = fp.y0 * 16;
+    const a = recordCtx();
+    const meta = paintBuildingExterior(a.ctx, fp, ow.litWindows);
+    assert.ok(meta, `${fp.style}: metadata returned`);
+    assert.equal(meta.style, fp.style);
+    const north = fp.doorY === fp.y0;
+    assert.equal(meta.north, north, `${fp.style}: door side`);
+    assert.equal(meta.windows.length, 2, `${fp.style}: two window units painted`);
+    assert.equal(meta.roof.w, bw);
+    assert.equal(meta.roof.h, 32, `${fp.style}: two-tile roof band`);
+    if (north) {
+      assert.equal(meta.roof.y + meta.roof.h, bh, `${fp.style}: north-facing roof strip sits at the bottom`);
+      assert.equal(meta.wall.y, 0, `${fp.style}: north-facing facade starts at the top`);
+      assert.equal(meta.door.y, 0, `${fp.style}: north-facing door is on the top row`);
+    } else {
+      assert.equal(meta.roof.y, 0, `${fp.style}: south-facing roof sits at the top`);
+      assert.equal(meta.wall.y, 32, `${fp.style}: south-facing facade starts under the roof`);
+      assert.equal(meta.door.y, bh - 16, `${fp.style}: south-facing door is on the bottom row`);
+    }
+    assert.equal(meta.calls, a.rects.length, `${fp.style}: call count matches rect count`);
+    assert.ok(a.rects.length > 250, `${fp.style}: rich facade (${a.rects.length} rects)`);
+    // Every rect stays in/near the footprint (chimneys, steeples, awnings and steps overhang a few px).
+    for (const [x, y, w, h] of a.rects) {
+      assert.ok(w > 0 && h > 0, `${fp.style}: positive rect`);
+      assert.ok(x >= bx - 4 && x + w <= bx + bw + 4, `${fp.style}: rect x ${x} inside horizontal bounds`);
+      assert.ok(y >= by - 24 && y + h <= by + bh + 6, `${fp.style}: rect y ${y} inside vertical bounds`);
+    }
+    // Deterministic: a second paint produces the identical rect list.
+    const b = recordCtx();
+    paintBuildingExterior(b.ctx, fp, ow.litWindows);
+    assert.deepEqual(b.rects, a.rects, `${fp.style}: deterministic paint`);
+    // Distinct styles paint distinct facades.
+    const sig = a.rects.slice(0, 40).map((r) => r.join(',')).join('|');
+    assert.equal(signatures.has(sig), false, `${fp.style}: unique facade signature`);
+    signatures.set(sig, fp.style);
+    // A styled footprint bakes through HollowLocation.bakeTerrain with zero legacy tile sprites.
+    const created = [];
+    const makeCanvas = () => {
+      const ctx = makeMockCtx();
+      const canvas = { width: 0, height: 0, _ctx: ctx, getContext: () => ctx };
+      created.push(canvas);
+      return canvas;
+    };
+    const savedDocument = globalThis.document;
+    globalThis.document = { createElement: () => makeCanvas() };
+    try {
+      const loc = new HollowLocation({
+        key: `Styled_${fp.style}`, name: 'Styled', width: 6, height: 4,
+        isOutdoors: true, fill: TILE_TYPE.GRASS, seed: 7,
+      });
+      loc.building(1, 0, 4, 2, 2, 2, fp.style);
+      loc.litWindows.push({ x: 1, y: 1, w: 2, h: 1 });
+      loc.bakeTerrain({ terrain: { tag: 'terrain' } });
+      const ctx = created[0]._ctx;
+      const legacyCells = new Set(['64,64', '80,64', '96,64', '112,64']);
+      const inFootprint = ctx.draws.filter(
+        (d) => d.dx >= 16 && d.dy >= 0 && d.dx < 80 && d.dy < 48,
+      );
+      assert.equal(inFootprint.length, 0, `${fp.style}: styled footprint draws no flat terrain tiles`);
+      assert.equal(
+        ctx.draws.some((d) => legacyCells.has(`${d.sx},${d.sy}`) && d.dx >= 16 && d.dy >= 0 && d.dx < 80 && d.dy < 48),
+        false,
+        `${fp.style}: no roofExt/wallExt/doorExt/windowPane sprite inside the styled footprint`,
+      );
+      // buildingArt's base fills cover the roof and facade bands exactly.
+      const hasRect = (x, y, w, h) => ctx.rects.some((r) => r[0] === x && r[1] === y && r[2] === w && r[3] === h);
+      assert.equal(hasRect(16, 0, 64, 32), true, `${fp.style}: roof base rect painted`);
+      assert.equal(hasRect(16, 32, 64, 16), true, `${fp.style}: facade base rect painted`);
+      // The lit window rect (tile 1..2,1..1 => art 16,16,32,16) gets a framed window unit.
+      assert.equal(ctx.rects.some((r) => r[0] === 16 && r[1] === 16 && r[2] === 32 && r[3] === 16 && r[4] !== 'rgba(0,0,0,0)'), true,
+        `${fp.style}: window frame painted over the lit window rect`);
+      // Null atlas: styled facade still paints (fillRect only).
+      const nullLoc = new HollowLocation({
+        key: `StyledNull_${fp.style}`, name: 'StyledNull', width: 6, height: 4,
+        isOutdoors: true, fill: TILE_TYPE.GRASS, seed: 7,
+      });
+      nullLoc.building(1, 0, 4, 2, 2, 2, fp.style);
+      nullLoc.litWindows.push({ x: 1, y: 1, w: 2, h: 1 });
+      nullLoc.bakeTerrain(null);
+      const nullCtx = created[1]._ctx;
+      assert.equal(nullCtx.draws.length, 0, `${fp.style}: null atlas draws no sprites`);
+      assert.equal(nullCtx.rects.some((r) => r[0] === 16 && r[1] === 0 && r[2] === 64 && r[3] === 32), true,
+        `${fp.style}: styled facade paints procedurally with null atlas`);
+      // Unstyled control: same footprint shape with no style keeps the legacy flat terrain tiles.
+      const plain = new HollowLocation({
+        key: 'PlainControl', name: 'Plain', width: 6, height: 4,
+        isOutdoors: true, fill: TILE_TYPE.GRASS, seed: 7,
+      });
+      plain.building(1, 0, 4, 2, 2, 2);
+      plain.litWindows.push({ x: 1, y: 1, w: 2, h: 1 });
+      plain.bakeTerrain({ terrain: { tag: 'terrain' } });
+      const plainCtx = created[2]._ctx;
+      for (const [sx, sy] of [[80, 64], [64, 64], [96, 64], [112, 64]]) {
+        assert.equal(
+          plainCtx.draws.some((d) => d.sx === sx && d.sy === sy),
+          true,
+          `unstyled footprint still draws legacy terrain cell ${sx},${sy}`,
+        );
+      }
+    } finally {
+      if (savedDocument === undefined) delete globalThis.document;
+      else globalThis.document = savedDocument;
+    }
+  }
 });
 
 // ---------------------------------------------------------------------------

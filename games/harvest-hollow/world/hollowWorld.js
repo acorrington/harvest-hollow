@@ -79,6 +79,9 @@ import { DEBRIS_RESOURCE } from '../../../js/debris/Debris.js';
 // falls back to the procedural fills cell by cell.
 import { spriteFrame } from '../ruleset/spriteLayout.js';
 import { drawSpriteFrame } from '../render/spriteArt.js';
+// Q-170: the exterior facade painter — per-style roofs, facades, doors, signs and windows baked
+// into the Overworld terrain canvas (pure fillRect, Node-safe, no atlas required).
+import { hasBuildingStyle, paintBuildingExterior } from '../render/buildingArt.js';
 
 /** Hit points a scenery tree prop needs before it falls (mature `Tree.STARTING_HEALTH`, Tree.js L81). */
 export const TREE_PROP_HEALTH = 10;
@@ -510,12 +513,14 @@ class HollowLocation extends GameLocation {
    * through the footprint bisects the building — the milestone-1 review caught exactly that.
    * @param {number} x0 @param {number} y0 @param {number} x1 @param {number} y1 inclusive footprint
    * @param {number} doorX @param {number} doorY the door tile — on the footprint's street-facing edge
+   * @param {string|null} [style=null] Q-170 exterior facade style (see `render/buildingArt.js`):
+   *   a styled footprint is painted by `paintBuildingExterior` instead of the flat terrain tiles
    * @returns {HollowLocation} this
    */
-  building(x0, y0, x1, y1, doorX, doorY) {
+  building(x0, y0, x1, y1, doorX, doorY, style = null) {
     this.fillRect(TILE_TYPE.WALL, x0, y0, x1, y1);
     this.setTile(TILE_TYPE.DOOR, doorX, doorY);
-    this.footprints.push({ x0, y0, x1, y1, doorX, doorY });
+    this.footprints.push({ x0, y0, x1, y1, doorX, doorY, ...(style != null ? { style } : {}) });
     return this;
   }
 
@@ -754,7 +759,11 @@ class HollowLocation extends GameLocation {
    * (2), and the grass under MIST — draw the seamless `terrain.png` row-2 tiles 1:1 in art px with
    * nearest-neighbour sampling; any missing sheet/cell falls back to the procedural fill for that
    * tile, so the no-atlas Node/tests path is pixel-identical to Stage B. Interiors (FLOOR / WALL /
-   * DOOR) and `FarmWorld.renderTerrain` stay procedural in this slice.
+   * DOOR) stay on the painted `floorA/B`, `wallInt`, `doorIn` cells.
+   *
+   * Q-170: an outdoor footprint with a `style` is painted by `paintBuildingExterior` (roof, facade,
+   * door, framed windows, signs) after the tile pass instead of the flat `wallExt`/`roofExt` /
+   * `doorExt` tiles; unstyled footprints keep those tiles and the legacy `windowPane` stamp.
    * @param {Record<string, HTMLImageElement | null> | null} [atlases=null] the sprite bundle
    * @returns {HollowLocation} this
    */
@@ -798,6 +807,14 @@ class HollowLocation extends GameLocation {
         const type = this.tiles[this.index(tx, ty)];
         const x = tx * ART_TILE;
         const y = ty * ART_TILE;
+
+        // Q-170: a styled building footprint is painted as one coherent facade by
+        // paintBuildingExterior after the tile pass, so its WALL/DOOR cells skip the flat
+        // roofExt/wallExt/doorExt terrain tiles here. Unstyled footprints keep the old tiles.
+        if (this.isOutdoors && (type === TILE_TYPE.WALL || type === TILE_TYPE.DOOR)) {
+          const fp = this.footprintAt(tx, ty);
+          if (fp != null && hasBuildingStyle(fp.style)) continue;
+        }
 
         switch (type) {
           case TILE_TYPE.PATH: {
@@ -936,9 +953,19 @@ class HollowLocation extends GameLocation {
       }
     }
 
+    // Q-170: styled building exteriors — one coherent pixel-art facade per footprint (roof,
+    // facade cladding, custom door, framed windows and sign) drawn after the tile pass. It uses
+    // only fillRect, so it also works while the atlas bundle is still null/loading.
+    if (this.isOutdoors) {
+      for (const fp of this.footprints) {
+        if (hasBuildingStyle(fp.style)) paintBuildingExterior(ctx, fp, this.litWindows ?? []);
+      }
+    }
+
     // Q-167 Stage C: daytime window panes over the outdoor building walls — one `windowPane` cell
     // per `litWindows` tile rect (the same rects the night light layer washes amber), drawn after
-    // the tile loop so they sit on the baked facade.
+    // the tile loop so they sit on the baked facade. Q-170: styled footprints paint their own
+    // framed windows, so the legacy pane stamp skips them.
     if (this.isOutdoors && Array.isArray(this.litWindows) && groundAtlases != null) {
       const paneFrame = spriteFrame('terrain', 'windowPane');
       for (const w of this.litWindows) {
@@ -946,6 +973,8 @@ class HollowLocation extends GameLocation {
           for (let wx = w.x; wx < w.x + w.w; wx++) {
             if (!this.inBounds(wx, wy)) continue;
             if (this.tiles[this.index(wx, wy)] !== TILE_TYPE.WALL) continue;
+            const fp = this.footprintAt(wx, wy);
+            if (fp != null && hasBuildingStyle(fp.style)) continue;
             drawFrame(paneFrame, wx * ART_TILE, wy * ART_TILE);
           }
         }
@@ -1029,7 +1058,7 @@ function buildHomesteadLayout() {
   loc.wallRing([[23, 0], [47, 18], [23, 35]]);
 
   // The farmhouse: a solid stub north-center, one door on its south face, two warm windows.
-  loc.building(20, 4, 28, 10, 24, 10);
+  loc.building(20, 4, 28, 10, 24, 10, 'farmhouse');
   loc.litWindows.push({ x: 22, y: 6, w: 2, h: 2 }, { x: 26, y: 6, w: 2, h: 2 });
   loc.addInteractable(24, 10, { kind: 'door', message: 'The farmhouse door.' });
   // Interiors land two tiles north of their bottom-wall exit door (height - 3, facing UP): the
@@ -1110,25 +1139,25 @@ function buildCrossroadsLayout() {
   // stubs stop at the footprint edge — a path through a footprint bisects the building. The Forge
   // and the Apothecary stand north of the street (south-face doors); the Diner and the Watchtower
   // stand south of it, so their doors face north instead.
-  loc.building(5, 4, 12, 10, 8, 10); // The Forge
+  loc.building(5, 4, 12, 10, 8, 10, 'forge'); // The Forge
   loc.litWindows.push({ x: 6, y: 6, w: 2, h: 2 }, { x: 10, y: 6, w: 2, h: 2 });
   loc.addInteractable(8, 10, { kind: 'door', message: 'The Forge door.' });
   loc.addWarp(8, 10, { key: 'Forge', x: 6, y: 6, facing: FACING.UP });
   loc.fillRect(TILE_TYPE.PATH, 8, 11, 8, 15);
 
-  loc.building(30, 4, 37, 10, 33, 10); // The Apothecary
+  loc.building(30, 4, 37, 10, 33, 10, 'apothecary'); // The Apothecary
   loc.litWindows.push({ x: 31, y: 6, w: 2, h: 2 }, { x: 35, y: 6, w: 2, h: 2 });
   loc.addInteractable(33, 10, { kind: 'door', message: 'The Apothecary door.' });
   loc.addWarp(33, 10, { key: 'Apothecary', x: 6, y: 6, facing: FACING.UP });
   loc.fillRect(TILE_TYPE.PATH, 33, 11, 33, 15);
 
-  loc.building(5, 21, 14, 27, 9, 21); // Roadside Diner
+  loc.building(5, 21, 14, 27, 9, 21, 'diner'); // Roadside Diner
   loc.litWindows.push({ x: 6, y: 23, w: 2, h: 2 }, { x: 11, y: 23, w: 2, h: 2 });
   loc.addInteractable(9, 21, { kind: 'door', message: 'The Diner door.' });
   loc.addWarp(9, 21, { key: 'Diner', x: 7, y: 7, facing: FACING.UP });
   loc.fillRect(TILE_TYPE.PATH, 9, 17, 9, 20);
 
-  loc.building(30, 21, 36, 27, 33, 21); // The Watchtower
+  loc.building(30, 21, 36, 27, 33, 21, 'watchtower'); // The Watchtower
   loc.litWindows.push({ x: 31, y: 23, w: 2, h: 2 }, { x: 34, y: 23, w: 2, h: 2 });
   loc.addInteractable(33, 21, { kind: 'door', message: 'The Watchtower door.' });
   loc.addWarp(33, 21, { key: 'Watchtower', x: 5, y: 6, facing: FACING.UP });
@@ -1142,13 +1171,13 @@ function buildCrossroadsLayout() {
   // The Clinic and the Church in the top-middle block (the From map's named buildings): both are
   // real `building()` exteriors — WALL footprint, one DOOR, lit windows, a door warp to their own
   // interior — with their path stubs running down to the loop lane.
-  loc.building(13, 3, 18, 8, 15, 8); // The Clinic
+  loc.building(13, 3, 18, 8, 15, 8, 'clinic'); // The Clinic
   loc.litWindows.push({ x: 14, y: 5, w: 2, h: 2 }, { x: 16, y: 5, w: 2, h: 2 });
   loc.addInteractable(15, 8, { kind: 'door', message: 'The Clinic door.' });
   loc.addWarp(15, 8, { key: 'Clinic', x: 6, y: 6, facing: FACING.UP });
   loc.fillRect(TILE_TYPE.PATH, 15, 9, 15, 11);
 
-  loc.building(22, 3, 27, 8, 24, 8); // The Church
+  loc.building(22, 3, 27, 8, 24, 8, 'church'); // The Church
   loc.litWindows.push({ x: 23, y: 5, w: 2, h: 2 }, { x: 25, y: 5, w: 2, h: 2 });
   loc.addInteractable(24, 8, { kind: 'door', message: 'The Church door.' });
   loc.addWarp(24, 8, { key: 'Church', x: 7, y: 7, facing: FACING.UP });
@@ -1298,6 +1327,7 @@ function stampZone(overworld, zone, sub) {
     overworld.footprints.push({
       x0: fp.x0 + origin.x, y0: fp.y0 + origin.y, x1: fp.x1 + origin.x, y1: fp.y1 + origin.y,
       doorX: fp.doorX + origin.x, doorY: fp.doorY + origin.y,
+      ...(fp.style != null ? { style: fp.style } : {}),
     });
   }
   for (const w of sub.litWindows) overworld.litWindows.push({ x: w.x + origin.x, y: w.y + origin.y, w: w.w, h: w.h });
@@ -1444,26 +1474,26 @@ function addLandmarks(loc) {
 
   // Log Cabin clearing on the lake's west shore: two enterable cabins, each a real `building()`
   // exterior whose door warps to its own one-room interior (CabinOne / CabinTwo).
-  const cabin = (x0, y0, x1, y1, door, windows, warp, message) => {
-    loc.building(x0, y0, x1, y1, door.x, door.y);
+  const cabin = (x0, y0, x1, y1, door, windows, warp, message, style) => {
+    loc.building(x0, y0, x1, y1, door.x, door.y, style);
     loc.litWindows.push(...windows);
     loc.addInteractable(door.x, door.y, { kind: 'door', message });
     loc.addWarp(door.x, door.y, warp);
   };
   cabin(69, 5, 74, 10, L.cabinOne, [{ x: 70, y: 7, w: 2, h: 2 }, { x: 73, y: 7, w: 2, h: 2 }],
-    { key: 'CabinOne', x: 6, y: 6, facing: FACING.UP }, 'The first cabin door.');
+    { key: 'CabinOne', x: 6, y: 6, facing: FACING.UP }, 'The first cabin door.', 'cabin1');
   cabin(77, 7, 82, 12, L.cabinTwo, [{ x: 78, y: 9, w: 2, h: 2 }, { x: 81, y: 9, w: 2, h: 2 }],
-    { key: 'CabinTwo', x: 6, y: 6, facing: FACING.UP }, 'The second cabin door.');
+    { key: 'CabinTwo', x: 6, y: 6, facing: FACING.UP }, 'The second cabin door.', 'cabin2');
 
   // The Colony House (the From map's big house on the upper hill) and its Greenhouse, north of
   // town: enterable `building()` exteriors with their own interiors. The Colony House's trail
   // runs south from its door down to the highway's diagonal at (70, 37).
-  loc.building(66, 18, 74, 25, L.colonyHouse.x, L.colonyHouse.y);
+  loc.building(66, 18, 74, 25, L.colonyHouse.x, L.colonyHouse.y, 'colony');
   loc.litWindows.push({ x: 68, y: 20, w: 2, h: 2 }, { x: 72, y: 20, w: 2, h: 2 });
   loc.addInteractable(L.colonyHouse.x, L.colonyHouse.y, { kind: 'door', message: 'The Colony House door.' });
   loc.addWarp(L.colonyHouse.x, L.colonyHouse.y, { key: 'ColonyHouse', x: 7, y: 7, facing: FACING.UP });
   carveTrail(loc, { x: L.colonyHouse.x, y: L.colonyHouse.y + 1 }, { x: L.colonyHouse.x, y: 37 });
-  loc.building(77, 19, 82, 24, L.greenhouse.x, L.greenhouse.y);
+  loc.building(77, 19, 82, 24, L.greenhouse.x, L.greenhouse.y, 'greenhouse');
   loc.litWindows.push({ x: 78, y: 21, w: 2, h: 2 }, { x: 80, y: 21, w: 2, h: 2 });
   loc.addInteractable(L.greenhouse.x, L.greenhouse.y, { kind: 'door', message: 'The Greenhouse door.' });
   loc.addWarp(L.greenhouse.x, L.greenhouse.y, { key: 'Greenhouse', x: 7, y: 7, facing: FACING.UP });
@@ -1472,7 +1502,7 @@ function addLandmarks(loc) {
   // gate): an enterable `building()` mill house on the yard's north side with its own interior
   // (OldMill), a timber waterwheel against its east wall, the yard lamp (the third static light,
   // seeded from OVERWORLD_STATIC_LIGHTS) and the lake-shore inspect at the spill trail's west end.
-  loc.building(105, 41, 111, 47, L.oldMill.x, L.oldMill.y);
+  loc.building(105, 41, 111, 47, L.oldMill.x, L.oldMill.y, 'mill');
   loc.litWindows.push({ x: 106, y: 43, w: 2, h: 2 }, { x: 109, y: 43, w: 2, h: 2 });
   loc.addInteractable(L.oldMill.x, L.oldMill.y, { kind: 'door', message: 'The Old Mill door.' });
   loc.addWarp(L.oldMill.x, L.oldMill.y, { key: 'OldMill', x: 7, y: 7, facing: FACING.UP });
