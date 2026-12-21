@@ -175,6 +175,11 @@ const GIDEON = Object.freeze({
   // Milestone 9: the noon walk to his errand post (Forge landing -> errand tile corner list; the
   // evening walk home is the same line reversed and ends at the door before the 18:00 curfew).
   commuteRoute: Object.freeze([[60, 49], [60, 50], [67, 50], [67, 53]]),
+  // Q-186: the afternoon errand stroll — a closed loop around his Crossroads post (14 tiles, 40
+  // walking minutes + 18-minute pause at the anchor, 58-minute cycle; five cycles fill 12:30–17:20).
+  strollRoute: Object.freeze([[67, 53], [67, 50], [63, 50], [63, 53], [67, 53]]),
+  strollWalkMinutes: 40,
+  strollCycleMinutes: 58,
   dialogue: Object.freeze({
     firstMeeting: Object.freeze([
       'Gideon sizes you up. "New blood, huh. The forge\'s open if you\'ve got ore worth my time."',
@@ -266,6 +271,11 @@ const CLARA = Object.freeze({
     Object.freeze({ id: 'greenhouse', start: 540, end: 630, location: 'Greenhouse', tile: Object.freeze({ x: 7, y: 5 }) }),
   ]),
   commuteRoute: Object.freeze([[85, 49], [85, 50], [77, 50]]),
+  // Q-186: Clara's afternoon stroll — a loop east and south of her post past the Apothecary corner
+  // (20 tiles, 46 walking minutes + 12-minute pause; 58-minute cycle).
+  strollRoute: Object.freeze([[77, 50], [81, 50], [81, 56], [77, 56], [77, 50]]),
+  strollWalkMinutes: 46,
+  strollCycleMinutes: 58,
   dialogue: Object.freeze({
     firstMeeting: Object.freeze([
       'Clara looks up from her jars. "You\'re the new farmer. I\'ve got seeds, tonics, and a press that\'ll trade them for oil."',
@@ -389,6 +399,11 @@ const VANCE = Object.freeze({
     Object.freeze({ id: 'clinic', start: 570, end: 630, location: 'Clinic', tile: Object.freeze({ x: 7, y: 5 }) }),
   ]),
   commuteRoute: Object.freeze([[85, 58], [85, 56], [85, 54], [72, 54], [72, 48]]),
+  // Q-186: Vance's afternoon patrol — a beat around the town square south of his post (20 tiles,
+  // 44 walking minutes + 14-minute pause; 58-minute cycle).
+  strollRoute: Object.freeze([[72, 48], [72, 54], [68, 54], [68, 48], [72, 48]]),
+  strollWalkMinutes: 44,
+  strollCycleMinutes: 58,
   dialogue: Object.freeze({
     firstMeeting: Object.freeze([
       'Vance rests a hand on his lantern. "Watchman. I count what comes out of the dark. You count your beacons — we should talk."',
@@ -444,6 +459,11 @@ const MARGE = Object.freeze({
   }),
   // Milestone 9: Marge's noon walk (Diner landing -> stub -> errand tile on the south side).
   commuteRoute: Object.freeze([[61, 58], [61, 56], [64, 56]]),
+  // Q-186: Marge's afternoon rounds — a loop around the Diner's south side (20 tiles, 42 walking
+  // minutes + 16-minute pause; 58-minute cycle).
+  strollRoute: Object.freeze([[64, 56], [64, 53], [58, 53], [58, 57], [64, 57], [64, 56]]),
+  strollWalkMinutes: 42,
+  strollCycleMinutes: 58,
   dialogue: Object.freeze({
     firstMeeting: Object.freeze([
       'Marge wipes the counter. "Fresh face! Good. Sit down, eat something, and stop letting that thing outside win."',

@@ -56,7 +56,7 @@ import { BEACON_RECIPES } from '../js/lighting/beacons.js';
 import { BEACON_LEADS, createProgressionState, endDay1, legacyProgressionState, nextLead } from '../js/progression/hollowProgression.js';
 import { TELEGRAPH_RANGE_TILES, telegraphFor } from '../js/monsters/monsterData.js';
 import { MINE_BANDS, MINE_FINAL_LEVEL, mineTierOf } from '../js/monsters/mineMonsterBands.js';
-import { COMMUTE_WINDOWS, commuteAt, routineAt } from '../js/npcs/NpcRoutine.js';
+import { COMMUTE_WINDOWS, STROLL_WINDOW, commuteAt, routineAt, strollAt } from '../js/npcs/NpcRoutine.js';
 import { CURFEW_EVE_MINUTE, DAY_START_MINUTE, NIGHTFALL_MINUTE, curfewEveEdge } from '../js/lighting/HollowClock.js';
 import { placeLight, createLightRegistry } from '../js/lighting/LightRegistry.js';
 import { GameSession } from '../engine/GameSession.js';
@@ -723,6 +723,59 @@ check('living town: every commute route starts on the work landing, ends on the 
         assert.equal(walkable(overworld, tx, ty), true, `${id} route tile (${tx},${ty}) must be walkable`);
       }
     }
+  }
+});
+
+check('Q-186 living town: afternoon errands stroll a closed, walkable loop around each post and pause at the anchor', () => {
+  assert.deepEqual({ ...STROLL_WINDOW }, { start: 750, end: 1040 });
+  for (const id of TOWNSFOLK_IDS) {
+    const npc = TOWNSFOLK[id];
+    const route = npc.strollRoute;
+    assert.ok(Array.isArray(route) && route.length >= 4, `${id} needs a stroll loop`);
+    const errand = npc.routine.errand.tile;
+    assert.deepEqual(route[0], [errand.x, errand.y], `${id} stroll starts at the errand post`);
+    assert.deepEqual(route[route.length - 1], [errand.x, errand.y], `${id} stroll ends at the errand post`);
+    assert.ok(npc.strollWalkMinutes > 0 && npc.strollWalkMinutes < npc.strollCycleMinutes, `${id} walks then rests`);
+    assert.equal(npc.strollCycleMinutes, 58, `${id} cycle divides the 290-minute window (5 whole cycles)`);
+    let len = 0;
+    for (let i = 0; i + 1 < route.length; i++) {
+      const [ax, ay] = route[i];
+      const [bx, by] = route[i + 1];
+      assert.ok(ax === bx || ay === by, `${id} stroll segment ${i} must be orthogonal`);
+      const dx = Math.sign(bx - ax);
+      const dy = Math.sign(by - ay);
+      const seg = Math.abs(bx - ax) + Math.abs(by - ay);
+      len += seg;
+      for (let s = 0; s <= seg; s++) {
+        const tx = ax + dx * s;
+        const ty = ay + dy * s;
+        assert.equal(walkable(overworld, tx, ty), true, `${id} stroll tile (${tx},${ty}) must be walkable`);
+      }
+    }
+    assert.ok(len >= 8, `${id} stroll loop should be a visible walk (length ${len})`);
+  }
+  for (const id of TOWNSFOLK_IDS) {
+    const npc = TOWNSFOLK[id];
+    const errand = npc.routine.errand.tile;
+    assert.equal(strollAt(npc, 749.9), null, `${id} still at the post before 12:30`);
+    assert.equal(strollAt(npc, 1040), null, `${id} back at the post for the 17:20 rest`);
+    assert.equal(strollAt(npc, 1049.9), null, `${id} resting before the evening commute`);
+    assert.equal(strollAt(npc, 1065), null, `${id} the evening commute owns 17:45`);
+    assert.equal(strollAt(npc, 720), null, `${id} the noon commute owns 12:00`);
+    assert.equal(strollAt(npc, 1035), null, `${id} resting at the post at 17:15`);
+    // 12:35: five minutes into the first loop — walking, on the route, not at the anchor.
+    const moving = strollAt(npc, 755);
+    assert.ok(moving != null && moving.state === 'stroll' && moving.location === OVERWORLD_KEY, `${id} walking at 12:35`);
+    assert.ok(Math.abs(moving.fx - errand.x) + Math.abs(moving.fy - errand.y) > 0.05, `${id} has left the post at 12:35`);
+    assert.deepEqual(moving.tile, { x: Math.round(moving.fx), y: Math.round(moving.fy) });
+    assert.ok([0, 1, 2, 3].includes(moving.facing), `${id} facing is a FACING value`);
+    // 14:00: everyone is mid-stroll (the "all standing still at 2 PM" report).
+    assert.ok(strollAt(npc, 840) != null, `${id} strolling at 2:00 PM`);
+    // A full 58-minute cycle repeats: 12:40 and 13:38 are the same spot.
+    const a = strollAt(npc, 750 + 10);
+    const b = strollAt(npc, 750 + 58 + 10);
+    assert.ok(a != null && b != null);
+    assert.ok(Math.abs(a.fx - b.fx) < 1e-9 && Math.abs(a.fy - b.fy) < 1e-9, `${id} 58-minute cycle repeats`);
   }
 });
 

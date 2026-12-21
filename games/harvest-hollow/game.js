@@ -139,7 +139,7 @@ import { WorldDate } from '../../js/calendar/WorldDate.js';
 // gate's own arithmetic, shared verbatim with commands.js's `WARP_LOCATION` so a locked door and
 // its knock dialogue never disagree.
 import { TOWNSFOLK, TOWNSFOLK_IDS, doorLockMinute } from '../../js/npcs/townsfolkData.js';
-import { routineAt, commuteAt } from '../../js/npcs/NpcRoutine.js';
+import { routineAt, commuteAt, strollAt } from '../../js/npcs/NpcRoutine.js';
 import { createErrandState, hasPerk, perkLights } from '../../js/errands/ErrandManager.js';
 // Milestone 5: the four headless story/light/spawn/harvest leaves — the Day-1 beat bag and the
 // win/endless pair (`js/progression/hollowProgression.js`), the three Beacon recipes and their
@@ -506,9 +506,11 @@ export function registerGame(engine, options = {}) {
         spot = { location: OVERWORLD_KEY, tile: { x: OVERWORLD_LANDMARKS.vanceStart.x, y: OVERWORLD_LANDMARKS.vanceStart.y } };
       } else {
         // Milestone 9: the noon / evening commute walks the NPC's route on the Overworld between
-        // the anchors (half-open windows; nobody walks after the 18:00 curfew). Outside the windows
-        // the routine anchor answers as before.
-        const walk = commuteAt(TOWNSFOLK[id], minute);
+        // the anchors (half-open windows; nobody walks after the 18:00 curfew). Q-186: between
+        // those commutes the long afternoon errand block is not a statue pose — `strollAt` walks
+        // repeated closed loops around the NPC's post with pauses at the anchor. Outside the walk
+        // windows the routine anchor answers as before.
+        const walk = commuteAt(TOWNSFOLK[id], minute) ?? strollAt(TOWNSFOLK[id], minute);
         if (walk != null) {
           spot = { location: walk.location, tile: walk.tile };
           walkX = walk.fx;

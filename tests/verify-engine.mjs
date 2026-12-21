@@ -3266,7 +3266,7 @@ check('Milestone 9: townsfolk walk their commute routes on the Overworld at noon
     assert.equal(noon.y, 50 * 64, 'on the loop lane row (50)');
     assert.deepEqual(noon.tilePoint, { x: Math.round(noon.x / 64), y: 50 }, 'tilePoint stays integer-aligned');
     assert.equal(actorOf('gideon').key, 'Overworld', 'Gideon walks at noon too');
-    game.world.clock = 750; // 12:30 — at the errand anchor
+    game.world.clock = 740; // 12:20 — at the errand anchor (arrived; the Q-186 afternoon stroll starts at 12:30)
     drive(engine, 1);
     const post = actorOf('clara');
     assert.equal(post.key, 'Overworld');
@@ -3284,6 +3284,73 @@ check('Milestone 9: townsfolk walk their commute routes on the Overworld at noon
     assert.deepEqual(indoors.tilePoint, { x: 7, y: 5 });
     assert.equal(actorOf('gideon').key, 'Forge', 'Gideon is indoors at the curfew too');
     assert.equal(actorOf('marge').key, 'Diner');
+  } finally {
+    doc.getElementById = savedGetElementById;
+    doc.documentElement = savedDocumentElement;
+  }
+});
+
+check('Q-186 living town: townsfolk stroll their afternoon errand loops instead of standing frozen at their posts', () => {
+  const canvas = makeCanvas({ parentWidth: 2560, parentHeight: 1440 });
+  const savedGetElementById = doc.getElementById;
+  const savedDocumentElement = doc.documentElement;
+  doc.getElementById = (id) => (id === 'game' ? canvas : null);
+  doc.documentElement = { setAttribute() {}, dataset: {} };
+  try {
+    const game = mainModule.startGame({ canvas });
+    const engine = game.engine;
+    const { session } = game;
+    engine.stop();
+    own(engine);
+    engine.start();
+    keys.down('Enter');
+    keys.up('Enter');
+    drive(engine, 2);
+    // Beat 1 is done in this scenario (Vance has joined his routine) and it is 2:00 PM.
+    session.state.progression.beatIndex = 1;
+    game.world.clock = 840;
+    drive(engine, 1);
+    const actorOf = (id) => {
+      for (const [key, loc] of session.locations) {
+        for (const c of loc.characters ?? []) {
+          if (c?.isNpc === true && c.npcId === id) {
+            return { key, x: c.position.x, y: c.position.y, tilePoint: c.tilePoint, isMoving: c.isMoving, facing: c.facingDirection, walkPhase: c.walkPhase };
+          }
+        }
+      }
+      return null;
+    };
+    const errandOf = (id) => {
+      const tile = id === 'gideon' ? { x: 67, y: 53 } : id === 'clara' ? { x: 77, y: 50 } : id === 'vance' ? { x: 72, y: 48 } : { x: 64, y: 56 };
+      return tile;
+    };
+    const before = {};
+    for (const id of ['gideon', 'clara', 'vance', 'marge']) {
+      const a = actorOf(id);
+      const e = errandOf(id);
+      assert.ok(a != null, `${id} actor exists`);
+      assert.equal(a.key, 'Overworld', `${id} is in town at 2:00 PM`);
+      assert.equal(a.isMoving, true, `${id} is walking the afternoon loop at 2:00 PM`);
+      assert.ok(a.walkPhase > 0, `${id} walk cycle is animating`);
+      assert.ok(Math.abs(a.x - e.x * 64) + Math.abs(a.y - e.y * 64) > 1, `${id} has left the errand post at 2:00 PM`);
+      before[id] = a;
+    }
+    // A minute later everyone has moved along their loop (no stationary poses).
+    game.world.clock = 841;
+    drive(engine, 1);
+    for (const id of ['gideon', 'clara', 'vance', 'marge']) {
+      const a = actorOf(id);
+      assert.ok(Math.abs(a.x - before[id].x) + Math.abs(a.y - before[id].y) > 0.5, `${id} advances along the stroll loop`);
+    }
+    // 17:15 — the last loop's pause has everyone back at their errand post before the 17:30 walk home.
+    game.world.clock = 1035;
+    drive(engine, 1);
+    for (const id of ['gideon', 'clara', 'vance', 'marge']) {
+      const a = actorOf(id);
+      const e = errandOf(id);
+      assert.equal(a.isMoving, false, `${id} rests at the post at 17:15`);
+      assert.deepEqual({ x: a.x / 64, y: a.y / 64 }, { x: e.x, y: e.y }, `${id} is back on the errand tile at 17:15`);
+    }
   } finally {
     doc.getElementById = savedGetElementById;
     doc.documentElement = savedDocumentElement;

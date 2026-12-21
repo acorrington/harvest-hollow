@@ -13,9 +13,11 @@
  * state's `end` (minute 1560, pass-out) is exclusive — at pass-out the day rolls over and the clock
  * resets to dawn, so the machine never has to answer "what state is 26:00 in".
  *
- * The anchor is a fixed tile per state (Q5 — no pathfinding in Milestone 3): when the minute crosses
- * a boundary the NPC simply appears at the next state's anchor. The shell reads {@link routineAt} and
- * parks the {@link NpcActor} there; nothing walks.
+ * The anchor is a fixed tile per state (Q5 — no pathfinding in Milestone 3): `routineAt` answers that
+ * anchor. Milestone 9 adds the noon/evening commute walks ({@link commuteAt}) between the anchors,
+ * and Q-186 adds the afternoon errand strolls ({@link strollAt}) around the errand post so the
+ * townsfolk do not stand still for the whole midday block. The shell checks `commuteAt` then
+ * `strollAt` and falls back to `routineAt` for the pauses and all other hours.
  *
  * Nothing here touches the DOM, the engine or the session.
  *
@@ -31,6 +33,18 @@ export const COMMUTE_WINDOWS = Object.freeze({
   noon: Object.freeze({ start: 705, end: 735, to: 'errand' }),
   evening: Object.freeze({ start: 1050, end: 1080, to: 'indoor' }),
 });
+
+/**
+ * Q-186: the afternoon errand-stroll window — half-open [750, 1040) in absolute minutes (12:30 to
+ * 17:20). Between the noon commute's arrival (12:15) and the evening commute (17:30) the townsfolk
+ * used to stand frozen at their errand anchor for five hours; inside this window each NPC walks
+ * repeated closed `strollRoute` loops around their post, pausing back at the anchor between loops.
+ * The window opens after the noon anchor-rest (12:15–12:30) and closes before the 17:30 eve bell,
+ * so the commute routes (which start/end on the errand tile) stay continuous. Every NPC's cycle is
+ * 58 minutes — 5 whole cycles fill the 290-minute window, so the last cycle's pause lands exactly
+ * at the anchor for the 17:20–17:30 rest before the walk home.
+ */
+export const STROLL_WINDOW = Object.freeze({ start: 750, end: 1040 });
 
 /**
  * The routine state id at a minute — `'work'`, `'errand'` or `'indoor'`.
@@ -106,6 +120,31 @@ function routeLength(route) {
 }
 
 /**
+ * Q-167/Q-186: the walk facing (FACING: 0 up, 1 right, 2 down, 3 left) from the route's local
+ * direction — sampled a hair ahead/behind so corners face the new leg the moment the walker turns.
+ * A zero-length route falls back to its last segment; a stationary point faces down. `travelSign`
+ * is +1 when distance grows along the route and -1 when it shrinks (the evening walk home).
+ * @param {ReadonlyArray<ReadonlyArray<number>>} route @param {number} d @param {number} travelSign
+ * @returns {number}
+ */
+function facingAlongRoute(route, d, travelSign) {
+  const total = routeLength(route);
+  const ahead = pointAlongRoute(route, Math.min(total, d + 0.05));
+  const behind = pointAlongRoute(route, Math.max(0, d - 0.05));
+  let dx = (ahead.x - behind.x) * travelSign;
+  let dy = (ahead.y - behind.y) * travelSign;
+  if (Math.abs(dx) < 1e-9 && Math.abs(dy) < 1e-9) {
+    const a = route[route.length - 2];
+    const b = route[route.length - 1];
+    dx = (b[0] - a[0]) * travelSign;
+    dy = (b[1] - a[1]) * travelSign;
+  }
+  return Math.abs(dx) < 1e-9 && Math.abs(dy) < 1e-9
+    ? 2
+    : Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 1 : 3) : (dy > 0 ? 2 : 0);
+}
+
+/**
  * Milestone 9: is the NPC walking between anchors right now? The noon walk (work -> errand, half-open
  * [705, 735)) follows the NPC's `commuteRoute` (work landing -> errand tile) forward; the evening
  * walk home (errand -> indoor, half-open [1050, 1080)) follows it back to the landing and arrives
@@ -128,25 +167,9 @@ export function commuteAt(npc, minute) {
   const progress = (minute - active.start) / (active.end - active.start); // 0..1
   const d = active.to === 'errand' ? progress * total : (1 - progress) * total;
   const p = pointAlongRoute(route, d);
-  // Q-167: the walk facing (FACING: 0 up, 1 right, 2 down, 3 left) from the route's local
-  // direction — sampled a hair ahead/behind so corners face the new leg the moment the walker
-  // turns. A zero-length route falls back to its last segment; a stationary point faces down.
-  const ahead = pointAlongRoute(route, Math.min(total, d + 0.05));
-  const behind = pointAlongRoute(route, Math.max(0, d - 0.05));
   // `d` grows along the route on the noon walk and shrinks on the evening walk home, so the
   // motion direction (what the walker faces) is the d-derivative times the travel sign.
-  const travelSign = active.to === 'errand' ? 1 : -1;
-  let dx = (ahead.x - behind.x) * travelSign;
-  let dy = (ahead.y - behind.y) * travelSign;
-  if (Math.abs(dx) < 1e-9 && Math.abs(dy) < 1e-9) {
-    const a = route[route.length - 2];
-    const b = route[route.length - 1];
-    dx = (b[0] - a[0]) * travelSign;
-    dy = (b[1] - a[1]) * travelSign;
-  }
-  const facing = Math.abs(dx) < 1e-9 && Math.abs(dy) < 1e-9
-    ? 2
-    : Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 1 : 3) : (dy > 0 ? 2 : 0);
+  const facing = facingAlongRoute(route, d, active.to === 'errand' ? 1 : -1);
   return {
     location: OVERWORLD_KEY,
     state: 'commute',
@@ -155,6 +178,45 @@ export function commuteAt(npc, minute) {
     fx: p.x,
     fy: p.y,
     facing,
+  };
+}
+
+/**
+ * Q-186: the afternoon errand stroll. Inside {@link STROLL_WINDOW} (12:30–17:20) every townsfolk
+ * walks their `strollRoute` (a closed orthogonal loop that starts and ends on the errand tile)
+ * once per `strollCycleMinutes` (58): `strollWalkMinutes` of walking then a pause back at the
+ * errand anchor (returns null during the pause — the shell falls back to `routineAt`, which is the
+ * anchor, with the idle sprite). Five whole 58-minute cycles fill the 290-minute window, so the
+ * last pause lands on the anchor before the 17:20 rest and the 17:30 evening commute. The noon
+ * and evening commute windows never overlap the stroll window; any stop that covers the minute
+ * and any non-errand routine state also answer null.
+ * @param {object} npc a TOWNSFOLK entry with `strollRoute` + `strollWalkMinutes`
+ * @param {number} minute absolute minute-of-day
+ * @returns {{ location: string, state: 'stroll', tile: {x:number,y:number}, fx: number, fy: number, facing: number }|null}
+ */
+export function strollAt(npc, minute) {
+  const route = npc?.strollRoute;
+  if (!Array.isArray(route) || route.length < 2) return null;
+  if (!(minute >= STROLL_WINDOW.start && minute < STROLL_WINDOW.end)) return null;
+  if (routineStateAt(minute) !== 'errand') return null;
+  if (Array.isArray(npc.stops) && npc.stops.some((stop) => minute >= stop.start && minute < stop.end)) return null;
+  if (commuteAt(npc, minute) != null) return null;
+  const cycle = Number.isFinite(npc.strollCycleMinutes) && npc.strollCycleMinutes > 0 ? npc.strollCycleMinutes : 58;
+  const walkMinutes = Number.isFinite(npc.strollWalkMinutes) && npc.strollWalkMinutes > 0
+    ? Math.min(npc.strollWalkMinutes, cycle - 0.001)
+    : cycle - 12;
+  const t = (minute - STROLL_WINDOW.start) % cycle;
+  if (t >= walkMinutes) return null; // resting at the errand anchor between loops
+  const total = routeLength(route);
+  const d = (t / walkMinutes) * total;
+  const p = pointAlongRoute(route, d);
+  return {
+    location: OVERWORLD_KEY,
+    state: 'stroll',
+    tile: { x: Math.round(p.x), y: Math.round(p.y) },
+    fx: p.x,
+    fy: p.y,
+    facing: facingAlongRoute(route, d, 1),
   };
 }
 
