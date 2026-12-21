@@ -1328,6 +1328,9 @@ export function registerGame(engine, options = {}) {
     // Gate-2 blocker 3: Gideon's card carries the touch twin of KeyB — the named helper
     // below (a hoisted function declaration, so the closure is safe at click time).
     onOpenForge: () => openForge(),
+    // Q-185: touch layouts centre the card clear of the thumb controls (touchMode is initialised
+    // below, long before any dialogue can open — the callback runs only at open time).
+    isTouch: () => touchMode.isTouch,
   });
   const npcShopOverlay = createNpcShopOverlay({ engine, session, toast });
   const noticeBoardOverlay = createNoticeBoardOverlay({ engine, session, toast, onPerk });

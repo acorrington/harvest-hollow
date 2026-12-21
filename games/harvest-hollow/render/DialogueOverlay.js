@@ -63,10 +63,14 @@ const FORGE_NPC_ID = 'gideon';
  *   tool upgrades and the Warded Sword are forged, and KeyB is a keyboard-only door — this is
  *   the touch player's path to it). Shown for {@link FORGE_NPC_ID} only, never on a knock.
  *   Omit it and the button never shows.
+ * @param {(() => boolean)|null} [options.isTouch=null] Q-185: the shell's touch-mode read. On
+ *   touch layouts the card centres in the screen (the bottom-left joystick and bottom-right
+ *   LAMP / primary cluster own the bottom strip, so a bottom dialogue card put its Browse shop /
+ *   Forge buttons under the TALK button); desktop keeps the classic bottom dialogue-box slot.
  * @returns {{ root: HTMLElement, open: (npcId: string, context?: object) => boolean,
  *            close: () => void, isOpen: () => boolean, destroy: () => void }|null}
  */
-export function createDialogueOverlay({ engine, session, onBrowseShop = null, onOpenForge = null }) {
+export function createDialogueOverlay({ engine, session, onBrowseShop = null, onOpenForge = null, isTouch = null }) {
   // DOM-safe: a real browser has `document.body`; the headless engine test installs a stub
   // document without one, and the overlay must not throw there (the shop overlay's pattern).
   if (typeof document === 'undefined' || !document.body || typeof document.createElement !== 'function') {
@@ -353,6 +357,12 @@ export function createDialogueOverlay({ engine, session, onBrowseShop = null, on
     // only, handler present only.
     forgeBtn.style.display =
       id === FORGE_NPC_ID && context.lockedDoor !== true && onOpenForge != null ? 'block' : 'none';
+    // Q-185: touch layouts centre the card clear of the joystick + LAMP/primary thumb cluster
+    // (the bottom-right TALK button used to sit exactly on top of the Browse shop row); desktop
+    // keeps the bottom dialogue-box slot. Re-evaluated on every open so a mode flip applies.
+    const touch = typeof isTouch === 'function' && isTouch() === true;
+    root.style.alignItems = touch ? 'center' : 'flex-end';
+    card.style.marginBottom = touch ? '0' : '12vh';
     open_ = true;
     root.style.display = 'flex';
     engine.pause('dialogue');

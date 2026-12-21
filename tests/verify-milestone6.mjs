@@ -68,6 +68,7 @@ import { loadSpriteAtlases, resolveSpriteSheet, drawSpriteFrame } from '../games
 import { createTouchMode, TOUCH_REVERT_COOLDOWN_MS, GAMEPLAY_ESCAPE_CODES } from '../games/harvest-hollow/touch/touchMode.js';
 import { createTouchControls, TOUCH_STICK_RADIUS, TOUCH_LANTERN_HOLD_MS } from '../games/harvest-hollow/touch/TouchControls.js';
 import { createPauseOverlay } from '../games/harvest-hollow/touch/PauseOverlay.js';
+import { createDialogueOverlay } from '../games/harvest-hollow/render/DialogueOverlay.js';
 import { contextAction, promptVerb, INTERACTABLE_ACTION_LABELS } from '../games/harvest-hollow/touch/contextAction.js';
 import { armOpeningClickGuard } from '../games/harvest-hollow/touch/clickGuard.js';
 import { shouldFlushAutoSave } from '../games/harvest-hollow/world/autosaveGuard.js';
@@ -1140,6 +1141,7 @@ function makeFakeElement(tag) {
     parentNode: null,
     style: {},
     dataset: {},
+    setAttribute() {},
     textContent: '',
     className: '',
     id: '',
@@ -1541,6 +1543,49 @@ check('Q-184 opening click guard: swallows the trailing synthetic click of an op
   } finally {
     if (hadWindow) globalThis.window = prevWindow; else delete globalThis.window;
     if (hadDocument) globalThis.document = prevDocument; else delete globalThis.document;
+  }
+});
+
+check('Q-185 DialogueOverlay layout: touch centres the card clear of the thumb cluster; desktop keeps the bottom dialogue slot', () => {
+  const fakeDocument = {
+    body: makeFakeElement('body'),
+    head: makeFakeElement('head'),
+    createElement: (tag) => makeFakeElement(tag),
+  };
+  const prevDoc = globalThis.document;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCaf = globalThis.cancelAnimationFrame;
+  globalThis.document = fakeDocument;
+  globalThis.requestAnimationFrame = () => 1;
+  globalThis.cancelAnimationFrame = () => {};
+  try {
+    let touchMode = true;
+    const engine = {
+      input: { addKeyListener: () => () => {} },
+      pause() {},
+      resume() {},
+    };
+    const session = { state: { npcs: {}, farmer: { world: { clock: 600 } } } };
+    const overlay = createDialogueOverlay({ engine, session, isTouch: () => touchMode });
+    assert.ok(overlay != null, 'dialogue overlay builds with the fake DOM');
+    assert.equal(overlay.open('vance', {}), true);
+    const root = fakeDocument.body.children[0];
+    const card = root.children[0];
+    assert.equal(root.style.alignItems, 'center', 'touch: the card centres vertically, clear of the thumb controls');
+    assert.equal(card.style.marginBottom, '0', 'touch: no 12vh bottom-dialogue offset');
+    overlay.close();
+    assert.equal(overlay.isOpen(), false);
+    touchMode = false;
+    assert.equal(overlay.open('vance', {}), true);
+    assert.equal(root.style.alignItems, 'flex-end', 'desktop: the bottom dialogue-box slot is kept');
+    assert.equal(card.style.marginBottom, '12vh');
+    overlay.close();
+    overlay.destroy();
+    assert.equal(fakeDocument.body.children.length, 0);
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+    if (prevRaf === undefined) delete globalThis.requestAnimationFrame; else globalThis.requestAnimationFrame = prevRaf;
+    if (prevCaf === undefined) delete globalThis.cancelAnimationFrame; else globalThis.cancelAnimationFrame = prevCaf;
   }
 });
 
