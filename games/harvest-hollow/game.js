@@ -166,6 +166,9 @@ import { createTouchControls } from './touch/TouchControls.js';
 import { createPauseOverlay } from './touch/PauseOverlay.js';
 // Q-180: the pure smart-action read behind the touch strip's single context primary button.
 import { contextAction } from './touch/contextAction.js';
+// Q-181: facing world interactables (chests, doors, stations, mine ladders) feed the smart primary
+// the same tile read the interact press uses — the mine tile ids live in the shared constants.
+import { LAYER, MINE_TILE_SHEET_ID, MINE_TILES } from '../../js/constants.js';
 // Q-179: the pure guard for the hide/pagehide auto-save flush (mobile session resilience).
 import { shouldFlushAutoSave } from './world/autosaveGuard.js';
 
@@ -1614,13 +1617,56 @@ export function registerGame(engine, options = {}) {
   };
 
   /**
-   * Q-180: the smart primary's facing read — the pure `contextAction` fed the same facing tile
-   * the canvas prompt and `tryHarvest` use. `state.promptText` comes from the tick's HUD scan; a
-   * ready crop is only checked on the farm world (tryHarvest's own read, optional-chained because
-   * most tiles hold no terrain feature and `getTerrainFeatureAt` can answer null, a Tree or Grass);
-   * the tool id is only set when the selected slot actually holds that gear (the fresh-run empty
-   * hand stays plain USE); `combat` is a live monster within 2 tiles, which only matters while the
-   * sword is in hand (see contextAction). Cheap and called once per tick by the strip's sync.
+   * Q-181: the facing world interactable, mirroring the tile-based branches of `tryInteract`
+   * without mutating anything: an NPC beside the grab tile, the active location's own
+   * `interactableAt` table (chest, door, bed, beacon, station, board, fallen tree, forage, every
+   * inspect prop), the Farm's mine entrance tile when faced/stood on, the mine's ladder / shaft /
+   * elevator / cart Buildings tiles and the F15 brazier, plus a placed Crafting/interactive chest.
+   * Returns the interactable's kind string, or null when the facing tile is plain ground.
+   */
+  function facingInteraction(loc) {
+    if (player.usingTool) return null;
+    const pixel = interactPixel(null, loc);
+    const tx = Math.floor(pixel.x / loc.tileSize);
+    const ty = Math.floor(pixel.y / loc.tileSize);
+    if (npcNearTile(loc, tx, ty) != null) return 'npc';
+    if (typeof loc.interactableAt === 'function') {
+      const info = loc.interactableAt(tx, ty);
+      if (info != null) return String(info.kind ?? 'use');
+    }
+    if (loc === world && world.mineEntranceTile) {
+      const entrance = world.mineEntranceTile;
+      const near = Math.abs(player.tilePoint.x - entrance.x) <= 1 && Math.abs(player.tilePoint.y - entrance.y) <= 1;
+      const facingEntrance = tx === entrance.x && ty === entrance.y;
+      const standingOn = player.tilePoint.x === entrance.x && player.tilePoint.y === entrance.y;
+      if (near && (facingEntrance || standingOn)) return 'mine';
+    }
+    if (typeof loc.getTileIndexAt === 'function') {
+      // F15 brazier (Beacon #3) is a light-spot read, not a Buildings tile.
+      if (loc.mineLevel === FINALE_MINE_LEVEL && loc.ElevatorLightSpot != null
+        && tx === loc.ElevatorLightSpot.x && ty === loc.ElevatorLightSpot.y) return 'beacon';
+      const index = loc.getTileIndexAt(tx, ty, LAYER.BUILDINGS, MINE_TILE_SHEET_ID);
+      if (index === MINE_TILES.ELEVATOR_UP || index === MINE_TILES.LADDER_UP_EXIT
+        || index === MINE_TILES.LADDER_DOWN || index === MINE_TILES.SHAFT
+        || index === MINE_TILES.COAL_CART) return 'mine';
+    }
+    if (typeof loc.getObjectAt === 'function') {
+      const obj = loc.getObjectAt(tx, ty);
+      if (obj && (obj.type === 'Crafting' || obj.type === 'interactive') && player.activeObject == null) return 'object';
+    }
+    return null;
+  }
+
+  /**
+   * Q-180/Q-181: the smart primary's facing read — the pure `contextAction` fed the same facing
+   * tile the canvas prompt and `tryHarvest` use. `state.promptText` comes from the tick's HUD scan;
+   * `interactable` is Q-181's facing world-interactable kind (so a chest/door/station/mine tile
+   * turns the primary into an interact press even when no prompt text is drawn); a ready crop is
+   * only checked on the farm world (tryHarvest's own read, optional-chained because most tiles hold
+   * no terrain feature and `getTerrainFeatureAt` can answer null, a Tree or Grass); the tool id is
+   * only set when the selected slot actually holds that gear (the fresh-run empty hand stays plain
+   * USE); `combat` is a live monster within 2 tiles, which only matters while the sword is in hand
+   * (see contextAction). Cheap and called once per tick by the strip's sync.
    */
   const readAction = () => {
     const loc = session.activeLocation ?? world;
@@ -1648,7 +1694,8 @@ export function registerGame(engine, options = {}) {
     }
     const nearest = nearestLiveMonster(loc);
     const combat = nearest != null && nearest.tiles <= 2;
-    return contextAction({ promptText: state.promptText, readyToHarvest, toolId, combat });
+    const interactable = facingInteraction(loc);
+    return contextAction({ promptText: state.promptText, readyToHarvest, toolId, interactable, combat });
   };
 
   // The strip is created BEFORE the mode detector on purpose: `applyTouchMode` — the boot
@@ -5051,6 +5098,7 @@ export function registerGame(engine, options = {}) {
   game.beginNewRun = beginNewRun;
   game.replayIntro = replayIntro;
   game.flushAutoSave = flushAutoSave;
+  game.readTouchAction = readAction;
   game.saves = saves;
   game.settings = settings;
   game.audio = audio;

@@ -3078,6 +3078,51 @@ check('Day-1 beat 1: Vance waits at the Crash Site beside the spawn, then return
   }
 });
 
+check('Q-181: the touch smart primary reads the porch chest/door as interact (OPEN/ENTER), not a held-tool swing', () => {
+  const canvas = makeCanvas({ parentWidth: 2560, parentHeight: 1440 });
+  const savedGetElementById = doc.getElementById;
+  const savedDocumentElement = doc.documentElement;
+  doc.getElementById = (id) => (id === 'game' ? canvas : null);
+  doc.documentElement = { setAttribute() {}, dataset: {} };
+  try {
+    const game = mainModule.startGame({ canvas });
+    const engine = game.engine;
+    const { session } = game;
+    engine.stop();
+    own(engine);
+    engine.start();
+    keys.down('Enter');
+    keys.up('Enter');
+    drive(engine, 2);
+    assert.equal(game.state.screen, 'playing');
+    // Spawn, facing Vance: the primary is an interact press labelled TALK.
+    assert.deepEqual(game.readTouchAction(), { kind: 'interact', label: 'TALK' });
+    // Empty-handed at the porch chest apron (27,14 facing LEFT at the chest 26,14): OPEN — the exact
+    // state from the phone bug report where the old smart button read USE and used the held Torch.
+    session.dispatch({ type: 'WARP_LOCATION', key: 'Overworld', x: 27, y: 14, facing: 3 });
+    drive(engine, 1);
+    assert.deepEqual(game.readTouchAction(), { kind: 'interact', label: 'OPEN' }, 'facing the porch chest reads OPEN');
+    // With starter gear in hand (hoe selected) the chest still reads OPEN, not TILL.
+    game.player.grantStarterChestGear();
+    game.player.selectTool('hoe');
+    drive(engine, 1);
+    assert.deepEqual(game.readTouchAction(), { kind: 'interact', label: 'OPEN' }, 'a held hoe does not shadow the chest');
+    // Facing open ground back at the Crash Site with the hoe: TILL (tool, press/hold Space).
+    session.dispatch({ type: 'WARP_LOCATION', key: 'Overworld', x: 80, y: 87, facing: 3 });
+    drive(engine, 1);
+    const ground = game.readTouchAction();
+    assert.equal(ground.kind, 'tool', 'plain ground with a hoe is a tool press');
+    assert.equal(ground.label, 'TILL');
+    // Facing the Diner door (overworld 61,59) from the path south of it: ENTER (not a tool swing).
+    session.dispatch({ type: 'WARP_LOCATION', key: 'Overworld', x: 61, y: 60, facing: 0 });
+    drive(engine, 1);
+    assert.deepEqual(game.readTouchAction(), { kind: 'interact', label: 'ENTER' }, 'facing the Diner door reads ENTER');
+  } finally {
+    doc.getElementById = savedGetElementById;
+    doc.documentElement = savedDocumentElement;
+  }
+});
+
 check('Milestone 9: Clinic cot and Greenhouse bed work through tryInteract, the outpost bunk wakes at the cabin, and low stamina warns once', () => {
   const canvas = makeCanvas({ parentWidth: 2560, parentHeight: 1440 });
   const savedGetElementById = doc.getElementById;

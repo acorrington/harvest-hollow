@@ -8,6 +8,9 @@
  * read the canvas prompt already uses, which ONE verb the primary button means right now:
  *
  *   - a facing prompt (talk / read / inspect) -> kind `interact`, label TALK / READ / INSPECT;
+ *   - any other facing interactable (Q-181: chest -> OPEN, door -> ENTER, bed -> SLEEP, board ->
+ *     READ, fallen tree -> INSPECT, forage -> PICK, stations/beacons/props/mine ladders -> USE)
+ *     -> kind `interact`, so the primary opens the porch chest instead of swinging the held item;
  *   - a ready crop on the farm's facing tile  -> kind `interact`, label HARVEST;
  *   - otherwise the held slot's tool verb      -> kind `tool`, label TILL / WATER / SOW / MINE /
  *                                                CHOP / SWING, or USE for an item / empty hand.
@@ -16,9 +19,10 @@
  * presses ride the virtual Space held state exactly as the old TOOL button did (hold to charge).
  *
  * Q-180 combat rule: a live monster within 2 tiles (`combat: true`) only steals the primary away
- * from a prompt when the player is actually holding the sword, and never steals an unknown /
- * escape-style prompt (doors, ladders, exits) so the primary can always be used to flee. While
- * armed in combat the primary also skips the HARVEST context in favour of the swing.
+ * from a conversational prompt when the player is actually holding the sword, and never steals an
+ * unknown / escape-style prompt or a facing world interactable (chest, door, station) so the
+ * primary can always be used to flee or shelter. While armed in combat the primary also skips the
+ * HARVEST context in favour of the swing.
  *
  * DOM-free and headless-testable: no document, no engine, no state.
  *
@@ -33,6 +37,18 @@ export const TOOL_ACTION_LABELS = Object.freeze({
   pickaxe: 'MINE',
   axe: 'CHOP',
   sword: 'SWING',
+});
+
+/** Q-181: the verb shown when the facing tile carries a world interactable (by `info.kind`). */
+export const INTERACTABLE_ACTION_LABELS = Object.freeze({
+  npc: 'TALK',
+  board: 'READ',
+  fallenTree: 'INSPECT',
+  chest: 'OPEN',
+  door: 'ENTER',
+  bed: 'SLEEP',
+  moonBloom: 'PICK',
+  ghostCap: 'PICK',
 });
 
 /** Prompt verbs the combat rule may override while the sword is in hand. */
@@ -64,6 +80,9 @@ export function promptVerb(promptText) {
  * @param {boolean} [context.readyToHarvest=false] the farm's facing tile holds a ready crop
  * @param {string|null} [context.toolId=null] the selected slot's tool id (`hoe`, `can`, `seeds`,
  *   `pickaxe`, `axe`, `sword`) when the slot actually holds that gear; null for items / empty hand
+ * @param {string|null} [context.interactable=null] Q-181: the facing world interactable's kind
+ *   (`chest`, `door`, `bed`, `beacon`, `station`, `board`, `fallenTree`, `moonBloom`, `ghostCap`,
+ *   `mine`, `object`, or any inspect prop kind) from the shell's facing scan; null when empty
  * @param {boolean} [context.combat=false] a live monster stands within 2 tiles
  * @returns {{ kind: 'interact'|'tool', label: string }}
  */
@@ -71,21 +90,30 @@ export function contextAction({
   promptText = '',
   readyToHarvest = false,
   toolId = null,
+  interactable = null,
   combat = false,
 } = {}) {
   const verb = promptVerb(promptText);
   const labels = { talk: 'TALK', read: 'READ', inspect: 'INSPECT', other: 'USE' };
   const swordInHand = toolId === 'sword';
+  const facing = typeof interactable === 'string' && interactable.length > 0 ? interactable : null;
 
   // Q-180 combat rule: only the sword-in-hand swing overrides a prompt, and only a conversational
   // one — an unknown/escape prompt keeps its interact meaning so the player can always leave.
-  if (
-    combat === true && swordInHand
-    && (verb === null || COMBAT_OVERRIDABLE_VERBS.includes(verb))
-  ) {
-    return { kind: 'tool', label: TOOL_ACTION_LABELS.sword };
+  if (verb !== null) {
+    if (combat === true && swordInHand && COMBAT_OVERRIDABLE_VERBS.includes(verb)) {
+      return { kind: 'tool', label: TOOL_ACTION_LABELS.sword };
+    }
+    return { kind: 'interact', label: labels[verb] };
   }
-  if (verb !== null) return { kind: 'interact', label: labels[verb] };
+  // Q-181: any facing world interactable (chest, door, bed, station, sign, forage, mine ladder…)
+  // takes the primary as an interact press — before the combat swing — so a held sword never
+  // stops the player opening the chest or entering a door. Unknown inspect props answer USE.
+  if (facing !== null) {
+    const label = INTERACTABLE_ACTION_LABELS[facing] ?? 'USE';
+    return { kind: 'interact', label };
+  }
+  if (combat === true && swordInHand) return { kind: 'tool', label: TOOL_ACTION_LABELS.sword };
   if (readyToHarvest === true) return { kind: 'interact', label: 'HARVEST' };
   if (toolId != null && Object.prototype.hasOwnProperty.call(TOOL_ACTION_LABELS, toolId)) {
     return { kind: 'tool', label: TOOL_ACTION_LABELS[toolId] };

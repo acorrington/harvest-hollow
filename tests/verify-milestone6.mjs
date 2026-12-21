@@ -68,7 +68,7 @@ import { loadSpriteAtlases, resolveSpriteSheet, drawSpriteFrame } from '../games
 import { createTouchMode, TOUCH_REVERT_COOLDOWN_MS, GAMEPLAY_ESCAPE_CODES } from '../games/harvest-hollow/touch/touchMode.js';
 import { createTouchControls, TOUCH_STICK_RADIUS, TOUCH_LANTERN_HOLD_MS } from '../games/harvest-hollow/touch/TouchControls.js';
 import { createPauseOverlay } from '../games/harvest-hollow/touch/PauseOverlay.js';
-import { contextAction, promptVerb } from '../games/harvest-hollow/touch/contextAction.js';
+import { contextAction, promptVerb, INTERACTABLE_ACTION_LABELS } from '../games/harvest-hollow/touch/contextAction.js';
 import { shouldFlushAutoSave } from '../games/harvest-hollow/world/autosaveGuard.js';
 import {
   createTouchInputState,
@@ -1321,6 +1321,38 @@ check('Q-180 smart action: prompt verbs, harvest, tool verbs, and the sword-only
   );
   assert.deepEqual(contextAction({ readyToHarvest: true, toolId: 'sword', combat: true }), { kind: 'tool', label: 'SWING' });
   assert.deepEqual(contextAction({ readyToHarvest: true, toolId: 'hoe', combat: true }), { kind: 'interact', label: 'HARVEST' });
+  // Q-181: a facing world interactable turns the primary into an interact press even with an item
+  // or tool in hand and no prompt text — the porch-chest regression (Torch has no use right now).
+  assert.deepEqual(contextAction({ interactable: 'chest', toolId: null }), { kind: 'interact', label: 'OPEN' });
+  assert.deepEqual(contextAction({ interactable: 'chest', promptText: '' }), { kind: 'interact', label: 'OPEN' });
+  assert.equal(contextAction({ interactable: 'door' }).label, 'ENTER');
+  assert.equal(contextAction({ interactable: 'bed' }).label, 'SLEEP');
+  assert.equal(contextAction({ interactable: 'board' }).label, 'READ');
+  assert.equal(contextAction({ interactable: 'fallenTree' }).label, 'INSPECT');
+  assert.equal(contextAction({ interactable: 'moonBloom' }).label, 'PICK');
+  assert.equal(contextAction({ interactable: 'ghostCap' }).label, 'PICK');
+  assert.equal(contextAction({ interactable: 'station' }).label, 'USE');
+  assert.equal(contextAction({ interactable: 'beacon' }).label, 'USE');
+  assert.equal(contextAction({ interactable: 'mine' }).label, 'USE');
+  assert.equal(contextAction({ interactable: 'stoneCircle' }).label, 'USE');
+  assert.equal(INTERACTABLE_ACTION_LABELS.chest, 'OPEN');
+  // Interactables always beat a held tool and are never stolen by the combat swing (so the player
+  // can open a chest, enter a door or take a station even with the sword out and a monster close).
+  assert.deepEqual(
+    contextAction({ interactable: 'chest', toolId: 'sword', combat: true }),
+    { kind: 'interact', label: 'OPEN' },
+    'sword-in-combat never steals a chest/door interactable',
+  );
+  assert.deepEqual(
+    contextAction({ interactable: 'npc', toolId: 'sword', combat: true }),
+    { kind: 'interact', label: 'TALK' },
+    'an interactable npc with no prompt text still talks',
+  );
+  assert.deepEqual(
+    contextAction({ promptText: 'USE: Talk to Vance', interactable: 'npc', toolId: 'sword', combat: true }),
+    { kind: 'tool', label: 'SWING' },
+    'a conversational prompt is still overridable by the sword-in-combat rule',
+  );
 });
 
 check('Q-180 TouchControls primary: label syncs, interact is one-shot, tool holds Space and releases after a mid-hold flip', () => {
