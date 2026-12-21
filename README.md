@@ -57,8 +57,8 @@ ES modules need an HTTP origin, so `npm start` runs a 60-line static server
 (`scripts/serve.mjs`) — no install step, no bundler.
 
 ```bash
-npm test           # 1,188 headless checks across 28 verification suites
-npm run audit      # architecture audit (152 files, 0 errors)
+npm test           # 1,189 headless checks across 28 verification suites
+npm run audit      # architecture audit (153 files, 0 errors)
 npm run assets     # regenerate the generated sprite sheets (skips hand-authored ones)
 ```
 
@@ -104,6 +104,7 @@ Three layers, with boundaries enforced by `npm run audit`:
 | Smart Primary | Facing world interactables on the smart touch button (`Q-181`): chests read OPEN, doors ENTER, beds SLEEP, forage PICK, stations/beacons/props/mine ladders USE — ahead of the held tool and combat branches, so the porch chest opens even with a torch in hand (fixes the Q-180 regression) |
 | Character Art | Character art pass (`Q-182`): `farmer_walk.png` and `npc_walk.png` move to 16×32 cells (1 tile wide, 2 tiles tall) with a full four-direction walk cycle, shaded faces with 2×2 sparkle eyes, brows and cheeks, and distinct outfits — the farmer's wide-brim hat, blue shirt and denim overalls; Gideon's leather apron, rolled sleeves and full beard; Clara's green hat with a flower, long hair and cream apron dress; Vance's navy watch cap, long coat, brass buttons and scarf; Marge's dotted kerchief, orange dress and apron; the 16×16 `characters_npcs.png` fallback cells were repainted to match |
 | Rebrand | Player-facing text rebrand (`Q-183`): the title tagline now reads “tend the valley by day · survive it by night”, the touch legend matches the ACTION / LAMP / MAP / II controls, and the page metadata, package description, README and title screenshot no longer mention any other game or a port |
+| Click Guard | Opening-click guard (`Q-184`): a touch that opens a card on pointerdown (TALK opening a dialogue, MAP / II opening a map or menu, tapping the title into the intro) swallows its own trailing synthetic click, so it can no longer ghost-click a button in the newly opened card (e.g. TALK on Vance jumping straight to his shop) |
 | Stage C | Art pass (all slices): variable-cell sprite layout (`cellW`/`cellH` + per-cell `w`/`h`, `generated` flag); open-air ground baked from seamless sprite tiles with 4-bit path/soil/water autotile edges and animated water ripples (`ground_edges.png`, `water_anim.png`); 32x32 foliage trees + stump sprites; 4-direction farmer and townsfolk walk cycles + 4-frame monster loops (`farmer_walk.png`, `npc_walk.png`, `monster_anim.png`); interior/exterior building tiles + facade windows and 29 furniture/station/landmark prop sprites (`interiors.png`); distinct Moon-Bloom vs wildflower sprites and fence/log/bin sprites; visual-only, with per-tile procedural fallbacks |
 | Q-166 | Overworld tool verbs & scenery persistence: the axe fells scenery trees to stumps (wood/sap debris) and the pickaxe breaks scenery rocks (stone/coal debris); the fog-bound Crash Site Fallen Tree and closed firebreak refuse the axe until Beacon #3; chopped/damaged scenery persists in save format v8 (`locations.Overworld.scenery`, explicit v5→v6→v7→v8 migrations) |
 | M9 | The Hollow Wakes: Vance's diegetic road map & discovery (Tab / touch MAP) + signposts; a gameplay verb for each of the seven new interiors (Greenhouse beds, Old Mill recipes, Colony House hearth, Clinic cot, Church ledger, cabin cache & outpost bunk); Wick-Reed & Ember-Beet crops; lit-field growth bonus; Days 2–5 beacon leads; threat telegraphs, low-stamina warning, mine tiers & pacing invariants; townsfolk stops, commute walks and the 17:30 eve bell; save format v7 (`state.stations`) with a v6→v7 migration |

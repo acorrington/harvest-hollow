@@ -166,6 +166,8 @@ import { createTouchControls } from './touch/TouchControls.js';
 import { createPauseOverlay } from './touch/PauseOverlay.js';
 // Q-180: the pure smart-action read behind the touch strip's single context primary button.
 import { contextAction } from './touch/contextAction.js';
+// Q-184: swallow the trailing synthetic click of the tap that opened a DOM overlay.
+import { armOpeningClickGuard } from './touch/clickGuard.js';
 // Q-181: facing world interactables (chests, doors, stations, mine ladders) feed the smart primary
 // the same tile read the interact press uses — the mine tile ids live in the shared constants.
 import { LAYER, MINE_TILE_SHEET_ID, MINE_TILES } from '../../js/constants.js';
@@ -1931,7 +1933,12 @@ export function registerGame(engine, options = {}) {
       if (state.screen !== 'title') return;
       // Milestone 6 (Gate-1 Q7): the title card's click unlocks audio too — not only the key path.
       audio.unlock();
-      if ((event.button ?? 0) === 0) beginNewRun();
+      if ((event.button ?? 0) === 0) {
+        // Q-184: if this tap opens the fresh-run intro card, its trailing click must not hit a
+        // button the card just put under the finger (Next / Skip).
+        armOpeningClickGuard();
+        beginNewRun();
+      }
     });
   }
 

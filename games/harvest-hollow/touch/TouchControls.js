@@ -42,6 +42,8 @@
  */
 
 import { fingerDistance, isPinchMotion, pinchRatio } from './pinch.js';
+// Q-184: swallow the trailing synthetic click of a tap that opened a DOM overlay from pointerdown.
+import { armOpeningClickGuard } from './clickGuard.js';
 
 /** The joystick's normalization radius in CSS px — dx/dy are divided by this before moveStick. */
 export const TOUCH_STICK_RADIUS = 56;
@@ -207,6 +209,9 @@ export function createTouchControls({ touchInput, actions = {}, readHotbar, read
     button.addEventListener('pointerdown', (event) => {
       event.preventDefault();
       event.stopPropagation();
+      // Q-184: MAP / II open overlays synchronously — keep this tap's trailing click from landing
+      // on whatever button the new card puts under the finger.
+      armOpeningClickGuard();
       run();
     });
     topRow.appendChild(button);
@@ -325,6 +330,10 @@ export function createTouchControls({ touchInput, actions = {}, readHotbar, read
     primaryButton.classList.add('hh-tc-pressed');
     if (action.kind === 'interact') {
       primarySpaceHeld = false;
+      // Q-184: an interact press can open DialogueOverlay / the notice board / the epilogue /
+      // the mine prompt on pointerdown — swallow this tap's trailing click so it cannot hit a
+      // button in the newly opened card (the Vance "TALK -> straight to his shop" bug).
+      armOpeningClickGuard();
       actions.interact?.();
     } else {
       primarySpaceHeld = true;

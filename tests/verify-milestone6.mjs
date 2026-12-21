@@ -69,6 +69,7 @@ import { createTouchMode, TOUCH_REVERT_COOLDOWN_MS, GAMEPLAY_ESCAPE_CODES } from
 import { createTouchControls, TOUCH_STICK_RADIUS, TOUCH_LANTERN_HOLD_MS } from '../games/harvest-hollow/touch/TouchControls.js';
 import { createPauseOverlay } from '../games/harvest-hollow/touch/PauseOverlay.js';
 import { contextAction, promptVerb, INTERACTABLE_ACTION_LABELS } from '../games/harvest-hollow/touch/contextAction.js';
+import { armOpeningClickGuard } from '../games/harvest-hollow/touch/clickGuard.js';
 import { shouldFlushAutoSave } from '../games/harvest-hollow/world/autosaveGuard.js';
 import {
   createTouchInputState,
@@ -1420,6 +1421,126 @@ check('Q-180 TouchControls primary: label syncs, interact is one-shot, tool hold
   } finally {
     if (previousDocument === undefined) delete globalThis.document;
     else globalThis.document = previousDocument;
+  }
+});
+
+check('Q-184 opening click guard: swallows the trailing synthetic click of an opening tap, re-arms after pointerup, releases on timeout', () => {
+  assert.equal(armOpeningClickGuard({ win: null }), null, 'no event target -> null (DOM-safe)');
+  const makeFakeWindow = () => {
+    const listeners = new Map();
+    return {
+      addEventListener(type, fn, capture) {
+        const arr = listeners.get(type) ?? [];
+        arr.push({ fn, capture: capture === true });
+        listeners.set(type, arr);
+      },
+      removeEventListener(type, fn, capture) {
+        const arr = listeners.get(type) ?? [];
+        const i = arr.findIndex((l) => l.fn === fn && l.capture === (capture === true));
+        if (i >= 0) arr.splice(i, 1);
+      },
+      fire(type, event = {}) {
+        for (const l of [...(listeners.get(type) ?? [])]) l.fn(event);
+      },
+      count(type) { return (listeners.get(type) ?? []).length; },
+    };
+  };
+  // 1) The trailing click is swallowed in the capture phase and the guard releases itself.
+  const w1 = makeFakeWindow();
+  const timers1 = [];
+  const release1 = armOpeningClickGuard({
+    win: w1,
+    setTimer: (fn, ms) => { const id = { fn, ms, cleared: false }; timers1.push(id); return id; },
+    clearTimer: (id) => { id.cleared = true; },
+  });
+  assert.equal(typeof release1, 'function');
+  assert.equal(w1.count('click'), 1);
+  assert.equal(w1.count('pointerup'), 1);
+  let stopped = 0;
+  let prevented = 0;
+  w1.fire('click', { stopPropagation: () => { stopped++; }, preventDefault: () => { prevented++; } });
+  assert.equal(stopped, 1, 'click stopped before reaching the new overlay card');
+  assert.equal(prevented, 1);
+  assert.equal(w1.count('click'), 0, 'one-shot click listener removed');
+  assert.equal(w1.count('pointerup'), 0);
+  assert.equal(w1.count('pointercancel'), 0);
+  assert.ok(timers1.every((t) => t.cleared), 'safety timer cleared on release');
+
+  // 2) A held opening tap stays guarded until pointerup, then waits a short grace window for the click.
+  const w2 = makeFakeWindow();
+  const timers2 = [];
+  armOpeningClickGuard({
+    win: w2,
+    timeoutMs: 4000,
+    postReleaseMs: 450,
+    setTimer: (fn, ms) => { const id = { fn, ms, cleared: false }; timers2.push(id); return id; },
+    clearTimer: (id) => { id.cleared = true; },
+  });
+  assert.equal(timers2[0].ms, 4000, 'long safety timer while the finger is still down');
+  w2.fire('pointerup');
+  assert.equal(timers2[0].cleared, true, 'safety timer cleared at pointerup');
+  assert.equal(timers2[1].ms, 450, 'post-release grace timer armed');
+  assert.equal(w2.count('click'), 1, 'click listener stays armed for the synthetic click');
+  let caught = 0;
+  w2.fire('click', { stopPropagation: () => { caught++; }, preventDefault: () => {} });
+  assert.equal(caught, 1);
+  assert.equal(w2.count('click'), 0);
+
+  // 3) No click ever arrives: the timeout releases every listener.
+  const w3 = makeFakeWindow();
+  let timeoutFn = null;
+  armOpeningClickGuard({
+    win: w3,
+    setTimer: (fn) => { if (timeoutFn == null) timeoutFn = fn; return { unref() {} }; },
+    clearTimer: () => {},
+  });
+  assert.equal(typeof timeoutFn, 'function');
+  timeoutFn();
+  assert.equal(w3.count('click'), 0);
+  assert.equal(w3.count('pointerup'), 0);
+  assert.equal(w3.count('pointercancel'), 0);
+
+  // 4) TouchControls arms the guard when an interact primary press opens an overlay.
+  const fakeWindow = makeFakeWindow();
+  const fakeDocument = {
+    body: makeFakeElement('body'),
+    head: makeFakeElement('head'),
+    hidden: false,
+    createElement: (tag) => makeFakeElement(tag),
+    getElementById: () => null,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, 'window');
+  const hadDocument = Object.prototype.hasOwnProperty.call(globalThis, 'document');
+  const prevWindow = globalThis.window;
+  const prevDocument = globalThis.document;
+  globalThis.window = fakeWindow;
+  globalThis.document = fakeDocument;
+  try {
+    let interacts = 0;
+    const touchInput = createTouchInputState({ codesFor: touchCodesFor });
+    const controls = createTouchControls({
+      touchInput,
+      readAction: () => ({ kind: 'interact', label: 'TALK' }),
+      actions: { interact: () => { interacts++; } },
+    });
+    const root = fakeDocument.body.children[0];
+    const primary = root.children[3].children[1];
+    controls.show();
+    assert.equal(fakeWindow.count('click'), 0);
+    primary.dispatch('pointerdown', { pointerId: 5, preventDefault() {}, stopPropagation() {} });
+    assert.equal(interacts, 1);
+    assert.equal(fakeWindow.count('click'), 1, 'interact press arms the opening click guard');
+    let swallowed = 0;
+    fakeWindow.fire('click', { stopPropagation() { swallowed++; }, preventDefault() {} });
+    assert.equal(swallowed, 1, 'the trailing click is swallowed');
+    assert.equal(fakeWindow.count('click'), 0);
+    controls.destroy();
+    assert.equal(fakeDocument.body.children.length, 0);
+  } finally {
+    if (hadWindow) globalThis.window = prevWindow; else delete globalThis.window;
+    if (hadDocument) globalThis.document = prevDocument; else delete globalThis.document;
   }
 });
 
