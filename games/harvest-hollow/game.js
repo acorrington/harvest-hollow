@@ -3097,6 +3097,9 @@ export function registerGame(engine, options = {}) {
             : `[E] Talk to ${nearNpc.name} · [V] Browse the counter`;
         } else if (typeof loc.interactableAt === 'function' && loc.interactableAt(promptTx, promptTy)?.kind === 'board') {
           state.promptText = touchMode.isTouch ? 'USE: Read the notice board' : '[E] Read the notice board';
+        } else if (typeof loc.interactableAt === 'function' && loc.interactableAt(promptTx, promptTy)?.kind === 'fallenTree') {
+          // Q-175: the uprooted Crash Site tree is a real prompt when faced, not a silent prop.
+          state.promptText = touchMode.isTouch ? 'USE: Inspect the fallen tree' : '[E] Inspect the fallen tree';
         }
       },
     },

@@ -107,6 +107,8 @@ export const ROCK_PROP_STONE_ID = '846';
  * @property {number} [h=1]       Q-168 footprint height in tiles
  * @property {boolean} [decal]    Q-168 floor decal (rug): non-colliding and depth-sorted below every
  *   actor/object so the farmer walks over it
+ * @property {boolean} [fallen]   Q-175 Crash Site Fallen Tree: a locked tree prop whose painter
+ *   draws the horizontal uprooted `foliage/fallenTree` cell instead of an upright tree
  */
 
 /**
@@ -144,6 +146,8 @@ class HollowProp {
     this.h = Math.max(1, Math.trunc(spec.h ?? 1));
     /** A floor decal (rug): non-colliding and depth-sorted under every actor/object. */
     this.decal = spec.decal === true;
+    /** Q-175: the Crash Site's Fallen Tree (locked tree drawn as an uprooted horizontal trunk). */
+    this.fallen = spec.fallen === true;
     this.shakeTimer = 0; // ms, ticked down by update(); the painter reads it as a hit wobble
     if (this.kind === 'tree') {
       this.type = 'Tree'; // Axe's object arm gate: non-null and not 'Crafting'
@@ -665,9 +669,11 @@ class HollowLocation extends GameLocation {
         if (prop == null || (prop.kind !== 'tree' && prop.kind !== 'rock')) {
           prop = this.addProp({
             kind: base.kind, tx: base.tx, ty: base.ty, variant: base.variant ?? 0,
-            solid: base.solid === true, locked: base.locked === true,
+            solid: base.solid === true, locked: base.locked === true, fallen: base.fallen === true,
           });
         }
+        // Q-175: keep the Fallen Tree's fallen-painter flag in sync with the builder baseline.
+        if (prop.kind === 'tree' && base.kind === 'tree') prop.fallen = base.fallen === true;
         // Reset to the builder's pristine state first, then lay the saved state over it. (The
         // saved state is applied even when the baseline prop is fog-bound at boot: an open-highway
         // world unlocks the firebreak flanks before the player can chop them, and the saved
@@ -1635,7 +1641,7 @@ function configureHighway(loc, highwayOpen) {
   }
   const hasTree = typeof loc.getObjectAt === 'function' && loc.getObjectAt(tree.x, tree.y) != null;
   // Q-166: the Fallen Tree is fog-bound scenery - the axe reports the fog, never a felled tree.
-  if (!hasTree) loc.addProp({ kind: 'tree', tx: tree.x, ty: tree.y, variant: 1, solid: true, locked: true });
+  if (!hasTree) loc.addProp({ kind: 'tree', tx: tree.x, ty: tree.y, variant: 1, solid: true, locked: true, fallen: true });
   loc.addInteractable(tree.x, tree.y, {
     kind: 'fallenTree',
     message: 'The highway tree is down. The fog will not let you pass — not yet.',
@@ -1792,6 +1798,7 @@ export function buildOverworld({ highwayOpen = false, woodsLit = false } = {}) {
     .filter((p) => p != null && (p.kind === 'tree' || p.kind === 'rock'))
     .map((p) => ({
       kind: p.kind, tx: p.tx, ty: p.ty, variant: p.variant ?? 0, solid: p.solid === true, locked: p.locked === true,
+      fallen: p.fallen === true,
     }));
 
   return loc;

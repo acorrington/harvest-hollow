@@ -681,6 +681,7 @@ const FRAME_PAINTERS = {
   'foliage/tree1': (g) => foliageTree(g, 1),
   'foliage/tree2': (g) => foliageTree(g, 2),
   'foliage/stump': (g) => foliageStump(g),
+  'foliage/fallenTree': (g) => foliageFallenTree(g),
 };
 
 // --- farmer_walk.png (Stage C, Q-167): 4 directions x 4 frames, [stepL, idle, stepR, idle] --------
@@ -2589,6 +2590,75 @@ function foliageStump(g) {
   g.px(5, 10, '#6f4a2c');
   g.px(5, 13, '#6f4a2c');
   g.px(11, 14, '#3a2415');
+}
+
+/**
+ * Q-175: the Crash Site's Fallen Tree (32x32) — an uprooted horizontal trunk with fanned roots on
+ * the left, a hollow knot, snapped branches, moss and a pale ragged torn end on the right. A
+ * totally different silhouette from the upright `foliage/tree0..2` cells so players can actually
+ * spot it on the road shoulder beside Vance.
+ */
+function foliageFallenTree(g) {
+  const bark = '#8a643c';
+  const barkHi = '#b08a5c';
+  const barkLo = '#5a3f28';
+  const barkDark = '#3f2a1a';
+  const torn = '#e0be86';
+  const tornLo = '#b8925a';
+  // fanned roots on the left
+  g.rect(2, 12, 5, 4, bark);
+  g.rect(0, 15, 4, 3, bark);
+  g.rect(1, 20, 6, 3, bark);
+  g.rect(3, 25, 4, 4, bark);
+  g.rect(6, 9, 4, 4, bark);
+  g.rect(4, 6, 2, 4, barkLo);
+  g.rect(0, 15, 2, 1, barkHi);
+  g.rect(2, 13, 3, 1, barkHi);
+  g.rect(3, 25, 3, 1, barkHi);
+  g.px(1, 22, barkDark);
+  g.px(4, 28, torn);
+  // horizontal trunk lying across the cell
+  g.rect(6, 15, 24, 10, bark);
+  g.rect(6, 14, 23, 2, barkHi);
+  g.rect(6, 23, 24, 3, barkLo);
+  g.rect(6, 25, 24, 1, barkDark);
+  // bark grooves and a hollow knot
+  for (const [gx, gy, gh] of [[10, 16, 3], [15, 18, 4], [20, 16, 3], [24, 19, 4]]) {
+    g.rect(gx, gy, 1, gh, barkLo);
+  }
+  g.rect(18, 17, 3, 3, barkDark);
+  g.px(19, 18, torn);
+  // ragged snapped end on the right with pale splinters
+  g.rect(29, 14, 2, 11, tornLo);
+  g.rect(29, 16, 3, 2, torn);
+  g.rect(29, 20, 2, 3, torn);
+  g.rect(28, 24, 3, 2, tornLo);
+  g.px(30, 15, torn);
+  g.px(31, 18, tornLo);
+  g.px(31, 23, torn);
+  // snapped branches rising from the trunk
+  g.rect(12, 8, 3, 8, bark);
+  g.rect(11, 6, 2, 4, barkHi);
+  g.rect(14, 10, 3, 2, barkLo);
+  g.rect(12, 4, 2, 3, tornLo);
+  g.rect(21, 5, 3, 11, bark);
+  g.rect(23, 3, 2, 4, barkHi);
+  g.rect(19, 8, 3, 2, barkLo);
+  g.rect(25, 1, 2, 3, tornLo);
+  g.rect(24, 2, 2, 1, torn);
+  // wind-torn leaves and moss patches
+  g.rect(9, 10, 2, 2, '#4f8a4a');
+  g.px(8, 11, '#6fae5c');
+  g.px(11, 13, '#4f8a4a');
+  g.rect(26, 8, 2, 2, '#4f8a4a');
+  g.px(27, 7, '#6fae5c');
+  g.rect(8, 23, 5, 2, '#5f7d4a');
+  g.px(10, 22, '#7fa35e');
+  // scattered earth and leaves at the roots
+  g.px(4, 30, '#8a6a3f');
+  g.px(16, 29, '#6fae5c');
+  g.px(22, 30, '#9a7a4a');
+  g.px(26, 29, '#8a6a3f');
 }
 
 /** Mirror-x wrapper for the left-facing farmer row (the generator mirrors the right painter offline). */

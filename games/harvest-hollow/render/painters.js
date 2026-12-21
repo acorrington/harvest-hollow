@@ -604,7 +604,34 @@ function paintProp(ctx, prop, atlases = null) {
   }
 
   if (prop.kind === 'tree') {
-    if (prop.stump === true) {
+    if (prop.fallen === true) {
+      // Q-175: the Crash Site's Fallen Tree — a clearly uprooted horizontal trunk spanning the
+      // west shoulder onto the road edge, anchored so its roots sit on the tree tile and its torn
+      // end reaches toward Vance/road. Distinct from the upright firebreak trees around it.
+      ctx.fillStyle = 'rgba(0,0,0,0.26)';
+      ctx.fillRect(x - 4 + jitter, y + 11, 36, 6);
+      const fallenSprite = spriteFrame('foliage', 'fallenTree');
+      if (!fallenSprite || !drawSpriteFrame(ctx, fallenSprite, atlases, x + jitter, y - 14)) {
+        ctx.fillStyle = '#6a4a2c';
+        ctx.fillRect(x + 1 + jitter, y - 4, 6, 8);
+        ctx.fillRect(x - 2 + jitter, y, 5, 4);
+        ctx.fillStyle = '#8a643c';
+        ctx.fillRect(x + 2 + jitter, y - 2, 28, 10);
+        ctx.fillStyle = '#b08a5c';
+        ctx.fillRect(x + 2 + jitter, y - 3, 27, 2);
+        ctx.fillStyle = '#5a3f28';
+        ctx.fillRect(x + 2 + jitter, y + 6, 28, 2);
+        ctx.fillStyle = '#3f2a1a';
+        ctx.fillRect(x + 14 + jitter, y + 1, 3, 3);
+        ctx.fillStyle = '#e0be86';
+        ctx.fillRect(x + 28 + jitter, y - 1, 3, 8);
+        ctx.fillRect(x + 20 + jitter, y - 8, 2, 6);
+        ctx.fillStyle = '#b08a5c';
+        ctx.fillRect(x + 11 + jitter, y - 6, 2, 5);
+        ctx.fillStyle = '#5f7d4a';
+        ctx.fillRect(x + 4 + jitter, y + 6, 4, 2);
+      }
+    } else if (prop.stump === true) {
       // Q-166/Q-167: a felled scenery tree's stump - a short trunk with a pale cut face. Stage C
       // draws the painted 16x16 `foliage/stump` cell over the shadow; the procedural stub stays.
       ctx.fillStyle = 'rgba(0,0,0,0.22)';

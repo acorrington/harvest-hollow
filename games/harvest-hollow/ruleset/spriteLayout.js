@@ -395,7 +395,7 @@ export const SPRITE_SHEETS = Object.freeze({
   foliage: {
     file: 'foliage.png',
     cols: 4,
-    rows: 1,
+    rows: 2,
     cellW: 32,
     cellH: 32,
     generated: true,
@@ -404,6 +404,9 @@ export const SPRITE_SHEETS = Object.freeze({
       tree1: { col: 1, row: 0 },
       tree2: { col: 2, row: 0 },
       stump: { col: 3, row: 0, w: 16, h: 16 },
+      // Q-175: the Crash Site's uprooted Fallen Tree — a horizontal broken trunk with roots and
+      // torn splinters, so it reads as fallen rather than blending into the upright firebreak.
+      fallenTree: { col: 0, row: 1 },
     }),
   },
 

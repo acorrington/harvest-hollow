@@ -3331,6 +3331,7 @@ check('Overworld tool verbs: the axe fells a scenery tree to a stump, the pickax
     const fallen = overworld.getObjectAt(79, 88);
     assert.equal(fallen?.kind, 'tree', 'the Fallen Tree is a scenery tree prop');
     assert.equal(fallen.locked, true, 'the Fallen Tree is fog-bound');
+    assert.equal(fallen.fallen, true, 'Q-175: the Fallen Tree carries the fallen-painter flag');
     player.selectTool('axe');
     swing();
     assert.equal(fallen.health, 10, 'the fog-bound Fallen Tree takes no axe damage');

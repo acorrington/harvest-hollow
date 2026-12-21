@@ -101,7 +101,7 @@ check('Stage C layout: variable cells, the foliage + farmer_walk sheets, and com
   assert.deepEqual(spriteSheetSize('interior_big'), { width: 144, height: 192 }, '3 x 6 48x32 grid for multi-tile furniture (Q-168 + Q-169)');
   assert.deepEqual(spriteSheetSize('monster_anim'), { width: 128, height: 192 }, 'Q-173: 4 frames x 6 archetype rows of 32px cells');
   assert.deepEqual(spriteSheetSize('npc_walk'), { width: 256, height: 64 }, '16 columns (4 NPCs x 4 frames) x 4 rows');
-  assert.deepEqual(spriteSheetSize('foliage'), { width: 128, height: 32 }, '4 x 32px cells');
+  assert.deepEqual(spriteSheetSize('foliage'), { width: 128, height: 64 }, 'Q-175: 4 x 2 32px cells (trees/stump + fallenTree)');
   assert.deepEqual(spriteSheetSize('farmer_walk'), { width: 64, height: 64 }, '4 x 4 16px cells');
   assert.deepEqual(spriteSheetSize('ground_edges'), { width: 192, height: 64 }, '3 blocks x 4x4 mask cells');
   assert.deepEqual(spriteSheetSize('water_anim'), { width: 64, height: 16 }, '4 ripple frames');
@@ -141,6 +141,7 @@ check('Stage C layout: variable cells, the foliage + farmer_walk sheets, and com
   assert.deepEqual(spriteFrame('foliage', 'tree1'), { sheet: 'foliage', sx: 32, sy: 0, sw: 32, sh: 32 });
   assert.deepEqual(spriteFrame('foliage', 'tree2'), { sheet: 'foliage', sx: 64, sy: 0, sw: 32, sh: 32 });
   assert.deepEqual(spriteFrame('foliage', 'stump'), { sheet: 'foliage', sx: 96, sy: 0, sw: 16, sh: 16 });
+  assert.deepEqual(spriteFrame('foliage', 'fallenTree'), { sheet: 'foliage', sx: 0, sy: 32, sw: 32, sh: 32 });
   for (const [cell, sx] of [
     ['grassA', 0], ['grassB', 16], ['grassC', 32], ['pathA', 48],
     ['pathB', 64], ['waterA', 80], ['soilA', 96], ['soilB', 112],
@@ -649,6 +650,20 @@ check('Stage C tree/stump sprites: paintProp draws the foliage cells anchored bo
     assert.equal(pc.draws.length, 0, 'no foliage sheet → no sprite draw');
     assert.ok(pc.rects.length >= 5, 'the procedural tree body still paints');
   }
+  // Q-175: the Crash Site Fallen Tree draws the horizontal fallenTree cell + a wide ground shadow.
+  const fallenCtx = makeMockCtx();
+  paintProp(fallenCtx, { kind: 'tree', tx: 2, ty: 3, variant: 1, solid: true, locked: true, fallen: true }, atlases);
+  assert.equal(fallenCtx.draws.length, 1, 'fallen tree uses the foliage sheet');
+  assert.deepEqual(
+    fallenCtx.draws[0],
+    { image: foliage, sx: 0, sy: 32, sw: 32, sh: 32, dx: 0, dy: -14, dw: 32, dh: 32 },
+    'Q-175: fallenTree cell anchored to span the shoulder onto the road edge',
+  );
+  assert.ok(fallenCtx.rects.some(([x, y, w, h]) => x === -4 && y === 11 && w === 36 && h === 6), 'wide fallen shadow');
+  const fallenFallback = makeMockCtx();
+  paintProp(fallenFallback, { kind: 'tree', tx: 0, ty: 0, variant: 1, solid: true, locked: true, fallen: true }, null);
+  assert.equal(fallenFallback.draws.length, 0, 'no atlas → no sprite draw');
+  assert.ok(fallenFallback.rects.length >= 10, 'procedural fallen trunk still paints');
 });
 
 check('Stage C farmer walk: paintPlayerArt picks facing/frame cells, drops the bob on sprites, and keeps both fallbacks', () => {
