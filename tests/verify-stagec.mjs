@@ -33,10 +33,15 @@ import {
 } from '../games/harvest-hollow/ruleset/spriteLayout.js';
 import { generatedSheetNames } from '../scripts/generate-stageb-assets.mjs';
 import { paintMonsterArt, paintNpcArt, paintPlayerArt, paintProp } from '../games/harvest-hollow/render/painters.js';
-import { HollowLocation } from '../games/harvest-hollow/world/hollowWorld.js';
+import {
+  HollowLocation, OVERWORLD_KEY, buildHollowWorld,
+} from '../games/harvest-hollow/world/hollowWorld.js';
 import { ART_TILE, SIM_TILE, TILE_TYPE } from '../games/harvest-hollow/constants.js';
 import { TOWNSFOLK } from '../js/npcs/townsfolkData.js';
 import { commuteAt } from '../js/npcs/NpcRoutine.js';
+import { GameSession } from '../engine/GameSession.js';
+import { stardewDemoRuleset } from '../games/harvest-hollow/ruleset/index.js';
+import { Farmer } from '../js/characters/Farmer.js';
 
 const results = [];
 function check(name, fn) {
@@ -83,10 +88,11 @@ function makeMockCtx() {
 // ---------------------------------------------------------------------------
 
 check('Stage C layout: variable cells, the foliage + farmer_walk sheets, and committed PNG sizes', () => {
-  for (const name of ['foliage', 'farmer_walk', 'ground_edges', 'water_anim', 'interiors', 'monster_anim', 'npc_walk']) {
+  for (const name of ['foliage', 'farmer_walk', 'ground_edges', 'water_anim', 'interiors', 'interior_big', 'monster_anim', 'npc_walk']) {
     assert.ok(SPRITE_SHEET_NAMES.includes(name), `${name} sheet present`);
   }
-  assert.deepEqual(spriteSheetSize('interiors'), { width: 128, height: 64 }, '8 x 4 16px furniture cells');
+  assert.deepEqual(spriteSheetSize('interiors'), { width: 128, height: 80 }, '8 x 5 16px furniture cells');
+  assert.deepEqual(spriteSheetSize('interior_big'), { width: 144, height: 64 }, '3 x 2 48x32 grid for multi-tile furniture');
   assert.deepEqual(spriteSheetSize('monster_anim'), { width: 64, height: 80 }, '4 frames x 5 archetype rows');
   assert.deepEqual(spriteSheetSize('npc_walk'), { width: 256, height: 64 }, '16 columns (4 NPCs x 4 frames) x 4 rows');
   assert.deepEqual(spriteSheetSize('foliage'), { width: 128, height: 32 }, '4 x 32px cells');
@@ -157,6 +163,8 @@ check('Stage C layout: variable cells, the foliage + farmer_walk sheets, and com
     ['rope', 0, 2], ['window', 1, 2], ['millstone', 2, 2], ['sacks', 3, 2],
     ['ladder', 4, 2], ['waterwheel', 5, 2], ['signpost', 6, 2], ['lamp', 7, 2],
     ['flower', 0, 3], ['moonBloom', 1, 3], ['fence', 2, 3], ['log', 3, 3], ['bin', 4, 3],
+    ['nightstand', 5, 3], ['chair', 6, 3], ['plantPot', 7, 3],
+    ['coatRack', 0, 4], ['picture', 1, 4],
   ];
   assert.equal(Object.keys(SPRITE_SHEETS.interiors.cells).length, interiorCells.length);
   for (const [cell, col, row] of interiorCells) {
@@ -166,6 +174,12 @@ check('Stage C layout: variable cells, the foliage + farmer_walk sheets, and com
       `interiors/${cell}`,
     );
   }
+  // Q-168 multi-tile Farmhouse cells (48x32 grid, per-cell w/h overrides).
+  assert.deepEqual(spriteFrame('interior_big', 'bedBig'), { sheet: 'interior_big', sx: 0, sy: 0, sw: 32, sh: 32 });
+  assert.deepEqual(spriteFrame('interior_big', 'tableBig'), { sheet: 'interior_big', sx: 48, sy: 0, sw: 32, sh: 32 });
+  assert.deepEqual(spriteFrame('interior_big', 'windowWide'), { sheet: 'interior_big', sx: 96, sy: 0, sw: 32, sh: 16 });
+  assert.deepEqual(spriteFrame('interior_big', 'rug'), { sheet: 'interior_big', sx: 0, sy: 32, sw: 48, sh: 32 });
+  assert.deepEqual(spriteFrame('interior_big', 'counterWide'), { sheet: 'interior_big', sx: 48, sy: 32, sw: 32, sh: 16 });
   // Ground-edge mask blocks: path cols 0-3, soil cols 4-7, water cols 8-11; 4x4 mask grid per block.
   for (let mask = 0; mask < 16; mask++) {
     const colInBlock = mask % 4;
@@ -760,6 +774,163 @@ check('Stage C animated actors: monster loops and townsfolk walk frames draw wit
       `${id} noon facing is a FACING value`,
     );
   }
+});
+
+check('Q-168 Farmhouse cozy pass: 11x8 room, multi-tile footprints, decal rug, furniture sprites and save arrival fallback', () => {
+  const built = buildHollowWorld();
+  const fh = built.locations.get('Farmhouse');
+  const ow = built.locations.get(OVERWORLD_KEY);
+
+  // --- room geometry + door ---
+  assert.equal(fh.width, 11);
+  assert.equal(fh.height, 8);
+  assert.deepEqual(fh.entryTile, { x: 5, y: 5 }, 'entry tile is two north of the door (5,7)');
+  const exitWarp = fh.warps.get('5,7');
+  assert.ok(exitWarp && exitWarp.key === OVERWORLD_KEY, 'the bottom-wall door (5,7) exits to the Overworld');
+  assert.equal(fh.interactableAt(5, 7)?.kind, 'door');
+  const doorWarp = [...ow.warps.values()].find((w) => w.key === 'Farmhouse');
+  assert.ok(doorWarp, 'the farmhouse door on the Overworld warps inside');
+  assert.deepEqual(
+    { tx: doorWarp.tx, ty: doorWarp.ty, x: doorWarp.x, y: doorWarp.y, facing: doorWarp.facing },
+    { tx: 28, ty: 12, x: 5, y: 5, facing: 0 },
+    'the Overworld farmhouse door lands two tiles north of the new door column',
+  );
+  const probe = (tx, ty) => ({ x: tx * SIM_TILE + 16, y: ty * SIM_TILE + 24, width: 32, height: 32 });
+  const parked = { isFarmer: true, getBoundingBox: () => ({ x: -9999, y: -9999, width: 1, height: 1 }) };
+  const walkable = (tx, ty) =>
+    tx >= 0 && ty >= 0 && tx < fh.width && ty < fh.height && !fh.isCollidingPosition(probe(tx, ty), parked);
+
+  // --- multi-tile props: footprints, boxes, collision, interactables ---
+  const bed = fh.getObjectAt(1, 1);
+  assert.equal(bed.kind, 'bed');
+  assert.deepEqual([bed.w, bed.h], [2, 2]);
+  assert.deepEqual(bed.getBoundingBox(), { x: 1 * SIM_TILE, y: 1 * SIM_TILE, width: 2 * SIM_TILE, height: 2 * SIM_TILE });
+  for (const [tx, ty] of [[1, 1], [2, 1], [1, 2], [2, 2]]) {
+    assert.equal(walkable(tx, ty), false, `bed footprint (${tx},${ty}) blocks`);
+    assert.equal(fh.isWalkableTile(tx, ty), false, `isWalkableTile(${tx},${ty}) false on the bed`);
+    assert.equal(fh.interactableAt(tx, ty)?.kind, 'bed', `bed interactable on (${tx},${ty})`);
+  }
+  assert.equal(walkable(3, 2), true, 'floor right of the bed is clear');
+  const table = fh.getObjectAt(6, 3);
+  assert.deepEqual([table.kind, table.w, table.h], ['table', 2, 2]);
+  for (const [tx, ty] of [[6, 3], [7, 3], [6, 4], [7, 4]]) assert.equal(walkable(tx, ty), false, `table (${tx},${ty}) blocks`);
+  const counter = fh.getObjectAt(6, 1);
+  assert.deepEqual([counter.kind, counter.w, counter.h], ['counter', 2, 1]);
+  assert.equal(walkable(6, 1), false);
+  assert.equal(walkable(7, 1), false);
+  const windowProp = fh.getObjectAt(4, 1);
+  assert.deepEqual([windowProp.kind, windowProp.w, windowProp.h, windowProp.isPassable()], ['window', 2, 1, true]);
+  assert.equal(walkable(4, 1), true, 'the window is non-solid');
+  assert.equal(fh.interactableAt(4, 1)?.kind, 'prop');
+  assert.equal(fh.interactableAt(5, 1)?.kind, 'prop', 'the wide window is interactable on both tiles');
+  const rug = fh.getObjectAt(2, 3);
+  assert.equal(rug.kind, 'rug');
+  assert.deepEqual([rug.w, rug.h, rug.decal, rug.isPassable()], [3, 2, true, true]);
+  assert.ok(rug.sortDepth < 0, 'the rug decal sorts under every actor');
+  assert.equal(walkable(3, 4), true, 'the rug is walkable');
+  assert.equal(fh.getObjectAt(1, 3).kind, 'chest');
+  assert.equal(fh.getObjectAt(3, 1).kind, 'nightstand');
+  assert.equal(fh.getObjectAt(8, 1).kind, 'stove');
+  assert.equal(fh.getObjectAt(9, 1).kind, 'cabinet');
+  assert.equal(fh.getObjectAt(2, 0).kind, 'picture', 'wall pictures hang on the wall row');
+  assert.equal(fh.getObjectAt(2, 0).isPassable(), true);
+
+  // --- every furnished prop sits next to reachable floor from the entry tile ---
+  const reached = new Set(['5,5']);
+  const queue = [[5, 5]];
+  while (queue.length) {
+    const [x, y] = queue.shift();
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = x + dx;
+      const ny = y + dy;
+      const key = `${nx},${ny}`;
+      if (reached.has(key) || !walkable(nx, ny)) continue;
+      reached.add(key);
+      queue.push([nx, ny]);
+    }
+  }
+  assert.equal(reached.has('5,7'), true, 'the exit door is reachable from the entry tile');
+  const furnished = [...fh.objects.values()].filter(
+    (p) => p.w > 1 || p.h > 1 || ['chest', 'nightstand', 'stove', 'cabinet', 'coatRack'].includes(p.kind),
+  );
+  for (const prop of furnished) {
+    let reachable = false;
+    for (let dy = 0; dy < prop.h && !reachable; dy++) {
+      for (let dx = 0; dx < prop.w && !reachable; dx++) {
+        const px = prop.tx + dx;
+        const py = prop.ty + dy;
+        if (prop.isPassable() && reached.has(`${px},${py}`)) reachable = true;
+        for (const [nx, ny] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          if (reached.has(`${px + nx},${py + ny}`)) reachable = true;
+        }
+      }
+    }
+    assert.equal(reachable, true, `${prop.kind} at (${prop.tx},${prop.ty}) is reachable from the entry tile`);
+  }
+
+  // --- sprite selection: multi-tile frames from interior_big, small ones from interiors ---
+  const bigImg = { tag: 'interior_big' };
+  const smallImg = { tag: 'interiors' };
+  const expectSprite = (prop, atlases, sheetImg, sx, sy, sw, sh, label) => {
+    const ctx = makeMockCtx();
+    paintProp(ctx, { solid: true, variant: 0, ...prop }, atlases);
+    assert.equal(ctx.draws.length, 1, `${label}: one draw`);
+    assert.deepEqual(
+      { image: ctx.draws[0].image, sx: ctx.draws[0].sx, sy: ctx.draws[0].sy, sw: ctx.draws[0].sw, sh: ctx.draws[0].sh },
+      { image: sheetImg, sx, sy, sw, sh },
+      label,
+    );
+  };
+  expectSprite({ kind: 'bed', tx: 1, ty: 1, w: 2, h: 2 }, { interior_big: bigImg }, bigImg, 0, 0, 32, 32, '2x2 bed → bedBig');
+  expectSprite({ kind: 'table', tx: 6, ty: 3, w: 2, h: 2 }, { interior_big: bigImg }, bigImg, 48, 0, 32, 32, '2x2 table → tableBig');
+  expectSprite({ kind: 'counter', tx: 6, ty: 1, w: 2, h: 1 }, { interior_big: bigImg }, bigImg, 48, 32, 32, 16, '2x1 counter → counterWide');
+  expectSprite({ kind: 'window', tx: 4, ty: 1, w: 2, h: 1 }, { interior_big: bigImg }, bigImg, 96, 0, 32, 16, '2x1 window → windowWide');
+  expectSprite({ kind: 'rug', tx: 2, ty: 3, w: 3, h: 2, decal: true }, { interior_big: bigImg }, bigImg, 0, 32, 48, 32, '3x2 rug → rug');
+  expectSprite({ kind: 'nightstand', tx: 3, ty: 1 }, { interiors: smallImg }, smallImg, 80, 48, 16, 16, 'nightstand cell');
+  expectSprite({ kind: 'chair', tx: 8, ty: 3 }, { interiors: smallImg }, smallImg, 96, 48, 16, 16, 'chair cell');
+  expectSprite({ kind: 'plantPot', tx: 9, ty: 5 }, { interiors: smallImg }, smallImg, 112, 48, 16, 16, 'plantPot cell');
+  expectSprite({ kind: 'coatRack', tx: 2, ty: 6 }, { interiors: smallImg }, smallImg, 0, 64, 16, 16, 'coatRack cell');
+  expectSprite({ kind: 'picture', tx: 2, ty: 0 }, { interiors: smallImg }, smallImg, 16, 64, 16, 16, 'picture cell');
+  // Null bundle → no sprite, the procedural single-tile fallback still paints.
+  const fallbackCtx = makeMockCtx();
+  paintProp(fallbackCtx, { kind: 'bed', tx: 1, ty: 1, w: 2, h: 2, solid: true, variant: 0 }, null);
+  assert.equal(fallbackCtx.draws.length, 0);
+  assert.ok(fallbackCtx.rects.length >= 4, 'procedural bed fallback painted');
+
+  // --- save-arrival fallback: an old 14x10 save tile that no longer exists lands on entryTile ---
+  const fresh = buildHollowWorld();
+  const hostSession = (locations, farmer) => new GameSession({
+    ruleset: stardewDemoRuleset, locations, activeLocationKey: OVERWORLD_KEY, farmer, rng: null,
+  });
+  const source = hostSession(fresh.locations, new Farmer({ tileSize: 64, stamina: 100, collides: () => false }));
+  const payload = JSON.parse(JSON.stringify(source.exportSnapshot()));
+  payload.state.location = { key: 'Farmhouse', tx: 12, ty: 8, x: 12 * 64, y: 8 * 64, facing: 2 };
+  const targetFarmer = new Farmer({ tileSize: 64, stamina: 100, collides: () => false });
+  const target = hostSession(buildHollowWorld().locations, targetFarmer);
+  target.importSnapshot(payload);
+  assert.equal(target.activeLocationKey, 'Farmhouse', 'the stale location still loads into the Farmhouse');
+  assert.deepEqual({ x: targetFarmer.tile.x, y: targetFarmer.tile.y }, { x: 5, y: 5 }, 'out-of-bounds legacy tile snaps to the entry tile');
+  assert.deepEqual(
+    { x: targetFarmer.position.x, y: targetFarmer.position.y },
+    { x: 5 * 64, y: 5 * 64 },
+    'stale sub-tile pixels are dropped on the snap (centerOnTile position)',
+  );
+  // A tile that is still walkable keeps its saved coordinates (and sub-tile pixels).
+  const payload2 = JSON.parse(JSON.stringify(source.exportSnapshot()));
+  payload2.state.location = { key: 'Farmhouse', tx: 3, ty: 5, x: 3 * 64 + 10, y: 5 * 64 + 20, facing: 2 };
+  const keepFarmer = new Farmer({ tileSize: 64, stamina: 100, collides: () => false });
+  const keep = hostSession(buildHollowWorld().locations, keepFarmer);
+  keep.importSnapshot(payload2);
+  assert.equal(keep.activeLocationKey, 'Farmhouse');
+  assert.deepEqual({ x: keepFarmer.tile.x, y: keepFarmer.tile.y }, { x: 3, y: 5 }, 'a still-walkable tile is preserved');
+  assert.deepEqual({ x: keepFarmer.position.x, y: keepFarmer.position.y }, { x: 3 * 64 + 10, y: 5 * 64 + 20 }, 'sub-tile position preserved');
+  // A tile under the new bed footprint counts as blocked too (footprint-aware walkability).
+  const payload3 = JSON.parse(JSON.stringify(source.exportSnapshot()));
+  payload3.state.location = { key: 'Farmhouse', tx: 2, ty: 2, x: 2 * 64 + 32, y: 2 * 64 + 32, facing: 2 };
+  const bedFarmer = new Farmer({ tileSize: 64, stamina: 100, collides: () => false });
+  const bedSnap = hostSession(buildHollowWorld().locations, bedFarmer);
+  bedSnap.importSnapshot(payload3);
+  assert.deepEqual({ x: bedFarmer.tile.x, y: bedFarmer.tile.y }, { x: 5, y: 5 }, 'a save tile now under the bed footprint snaps to entry');
 });
 
 // ---------------------------------------------------------------------------

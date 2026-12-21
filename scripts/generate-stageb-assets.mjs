@@ -683,6 +683,18 @@ const FRAME_PAINTERS = {
   'interiors/fence': (g) => interiorProp(g, 'fence'),
   'interiors/log': (g) => interiorProp(g, 'log'),
   'interiors/bin': (g) => interiorProp(g, 'bin'),
+  'interiors/nightstand': (g) => interiorProp(g, 'nightstand'),
+  'interiors/chair': (g) => interiorProp(g, 'chair'),
+  'interiors/plantPot': (g) => interiorProp(g, 'plantPot'),
+  'interiors/coatRack': (g) => interiorProp(g, 'coatRack'),
+  'interiors/picture': (g) => interiorProp(g, 'picture'),
+
+  // --- interior_big.png (Q-168 Farmhouse Cozy Pass): multi-tile furniture -------------------------
+  'interior_big/bedBig': (g) => bigInteriorProp(g, 'bedBig'),
+  'interior_big/tableBig': (g) => bigInteriorProp(g, 'tableBig'),
+  'interior_big/windowWide': (g) => bigInteriorProp(g, 'windowWide'),
+  'interior_big/rug': (g) => bigInteriorProp(g, 'rug'),
+  'interior_big/counterWide': (g) => bigInteriorProp(g, 'counterWide'),
 
   // --- foliage.png (Stage C, Q-167): 32x32 scenery tree variants + a 16x16 stump ---------------
   // Variants match `HollowProp.variant` 0..2 (broad oak, leafy crown, conical pine); the palette
@@ -1397,6 +1409,208 @@ function interiorProp(g, kind) {
       g.rect(2, 7, 12, 1, COLORS.binDark);
       g.rect(2, 10, 12, 1, COLORS.binDark);
       g.rect(3, 3, 10, 1, '#b07c42');
+      break;
+    }
+    case 'nightstand': {
+      // Little bedside cupboard with a drawer, knob and a warm oil lamp on top (Q-168).
+      g.rect(3, 5, 10, 9, '#6b4a2c');
+      g.rect(3, 5, 10, 2, '#8a643c');
+      g.rect(4, 8, 8, 3, '#5a3c22');
+      g.rect(4, 12, 8, 1, '#4a3320');
+      g.rect(7, 9, 2, 1, '#e8c56a');
+      g.rect(7, 4, 2, 1, '#3a3630');
+      g.rect(7, 3, 2, 1, '#55504a');
+      g.rect(5, 0, 6, 3, '#ffd9a0');
+      g.rect(5, 0, 6, 1, '#f2a33c');
+      g.px(7, 1, '#fff0b0');
+      break;
+    }
+    case 'chair': {
+      // A wooden dining chair: two back posts, a slat, the seat and two front legs.
+      g.rect(4, 1, 2, 8, '#6b4a2c');
+      g.rect(10, 1, 2, 8, '#6b4a2c');
+      g.rect(4, 1, 8, 2, '#8a643c');
+      g.rect(5, 4, 6, 1, '#8a643c');
+      g.rect(3, 8, 10, 3, '#8a643c');
+      g.rect(3, 8, 10, 1, '#a8845a');
+      g.rect(3, 11, 2, 4, '#5a3f28');
+      g.rect(11, 11, 2, 4, '#5a3f28');
+      g.rect(5, 11, 6, 1, '#5a3f28');
+      break;
+    }
+    case 'plantPot': {
+      // A terracotta houseplant pot with a leafy green plant.
+      g.rect(4, 9, 8, 5, '#9a5a3c');
+      g.rect(3, 8, 10, 2, '#b06a48');
+      g.rect(4, 9, 8, 1, '#7d4530');
+      g.rect(5, 12, 6, 1, '#7d4530');
+      g.rect(7, 5, 2, 4, '#3f7a34');
+      g.rect(4, 3, 3, 4, '#4f8a3c');
+      g.rect(9, 3, 3, 4, '#4f8a3c');
+      g.rect(6, 1, 4, 3, '#4f8a3c');
+      g.rect(5, 3, 1, 2, '#7fc44f');
+      g.rect(10, 3, 1, 2, '#7fc44f');
+      g.px(7, 1, '#7fc44f');
+      g.px(8, 2, '#5fa04a');
+      break;
+    }
+    case 'coatRack': {
+      // A wooden coat stand: hat on top, waxed coat + mustard scarf on the pegs.
+      g.rect(7, 3, 2, 12, '#5a3f28');
+      g.rect(5, 14, 6, 2, '#3a2c1c');
+      g.rect(6, 1, 4, 2, '#3d2a20');
+      g.rect(5, 3, 6, 1, '#3d2a20');
+      g.rect(3, 5, 5, 6, '#3e5a4a');
+      g.rect(3, 5, 5, 1, '#527566');
+      g.rect(4, 11, 4, 2, '#31483b');
+      g.rect(9, 4, 5, 2, '#c9a23c');
+      g.rect(10, 6, 2, 4, '#c9a23c');
+      g.rect(9, 5, 1, 3, '#8a6a2a');
+      break;
+    }
+    case 'picture': {
+      // A framed landscape hung on the wall: timber frame, gold liner, sky, hills and a sun.
+      g.rect(2, 2, 12, 10, '#6b4a2c');
+      g.rect(3, 3, 10, 8, '#c9a36a');
+      g.rect(4, 4, 8, 6, '#8fb4c8');
+      g.rect(4, 7, 8, 3, '#4f8a3c');
+      g.rect(4, 7, 3, 2, '#5fa04a');
+      g.rect(9, 4, 2, 2, '#f7e58a');
+      g.rect(8, 9, 3, 1, '#6b4a2c');
+      g.px(7, 1, '#3a2c1c');
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+/** One multi-tile Farmhouse furniture cell (Q-168) in `interior_big.png` (32x32 / 32x16 / 48x32). */
+function bigInteriorProp(g, kind) {
+  switch (kind) {
+    case 'bedBig': {
+      g.rect(2, 2, 28, 28, '#5a3f28');
+      g.rect(2, 2, 28, 4, '#7a5a3a');
+      g.rect(2, 2, 28, 1, '#96704a');
+      g.rect(4, 5, 24, 22, '#4a3320');
+      g.rect(6, 6, 9, 6, '#e8e0d0');
+      g.rect(17, 6, 9, 6, '#e8e0d0');
+      g.rect(6, 6, 9, 1, '#f7f2e8');
+      g.rect(17, 6, 9, 1, '#f7f2e8');
+      g.rect(6, 12, 20, 15, '#8a4a3a');
+      g.rect(6, 12, 20, 2, '#a45c4a');
+      g.rect(6, 17, 20, 1, '#7a3f31');
+      g.rect(6, 22, 20, 1, '#7a3f31');
+      g.rect(15, 12, 2, 15, '#7a3f31');
+      g.rect(8, 19, 3, 2, '#c98a6a');
+      g.rect(21, 14, 3, 2, '#c98a6a');
+      g.rect(2, 28, 28, 2, '#5a3f28');
+      g.rect(1, 26, 2, 4, '#4a3320');
+      g.rect(29, 26, 2, 4, '#4a3320');
+      g.rect(1, 2, 2, 6, '#4a3320');
+      g.rect(29, 2, 2, 6, '#4a3320');
+      break;
+    }
+    case 'tableBig': {
+      g.rect(2, 9, 28, 12, '#8a6a42');
+      g.rect(2, 9, 28, 2, '#b08a5c');
+      g.rect(2, 19, 28, 2, '#5f452a');
+      g.rect(3, 12, 26, 1, '#7a5c38');
+      g.rect(3, 21, 4, 9, '#5f452a');
+      g.rect(25, 21, 4, 9, '#5f452a');
+      g.rect(3, 21, 1, 8, '#7a5c38');
+      g.rect(25, 21, 1, 8, '#7a5c38');
+      g.rect(8, 23, 4, 1, '#6b4a2c');
+      g.rect(20, 23, 4, 1, '#6b4a2c');
+      // Bowl, mug + candle on the tabletop.
+      g.rect(6, 6, 6, 2, '#c9b88a');
+      g.rect(5, 8, 8, 2, '#b8a678');
+      g.px(6, 6, '#e8dcc0');
+      g.rect(19, 8, 4, 1, '#c9a36a');
+      g.rect(20, 3, 2, 5, '#e8e0d0');
+      g.rect(20, 1, 2, 2, '#f7d24f');
+      g.px(21, 1, '#fff0b0');
+      g.rect(24, 6, 3, 3, '#7a4a3a');
+      g.px(27, 7, '#7a4a3a');
+      g.rect(24, 6, 3, 1, '#a45c4a');
+      break;
+    }
+    case 'counterWide': {
+      g.rect(1, 4, 30, 10, '#6b4a2c');
+      g.rect(1, 3, 30, 3, '#a8845a');
+      g.rect(1, 3, 30, 1, '#c9a36a');
+      g.rect(1, 5, 30, 1, '#8a643c');
+      g.rect(3, 7, 8, 5, '#5a3c22');
+      g.rect(11, 7, 8, 5, '#5a3c22');
+      g.rect(21, 7, 8, 5, '#5a3c22');
+      g.rect(4, 8, 6, 3, '#75522f');
+      g.rect(12, 8, 6, 3, '#75522f');
+      g.rect(22, 8, 6, 3, '#75522f');
+      g.rect(10, 9, 1, 1, '#e8c56a');
+      g.rect(20, 9, 1, 1, '#e8c56a');
+      // Kettle + clay jars on top.
+      g.rect(4, 0, 6, 3, '#3a3d40');
+      g.rect(5, 0, 4, 1, '#55595c');
+      g.px(2, 1, '#3a3d40');
+      g.px(3, 2, '#3a3d40');
+      g.px(10, 1, '#3a3d40');
+      g.rect(13, 1, 4, 2, '#c9b88a');
+      g.px(14, 0, '#e8dcc0');
+      g.rect(19, 0, 5, 3, '#8a9ab0');
+      g.rect(20, 0, 3, 1, '#a8b8cc');
+      g.rect(26, 1, 4, 2, '#c9b88a');
+      g.px(27, 0, '#e8dcc0');
+      break;
+    }
+    case 'windowWide': {
+      g.rect(1, 1, 30, 12, '#5a3f28');
+      g.rect(2, 2, 28, 10, '#3a5468');
+      g.rect(3, 3, 26, 8, '#446378');
+      g.rect(3, 3, 26, 1, '#2c4152');
+      g.rect(10, 2, 2, 10, '#5a3f28');
+      g.rect(20, 2, 2, 10, '#5a3f28');
+      g.rect(2, 6, 28, 1, '#5a3f28');
+      g.rect(4, 3, 4, 3, '#6f96ab');
+      g.rect(4, 3, 2, 1, '#9dc4d6');
+      g.rect(13, 7, 4, 2, '#6f96ab');
+      g.rect(23, 4, 3, 2, '#6f96ab');
+      // Dusty-rose curtains tied with gold bands.
+      g.rect(1, 1, 5, 10, '#a65a52');
+      g.rect(1, 1, 2, 10, '#c47a6e');
+      g.rect(5, 6, 2, 2, '#e8c56a');
+      g.rect(26, 1, 5, 10, '#a65a52');
+      g.rect(29, 1, 2, 10, '#c47a6e');
+      g.rect(24, 6, 2, 2, '#e8c56a');
+      g.rect(0, 12, 32, 2, '#8a643c');
+      g.rect(0, 12, 32, 1, '#a8845a');
+      break;
+    }
+    case 'rug': {
+      // 48x32 woven rug: rounded brick-red border, gold band, amber field with diamonds + fringe.
+      for (const [y0, y1, x0, x1] of [[3, 5, 6, 41], [6, 25, 2, 45], [26, 28, 6, 41]]) {
+        g.rect(x0, y0, x1 - x0 + 1, y1 - y0 + 1, '#8a3b2e');
+      }
+      g.rect(5, 5, 38, 1, '#e8c56a');
+      g.rect(5, 26, 38, 1, '#e8c56a');
+      g.rect(5, 5, 1, 22, '#e8c56a');
+      g.rect(42, 5, 1, 22, '#e8c56a');
+      g.rect(7, 8, 34, 16, '#c98a3c');
+      g.rect(7, 8, 34, 1, '#e0a84a');
+      g.rect(7, 23, 34, 1, '#a86e2c');
+      for (const cx of [14, 24, 34]) {
+        g.rect(cx - 2, 15, 4, 1, '#8a3b2e');
+        g.rect(cx - 1, 14, 2, 3, '#8a3b2e');
+        g.px(cx - 1, 16, '#e8c56a');
+        g.px(cx, 17, '#e8c56a');
+      }
+      g.px(10, 10, '#f0d18a');
+      g.px(38, 10, '#f0d18a');
+      g.px(10, 21, '#f0d18a');
+      g.px(38, 21, '#f0d18a');
+      for (let y = 8; y <= 22; y += 3) {
+        g.px(1, y, '#e8c56a');
+        g.px(46, y, '#e8c56a');
+      }
       break;
     }
     default:

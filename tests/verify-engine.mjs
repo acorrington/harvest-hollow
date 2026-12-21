@@ -2693,7 +2693,7 @@ check('getSafetyState: one safety answer for the badge and the monsters — day 
   // A non-dark interior is shelter at any hour: safe without a light. The shell passes the
   // location's `isOutdoors === false` answer as `indoor`; the same query without it reads as
   // outdoors and would be Exposed.
-  assert.deepEqual(getSafetyState(registry, 'Farmhouse', 7, 8, { minute: NIGHT, indoor: true }), { safe: true, tier: 'none' });
+  assert.deepEqual(getSafetyState(registry, 'Farmhouse', 5, 5, { minute: NIGHT, indoor: true }), { safe: true, tier: 'none' });
 
   // The lit lantern is cover: soft tier, safe at night and in the Mine alike. The dynamic light
   // carries its tier like any registry light ('soft' — the lantern's safety tier).
@@ -2765,7 +2765,7 @@ check('the night session: the 18:00 curfew locks the town doors, bypassCurfew re
     assert.deepEqual(refused.map((e) => e.key), ['Forge', 'Apothecary', 'Diner', 'Watchtower']);
 
     // The farmhouse is never locked, and neither are the outdoor zones or the Mine.
-    assert.equal(session.dispatch({ type: 'WARP_LOCATION', key: 'Farmhouse', x: 7, y: 8 }), true, 'the farmhouse door stays open past curfew');
+    assert.equal(session.dispatch({ type: 'WARP_LOCATION', key: 'Farmhouse', x: 5, y: 5 }), true, 'the farmhouse door stays open past curfew');
     assert.equal(session.dispatch({ type: 'WARP_LOCATION', key: 'Overworld', x: 34, y: 19 }), true, 'the outdoors never lock');
     assert.equal(session.dispatch({ type: 'WARP_LOCATION', key: 'Mine', x: 14, y: 3 }), true, 'the Mine never locks');
 

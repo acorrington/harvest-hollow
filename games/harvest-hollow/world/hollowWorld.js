@@ -100,6 +100,10 @@ export const ROCK_PROP_STONE_ID = '846';
  * @property {boolean} [locked]   fog-bound scenery (the Fallen Tree, the Crash Site firebreak while
  *   the highway is closed): solid, painted, but no axe swing moves it
  * @property {number} [health]    rock only: pre-damaged `minutesUntilReady` (tests)
+ * @property {number} [w=1]       Q-168 footprint width in tiles (multi-tile furniture: bed 2, table 2, ...)
+ * @property {number} [h=1]       Q-168 footprint height in tiles
+ * @property {boolean} [decal]    Q-168 floor decal (rug): non-colliding and depth-sorted below every
+ *   actor/object so the farmer walks over it
  */
 
 /**
@@ -132,6 +136,11 @@ class HollowProp {
     this.location = null;
     /** Fog-bound scenery: solid and painted like its breakable kin, but no tool touches it. */
     this.locked = spec.locked === true;
+    // Q-168: multi-tile footprints (the Farmhouse's 2x2 bed/table, 2x1 counter/window, 3x2 rug).
+    this.w = Math.max(1, Math.trunc(spec.w ?? 1));
+    this.h = Math.max(1, Math.trunc(spec.h ?? 1));
+    /** A floor decal (rug): non-colliding and depth-sorted under every actor/object. */
+    this.decal = spec.decal === true;
     this.shakeTimer = 0; // ms, ticked down by update(); the painter reads it as a hit wobble
     if (this.kind === 'tree') {
       this.type = 'Tree'; // Axe's object arm gate: non-null and not 'Crafting'
@@ -205,14 +214,18 @@ class HollowProp {
     if (this.shakeTimer > 0) this.shakeTimer = Math.max(0, this.shakeTimer - deltaTime * 1000);
   }
 
-  /** `StardewValley.Object.GetBoundingBox()` (L2660), in sim pixels. */
+  /** `StardewValley.Object.GetBoundingBox()` (L2660), in sim pixels (the full Q-168 footprint). */
   getBoundingBox() {
-    return { x: this.tx * SIM_TILE, y: this.ty * SIM_TILE, width: SIM_TILE, height: SIM_TILE };
+    return { x: this.tx * SIM_TILE, y: this.ty * SIM_TILE, width: this.w * SIM_TILE, height: this.h * SIM_TILE };
   }
 
-  /** Depth for the renderer's object pass: a prop sorts from just above its base, like the farm's. */
+  /**
+   * Depth for the renderer's object pass: a prop sorts from just above its base, like the farm's.
+   * Q-168: a floor decal (rug) sorts far below every actor/object so the farmer always walks over it.
+   */
   get sortDepth() {
-    return this.ty * SIM_TILE + SIM_TILE * 0.8;
+    if (this.decal === true) return -1e6 + this.ty * SIM_TILE;
+    return (this.ty + this.h - 1) * SIM_TILE + SIM_TILE * 0.8;
   }
 }
 
@@ -369,6 +382,13 @@ class HollowLocation extends GameLocation {
      */
     this.removedScenery = new Map();
     /**
+     * Q-168: footprint index for multi-tile props — tile key -> the solid HollowProp covering that
+     * tile. The objects map still holds the prop once, under its anchor; this lets collision and
+     * the save-arrival walkability check cover the whole 2x2/2x1 footprint.
+     * @type {Map<string, HollowProp>}
+     */
+    this.footprintObjects = new Map();
+    /**
      * Q-166 (save v8): the pristine tree/rock layout the overworld builder planted, set once at
      * the end of `buildOverworld`. {@link HollowLocation#applySceneryChanges} reconciles a loaded
      * save against this baseline: reset to pristine, then lay the save's damage/removal over it.
@@ -416,6 +436,23 @@ class HollowLocation extends GameLocation {
       if (tx >= fp.x0 && tx <= fp.x1 && ty >= fp.y0 && ty <= fp.y1) return fp;
     }
     return null;
+  }
+
+  /**
+   * Q-168: is a tile inside the map, walkable ground and free of solid props? The serializer's
+   * load-time arrival guard reads this when an interior layout shrank (Farmhouse 14x10 -> 11x8):
+   * an old save standing on a tile that is now a wall / out of bounds lands on `entryTile` instead.
+   * @param {number} tx @param {number} ty @returns {boolean}
+   */
+  isWalkableTile(tx, ty) {
+    if (!this.inBounds(tx, ty)) return false;
+    const type = this.tiles[this.index(tx, ty)];
+    if (type === TILE_TYPE.WATER || type === TILE_TYPE.WALL) return false;
+    const obj = this.getObjectAt(tx, ty);
+    if (obj != null && obj.isPassable?.() !== true) return false;
+    const footprint = this.footprintObjects?.get(`${tx},${ty}`) ?? null;
+    if (footprint != null && footprint.isPassable?.() !== true) return false;
+    return true;
   }
 
   /** @param {number} tx @param {number} ty @returns {number} the TILE_TYPE at the cell */
@@ -493,7 +530,39 @@ class HollowLocation extends GameLocation {
     const prop = spec instanceof HollowProp ? spec : new HollowProp(spec); // audit-ignore-instanceof: HollowProp is declared in this same module — a same-file check, not a cross-port one
     prop.location = this; // the tool seams read the location here for debris / removal (Q-166)
     this.placeObject(prop);
+    // Q-168: index a multi-tile footprint so collision / arrival checks cover every covered tile.
+    if ((prop.w > 1 || prop.h > 1) && prop.decal !== true && this.footprintObjects != null) {
+      for (let dy = 0; dy < prop.h; dy++) {
+        for (let dx = 0; dx < prop.w; dx++) {
+          this.footprintObjects.set(`${prop.tx + dx},${prop.ty + dy}`, prop);
+        }
+      }
+    }
     return prop;
+  }
+
+  /**
+   * Q-168: multi-tile props live in the objects map under their anchor tile only, so the base
+   * corner probe would only collide with the top-left tile. Overriding the per-tile gate to also
+   * consult `footprintObjects` makes every covered tile run the same passability + bounding-box +
+   * `collideWith` + passable-tiles checks (the same order as `GameLocation._testObjectAt`).
+   * @param {{ x: number, y: number }} tile @param {{ x: number, y: number, width: number, height: number }} position
+   * @param {{ character?: object, passableTiles?: object }} [context]
+   * @returns {boolean} true when this tile blocks the probe
+   */
+  _testObjectAt(tile, position, context = {}) {
+    if (super._testObjectAt(tile, position, context)) return true;
+    const prop = this.footprintObjects?.get(`${tile.x},${tile.y}`) ?? null;
+    if (prop == null || prop.isPassable?.() === true) return false;
+    const box = prop.getBoundingBox?.() ?? null;
+    if (!box) return false;
+    const intersects =
+      position.x < box.x + box.width && box.x < position.x + position.width &&
+      position.y < box.y + box.height && box.y < position.y + position.height;
+    if (!intersects) return false;
+    if (context.character?.collideWith && context.character.collideWith(prop) === false) return false;
+    if (context.passableTiles?.intersects?.(box)) return false;
+    return true;
   }
 
   /**
@@ -506,6 +575,11 @@ class HollowLocation extends GameLocation {
    */
   removeObjectAt(tx, ty) {
     const removed = super.removeObjectAt(tx, ty);
+    if (removed != null && this.footprintObjects != null && (removed.w > 1 || removed.h > 1)) {
+      for (let dy = 0; dy < removed.h; dy++) {
+        for (let dx = 0; dx < removed.w; dx++) this.footprintObjects.delete(`${removed.tx + dx},${removed.ty + dy}`);
+      }
+    }
     if (
       removed != null && !this._applyingScenery &&
       (removed.kind === 'tree' || removed.kind === 'rock') && removed.locked !== true
@@ -959,8 +1033,9 @@ function buildHomesteadLayout() {
   loc.litWindows.push({ x: 22, y: 6, w: 2, h: 2 }, { x: 26, y: 6, w: 2, h: 2 });
   loc.addInteractable(24, 10, { kind: 'door', message: 'The farmhouse door.' });
   // Interiors land two tiles north of their bottom-wall exit door (height - 3, facing UP): the
-  // cushion keeps a stray step from chaining straight back out through the door tile.
-  loc.addWarp(24, 10, { key: 'Farmhouse', x: 7, y: 7, facing: FACING.UP });
+  // cushion keeps a stray step from chaining straight back out through the door tile. The Farmhouse
+  // is 11x8 with its door at column 5 (Q-168), so the landing is (5, 5).
+  loc.addWarp(24, 10, { key: 'Farmhouse', x: 5, y: 5, facing: FACING.UP });
 
   // Paths: the door apron south to the south trail, and the east road to the old Crossroads gate.
   loc.fillRect(TILE_TYPE.PATH, 23, 11, 23, 34);
@@ -1840,15 +1915,22 @@ function buildInterior({ key, name, width, height, doorX, exit, props, seed, cur
   // The door: walkable, warps back out to the porch landing facing away from the building.
   loc.addInteractable(doorX, height - 1, { kind: 'door', message: 'The door.' });
   loc.addWarp(doorX, height - 1, { ...exit, facing: exit.facing ?? FACING.DOWN });
+  // Q-168: the arrival tile (two north of the exit door) — the serializer's fallback landing for an
+  // old save whose tile no longer exists after a room shrinks.
+  loc.entryTile = { x: doorX, y: height - 3 };
 
   for (const spec of props) {
     const { message, interactKind, ...propSpec } = spec;
-    loc.addProp(propSpec);
+    const prop = loc.addProp(propSpec);
     if (message) {
-      loc.addInteractable(propSpec.tx, propSpec.ty, {
-        kind: interactKind ?? 'prop',
-        message,
-      });
+      // Q-168: a multi-tile prop registers its interactable on every footprint tile, so the bed,
+      // table, window or counter can be used from whichever side the farmer approaches.
+      const kind = interactKind ?? 'prop';
+      for (let dy = 0; dy < prop.h; dy++) {
+        for (let dx = 0; dx < prop.w; dx++) {
+          loc.addInteractable(propSpec.tx + dx, propSpec.ty + dy, { kind, message });
+        }
+      }
     }
   }
   return loc;
@@ -1869,14 +1951,30 @@ export function buildHollowWorld({ highwayOpen = false, woodsLit = false } = {})
   const overworld = buildOverworld({ highwayOpen, woodsLit });
   const L = OVERWORLD_LANDMARKS;
 
+  // Q-168 Farmhouse Cozy Pass: the room shrinks from 14x10 to 11x8 (9x6 walkable, 54 tiles) and is
+  // zoned with multi-tile furniture — a 2x2 bed + nightstand + chest + 3x2 rug in the bedroom
+  // corner, a curtained 2x1 window and wall pictures on the north wall, and a kitchen nook with a
+  // 2x1 counter, stove, cupboard and 2x2 table + two chairs. A clear lane runs from the door up
+  // the centre column; every footprint touches walkable floor.
   const farmhouse = buildInterior({
-    key: 'Farmhouse', name: 'Farmhouse', width: 14, height: 10, doorX: 7, seed: 0x3a9b00,
+    key: 'Farmhouse', name: 'Farmhouse', width: 11, height: 8, doorX: 5, seed: 0x3a9b00,
     exit: { key: OVERWORLD_KEY, x: L.porch.x, y: L.porch.y },
     props: [
-      { kind: 'bed', tx: 2, ty: 2, solid: true, interactKind: 'bed', message: 'The bed. Sleep until morning.' },
-      { kind: 'chest', tx: 11, ty: 2, solid: true, message: 'The storage chest. Home is where the clutter is.' },
-      { kind: 'window', tx: 6, ty: 1, solid: false, message: 'The north window. Fog presses against the glass.' },
-      { kind: 'stove', tx: 11, ty: 6, solid: true, message: 'The wood stove ticks as it cools.' },
+      { kind: 'bed', tx: 1, ty: 1, w: 2, h: 2, solid: true, interactKind: 'bed', message: 'The bed. Sleep until morning.' },
+      { kind: 'nightstand', tx: 3, ty: 1, solid: true, message: 'The nightstand. A candle stub and a folded note.' },
+      { kind: 'chest', tx: 1, ty: 3, solid: true, message: 'The storage chest. Home is where the clutter is.' },
+      { kind: 'rug', tx: 2, ty: 3, w: 3, h: 2, solid: false, decal: true },
+      { kind: 'window', tx: 4, ty: 1, w: 2, h: 1, solid: false, message: 'The north window. Fog presses against the glass.' },
+      { kind: 'picture', tx: 2, ty: 0, solid: false },
+      { kind: 'picture', tx: 7, ty: 0, solid: false, variant: 1 },
+      { kind: 'counter', tx: 6, ty: 1, w: 2, h: 1, solid: true, message: 'The kitchen counter. A kettle and two clay bowls.' },
+      { kind: 'stove', tx: 8, ty: 1, solid: true, message: 'The wood stove ticks as it cools.' },
+      { kind: 'cabinet', tx: 9, ty: 1, solid: true, message: 'The kitchen cupboard. Plates, jars and a chipped mug.' },
+      { kind: 'table', tx: 6, ty: 3, w: 2, h: 2, solid: true, message: 'The kitchen table. A candle and yesterday\'s mug.' },
+      { kind: 'chair', tx: 8, ty: 3, solid: true },
+      { kind: 'chair', tx: 6, ty: 5, solid: true },
+      { kind: 'coatRack', tx: 2, ty: 6, solid: true, message: 'The coat rack. A waxed coat and a scarf that smells of woodsmoke.' },
+      { kind: 'plantPot', tx: 9, ty: 5, solid: true },
     ],
   });
 

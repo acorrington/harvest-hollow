@@ -298,7 +298,7 @@ export const SPRITE_SHEETS = Object.freeze({
   interiors: {
     file: 'interiors.png',
     cols: 8,
-    rows: 4,
+    rows: 5,
     generated: true,
     cells: Object.freeze({
       bed: { col: 0, row: 0 }, table: { col: 1, row: 0 }, counter: { col: 2, row: 0 }, cabinet: { col: 3, row: 0 },
@@ -308,7 +308,29 @@ export const SPRITE_SHEETS = Object.freeze({
       rope: { col: 0, row: 2 }, window: { col: 1, row: 2 }, millstone: { col: 2, row: 2 }, sacks: { col: 3, row: 2 },
       ladder: { col: 4, row: 2 }, waterwheel: { col: 5, row: 2 }, signpost: { col: 6, row: 2 }, lamp: { col: 7, row: 2 },
       flower: { col: 0, row: 3 }, moonBloom: { col: 1, row: 3 }, fence: { col: 2, row: 3 }, log: { col: 3, row: 3 },
-      bin: { col: 4, row: 3 },
+      bin: { col: 4, row: 3 }, nightstand: { col: 5, row: 3 }, chair: { col: 6, row: 3 }, plantPot: { col: 7, row: 3 },
+      coatRack: { col: 0, row: 4 }, picture: { col: 1, row: 4 },
+    }),
+  },
+
+  /**
+   * Q-168: the Farmhouse Cozy Pass's multi-tile furniture cells (48x32 grid, per-cell w/h). These
+   * are the 2x2 beds/tables, the 2x1 counter/window and the 3x2 rug decal; `HollowProp` carries the
+   * matching tile footprint (`w`/`h`) and `paintProp` draws the frame at the prop's anchor tile.
+   */
+  interior_big: {
+    file: 'interior_big.png',
+    cols: 3,
+    rows: 2,
+    cellW: 48,
+    cellH: 32,
+    generated: true,
+    cells: Object.freeze({
+      bedBig: { col: 0, row: 0, w: 32, h: 32 },
+      tableBig: { col: 1, row: 0, w: 32, h: 32 },
+      windowWide: { col: 2, row: 0, w: 32, h: 16 },
+      rug: { col: 0, row: 1, w: 48, h: 32 },
+      counterWide: { col: 1, row: 1, w: 32, h: 16 },
     }),
   },
 

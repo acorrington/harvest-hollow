@@ -392,6 +392,24 @@ function paintNpcArt(ctx, npc, atlases = null) {
 // ---------------------------------------------------------------------------
 
 /**
+ * Q-168: the `interiors` / `interior_big` cell a prop draws from. Multi-tile furniture picks its
+ * larger frame by kind + footprint (2x2 bed -> bedBig, 2x2 table -> tableBig, 2x1 counter ->
+ * counterWide, 2x1 window -> windowWide, rug -> rug); every other kind uses its own name.
+ * @param {object} prop a HollowProp (kind, tx, ty, w?, h?)
+ * @returns {string}
+ */
+function interiorPropCell(prop) {
+  const w = prop.w ?? 1;
+  const h = prop.h ?? 1;
+  if (prop.kind === 'bed' && w >= 2 && h >= 2) return 'bedBig';
+  if (prop.kind === 'table' && w >= 2 && h >= 2) return 'tableBig';
+  if (prop.kind === 'counter' && w >= 2) return 'counterWide';
+  if (prop.kind === 'window' && w >= 2) return 'windowWide';
+  if (prop.kind === 'rug') return 'rug';
+  return prop.kind;
+}
+
+/**
  * @param {CanvasRenderingContext2D} ctx @param {FarmProp} prop
  * @param {Record<string, HTMLImageElement | null> | null} [atlases=null] the Stage B/C bundle — the
  *   rock / beacon / ghostCap kinds draw their painted cells, and the Q-167 `foliage` sheet supplies
@@ -407,12 +425,16 @@ function paintProp(ctx, prop, atlases = null) {
   // (HollowProp.update ticks it down; the axe and pickaxe set it on a hit - Q-166).
   const jitter = prop.shakeTimer > 0 ? (Math.floor(prop.shakeTimer / 40) % 2 === 0 ? 1 : -1) : 0;
 
-  // Q-167 Stage C: the `interiors.png` sheet carries the furniture, station and landmark prop
-  // cells (bed, table, counter, cabinet, bench, pew, altar, stove, furnace, anvil, rack, press,
-  // planter, booth, jukebox, board, rope, window, millstone, sacks, ladder, waterwheel, signpost,
-  // lamp). A kind the sheet does not carry (tree, rock, beacon, ghostCap, chest, bin, ...) falls
-  // through to its own branch below, and a missing sheet/cell keeps the procedural stub.
-  const propCell = spriteFrame('interiors', prop.kind);
+  // Q-167/Q-168 Stage C: `interiors.png` carries the single-tile furniture, station and landmark
+  // prop cells (bed, table, counter, cabinet, bench, pew, altar, stove, furnace, anvil, rack,
+  // press, planter, booth, jukebox, board, rope, window, millstone, sacks, ladder, waterwheel,
+  // signpost, lamp, flower, moonBloom, fence, log, bin, nightstand, chair, plantPot, coatRack,
+  // picture) and `interior_big.png` the multi-tile Farmhouse cells (bedBig, tableBig, counterWide,
+  // windowWide, rug) selected from the prop's footprint. A kind neither sheet carries (tree, rock,
+  // beacon, ghostCap, chest, ...) falls through to its own branch below, and a missing sheet/cell
+  // keeps the procedural stub.
+  const propCellName = interiorPropCell(prop);
+  const propCell = spriteFrame('interiors', propCellName) ?? spriteFrame('interior_big', propCellName);
   if (propCell && drawSpriteFrame(ctx, propCell, atlases, x + jitter, y)) {
     ctx.restore();
     return;

@@ -1360,17 +1360,34 @@ function deserialize(session, payload) {
   // cache is refreshed before anything reads it back.
   const location = savedState.location ?? null;
   if (location != null && typeof location === 'object' && session.locations.has(location.key)) {
+    const targetLoc = session.locations.get(location.key) ?? null;
+    let tx = location.tx ?? 0;
+    let ty = location.ty ?? 0;
+    let px = typeof location.x === 'number' ? location.x : null;
+    let py = typeof location.y === 'number' ? location.y : null;
+    // Q-168: an interior whose layout shrank (Farmhouse 14x10 -> 11x8) can leave an old save's tile
+    // in a wall / out of bounds / under new furniture. Fall back to the room's entry tile and drop
+    // the stale sub-tile pixel position so the farmer is centred there instead of in the furniture.
+    if (
+      targetLoc != null && targetLoc.entryTile != null &&
+      typeof targetLoc.isWalkableTile === 'function' && !targetLoc.isWalkableTile(tx, ty)
+    ) {
+      tx = targetLoc.entryTile.x;
+      ty = targetLoc.entryTile.y;
+      px = null;
+      py = null;
+    }
     session.dispatch({
       type: 'WARP_LOCATION',
       key: location.key,
-      x: location.tx ?? 0,
-      y: location.ty ?? 0,
+      x: tx,
+      y: ty,
       facing: location.facing ?? FACING.DOWN,
       bypassCurfew: true,
     });
-    if (farmer != null && typeof location.x === 'number' && typeof location.y === 'number') {
-      farmer.position.x = location.x;
-      farmer.position.y = location.y;
+    if (farmer != null && px != null && py != null) {
+      farmer.position.x = px;
+      farmer.position.y = py;
       farmer._refreshCache?.();
     }
   }
