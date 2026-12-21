@@ -34,6 +34,7 @@
  */
 
 import { rollMonsterDrops } from '../monsters/monsterData.js';
+import { reachScaledArea } from './combatFeel.js';
 
 /** The source's tile size (Utility.cs / GameLocation.cs), the fallback when a location has none. */
 const SOURCE_TILE_SIZE = 64;
@@ -66,27 +67,34 @@ const SOURCE_TILE_SIZE = 64;
  * @param {object|null} [opts.rng=null] the drop-rolling rng; defaults to the location's
  *   `game1Random` (seeded, so a whole swing is deterministic under the location's seed). With no rng
  *   at all the kills still resolve but shed no drops.
+ * @param {number} [opts.reachScale=1] M14 (Q-190): the weapon rhythm's reach multiplier; >1 grows
+ *   the swing rectangle via {@link reachScaledArea} (tiered swords only — the default is 1.0, so
+ *   every pre-M14 swing covers exactly the source's rectangle).
  * @returns {{ didDamage: boolean, dealt: number, hits: Array<object>, killed: Array<object>,
  *   stunned: Array<object>, knockedBack: Array<object>, resisted: Array<object>,
- *   drops: Array<{ itemId: string, stack: number }> }}
+ *   drops: Array<{ itemId: string, stack: number }>, area: { x: number, y: number, width: number, height: number } }}
  *   `dealt` is the total HP damage landed (misses and the Hollowed's resisted arm contribute 0);
  *   `killed`/`stunned`/`knockedBack`/`resisted` are the monster references each outcome touched;
- *   `hits` is the raw per-hit log.
+ *   `hits` is the raw per-hit log; `area` is the (reach-scaled) rectangle the sweep actually used.
  */
 export function resolveMonsterSwing(location, weapon, who, opts = {}) {
-  const { x = 0, y = 0, facingDirection = 0, rng = null } = opts;
+  const { x = 0, y = 0, facingDirection = 0, rng = null, reachScale = 1 } = opts;
 
   // 1. The swing's area — the same call MeleeWeapon.doDamage makes (L679-686), so the resolver and
   // the weapon's press path cover exactly the same tiles. `currentAnimationIndex` is inert at -1.
   const wielderBox = who.getBoundingBox();
-  const { area: areaOfEffect } = weapon.getAreaOfEffect(
+  const tileSize = who.currentLocation?.tileSize ?? SOURCE_TILE_SIZE;
+  const { area } = weapon.getAreaOfEffect(
     x,
     y,
     facingDirection,
     wielderBox,
     who.currentAnimationIndex ?? -1,
-    who.currentLocation?.tileSize ?? SOURCE_TILE_SIZE,
+    tileSize,
   );
+  // M14 (Q-190): tier swords carry a longer reach in their rhythm; the default rhythm asks for
+  // reachScale 1 and reachScaledArea returns the original rectangle object untouched.
+  const areaOfEffect = reachScaledArea(area, tileSize, reachScale);
 
   // 2. The hit context: the warded flag the Hollowed's gate reads, plus the per-hit collector.
   const hits = [];
@@ -151,5 +159,5 @@ export function resolveMonsterSwing(location, weapon, who, opts = {}) {
     if (record.resisted) resisted.push(record.monster);
   }
 
-  return { didDamage, dealt, hits, killed, stunned, knockedBack, resisted, drops };
+  return { didDamage, dealt, hits, killed, stunned, knockedBack, resisted, drops, area: areaOfEffect };
 }

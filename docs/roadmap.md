@@ -12,7 +12,7 @@ kept byte-deterministic.
 | **M11 — Beacon Story** | 2. Make the Beacons story beats, not checklist items | Each relight becomes a memorable moment with visible world change, a vision vignette, and a Field Notes “what now?” journal | **Implemented (Q-188)** |
 | **M12 — Living Town** | 3. Make the town feel alive all week | Townsfolk react to your progress and the hour, walk door-to-door, and visible errand outcomes reshape the town | **Implemented (Q-189)** |
 | **M13 — Signature Nights** | 4. One memorable set piece per few nights | A 7-day rhythm of distinct nights: watcher, Wailer’s first cry, storm night, fog-wall night, deeper-mine pressure rooms | Planned |
-| **M14 — Combat Feel** | 5. Combat and tactile feel | Hitstop, knockback, dodge-step, distinct weapon rhythm, muted-phone telegraphs and haptics | Planned |
+| **M14 — Combat Feel** | 5. Combat and tactile feel | Hitstop, knockback, dodge-step, distinct weapon rhythm, muted-phone telegraphs and haptics | **Implemented (Q-190)** |
 | **M15 — Atmosphere & Showcase** | 6. Atmosphere and showcase polish | Layered ambience, weather and dusk transitions, a photo mode, an in-game codex and first-time tips | Planned |
 | **M16 — The Valley Remembers** | 7. Optional moonshot | Endless / New Game+ where the valley carries echoes of your last escape | Planned |
 

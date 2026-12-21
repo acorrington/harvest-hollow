@@ -37,6 +37,8 @@ the game straight from the repository.
 | `M` | Toggle farm ⇄ mine |
 | `T` | Sleep |
 | `N` | Field Notes journal |
+| `Q` | Dodge-step in the held direction (costs 12 stamina, brief i-frames) |
+| `Z` | Lantern-bash: knock back and stun monsters in front without killing |
 | `Esc` | Pause menu |
 | `F5` / `F6` | Quick save / quick load (plus autosave on sleep) |
 | `F3` | Performance overlay |
@@ -46,7 +48,8 @@ the game straight from the repository.
 On phones and tablets a touch control strip appears automatically: a joystick docked in the
 lower-left that floats under your thumb anywhere on the left half of the screen, tool/lantern
 buttons on the right, a slot strip, a top row with MAP / pause / save / craft (mute lives in the
-pause menu), and a DOM pause menu.
+pause menu), and a DOM pause menu. Double-tap the joystick to dodge-step; the touch primary also
+buffers a sword tap made during the previous swing for 260 ms.
 
 ## Run it locally
 
@@ -58,8 +61,8 @@ ES modules need an HTTP origin, so `npm start` runs a 60-line static server
 (`scripts/serve.mjs`) — no install step, no bundler.
 
 ```bash
-npm test           # 1,214 headless checks across 31 verification suites
-npm run audit      # architecture audit (161 files, 0 errors)
+npm test           # 1,223 headless checks across 32 verification suites
+npm run audit      # architecture audit (164 files, 0 errors)
 npm run assets     # regenerate the generated sprite sheets (skips hand-authored ones)
 ```
 
@@ -73,7 +76,7 @@ Three layers, with boundaries enforced by `npm run audit`:
 | [`js/`](js/) | Characters, locations, crops, terrain features, items, inventory, combat, persistence | Strictly **headless**: no DOM, canvas, or Web Audio. Runs under Node for the test suites. |
 | [`games/harvest-hollow/`](games/harvest-hollow/) | Shell, rendering, HUD, DOM overlays, touch controls, audio manager | The only place game content and presentation live. |
 
-- `tests/` holds the headless verification suites; `npm test` runs all 31.
+- `tests/` holds the headless verification suites; `npm test` runs all 32.
 - [`docs/roadmap.md`](docs/roadmap.md) lays out the next seven milestones (M10–M16) beyond the M1–M9 arc.
 - `docs/quirks.md` is the design and engineering quirks catalog: every intentional quirk or
   deliberate divergence is numbered (`Q-###`) and pinned by a test.
@@ -112,6 +115,7 @@ Three layers, with boundaries enforced by `npm run audit`:
 | M10 Nightfield | Make the farm matter after dark (`Q-187`): mature Moon-Bloom glows moon-blue after dark (soft 2.5-tile light, SAFE, shields neighbouring crops from Blight-Crawlers) and mature Wick-Reed burns as a hard 2.5-tile ward day and night (Hollowed halt, lit-field growth bonus); **Fog Nights** fall every third night from Night 3 — eve-bell and nightfall warnings, thicker fog banks, and two extra Blight-Crawlers hunting unlit crops on the Homestead field (raid cap 5); light crops get distinct amber/moon-blue mature heads |
 | M11 Beacon Story | Beacons as story beats (`Q-188`): relighting a Beacon opens a skippable pixel-art lore card (The Hearth-Flame / Grove-Flame / Deep-Flame), thins the night fog by 10% per flame, and switches every townsfolk to a two-day afterglow dialogue pool; `Field Notes` (pause menu row or `N`) derives the Mystery, Next Lead, three Beacon statuses, people met and recipes/lessons from the live save; the Highway Exit epilogue now has touch-friendly buttons and a third alternative ending — **Take the Watch** (The Long Watch credits) |
 | M12 Living Town | The town feels alive (`Q-189`): Gideon, Clara, Vance and Marge react to the Beacons you have lit, rain, last night's Wailer and the crops you carry; Clara and Vance walk door-to-door to the Greenhouse and Clinic instead of teleporting; afternoon walkers turn to face each other and chat (six pair conversations) when they pass within earshot; every completed notice-board errand leaves a visible lamp in the world (gate lantern, three streetlamps, Diner doorway lamp, Watchtower lantern); and the Morning Market, Diner Lunch Rush and Evening Rush give each day a rhythm with toasts and temporary warm daylit halos at the west gate / Diner doorway |
+| M14 Combat Feel | Tactical combat and tactile controls (`Q-190`): a stamina-priced **dodge-step** with brief i-frames (`Q`, or double-tap the touch joystick), per-tier sword rhythm with distinct arcs/reach (Rusty wide, Steel sweep 1.15 tiles, Warded crescent 1.3 tiles), **hitstop** and screen punch/flash/impact bursts on clean hits, a **lantern-bash** (`Z`) that knocks back and stuns monsters without killing (1 oil), muted-phone readability (Wailer wail-radius ring + orbiting pre-fire arrow, off-screen threat edge chevrons, curfew/eve bell ripple, clearer telegraphs), haptic buzzes for hits/kills/near-misses/hurt, and a 260 ms touch sword swing buffer |
 | Stage C | Art pass (all slices): variable-cell sprite layout (`cellW`/`cellH` + per-cell `w`/`h`, `generated` flag); open-air ground baked from seamless sprite tiles with 4-bit path/soil/water autotile edges and animated water ripples (`ground_edges.png`, `water_anim.png`); 32x32 foliage trees + stump sprites; 4-direction farmer and townsfolk walk cycles + 4-frame monster loops (`farmer_walk.png`, `npc_walk.png`, `monster_anim.png`); interior/exterior building tiles + facade windows and 29 furniture/station/landmark prop sprites (`interiors.png`); distinct Moon-Bloom vs wildflower sprites and fence/log/bin sprites; visual-only, with per-tile procedural fallbacks |
 | Q-166 | Overworld tool verbs & scenery persistence: the axe fells scenery trees to stumps (wood/sap debris) and the pickaxe breaks scenery rocks (stone/coal debris); the fog-bound Crash Site Fallen Tree and closed firebreak refuse the axe until Beacon #3; chopped/damaged scenery persists in save format v8 (`locations.Overworld.scenery`, explicit v5→v6→v7→v8 migrations) |
 | M9 | The Hollow Wakes: Vance's diegetic road map & discovery (Tab / touch MAP) + signposts; a gameplay verb for each of the seven new interiors (Greenhouse beds, Old Mill recipes, Colony House hearth, Clinic cot, Church ledger, cabin cache & outpost bunk); Wick-Reed & Ember-Beet crops; lit-field growth bonus; Days 2–5 beacon leads; threat telegraphs, low-stamina warning, mine tiers & pacing invariants; townsfolk stops, commute walks and the 17:30 eve bell; save format v7 (`state.stations`) with a v6→v7 migration |

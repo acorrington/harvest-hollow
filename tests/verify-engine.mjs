@@ -148,6 +148,11 @@ const { GameView } = viewModule;
 // until the integration check below installs it.
 const mainModule = await import('../games/harvest-hollow/main.js');
 const viewPolicyModule = await import('../games/harvest-hollow/render/viewPolicy.js');
+// M14 (Q-190): the forge ladder's sword factory, a live monster archetype for the shell combat
+// checks, and the pure combat-feel constants the check reads.
+const { createSword } = await import('../js/tools/swordTiers.js');
+const { BlightCrawler } = await import('../js/characters/BlightCrawler.js');
+const combatFeelModule = await import('../js/combat/combatFeel.js');
 // Milestone 2: the day-end minute the shell's `time` system rolls the day over at (the 2:00 AM
 // pass-out, 1560 absolute minutes). The rollover check below collapses the clock onto it rather
 // than the demo's old 20:00 end-of-day.
@@ -3528,6 +3533,153 @@ check('M12 Living Town: ritual toasts fire on their windows, door-to-door walks 
     assert.equal(game.state.wailerLastNight, false, 'KeyR clears wailerLastNight');
     assert.equal(game.state.townRitualKey, null, 'KeyR clears the ritual latch');
     assert.equal(game.state.townChatKey, null, 'KeyR clears the chat latch');
+  } finally {
+    doc.getElementById = savedGetElementById;
+    doc.documentElement = savedDocumentElement;
+  }
+});
+
+check('M14 Combat Feel: dodge-step costs stamina and moves, lantern bash repels without damage, sword hits trigger hitstop/haptic/swing FX and the bell ripples', () => {
+  const canvas = makeCanvas({ parentWidth: 2560, parentHeight: 1440 });
+  const savedGetElementById = doc.getElementById;
+  const savedDocumentElement = doc.documentElement;
+  doc.getElementById = (id) => (id === 'game' ? canvas : null);
+  doc.documentElement = { setAttribute() {}, dataset: {} };
+  try {
+    const game = mainModule.startGame({ canvas });
+    const engine = game.engine;
+    const { session } = game;
+    const player = game.player;
+    engine.stop();
+    own(engine);
+    engine.start();
+    keys.down('Enter');
+    keys.up('Enter');
+    drive(engine, 2);
+    // Work on the open farm field, facing right down a clear row.
+    session.dispatch({ type: 'WARP_LOCATION', key: 'Farm', x: 62, y: 40, facing: mainModule.FACING.RIGHT });
+    drive(engine, 2);
+    const loc = session.activeLocation;
+    assert.equal(session.activeLocationKey, 'Farm');
+    // ---- Dodge-step ----
+    player.stamina = 100;
+    player.exhausted = false;
+    player.usingTool = false;
+    player.toolSwing = null;
+    const startX = player.position.x;
+    assert.equal(game.tryDodge(), true, 'dodge starts');
+    assert.equal(player.stamina, 100 - combatFeelModule.DODGE.staminaCost, 'dodge costs 12 stamina');
+    assert.ok(game.state.dodgeMs > 0, 'dodge burst is active');
+    assert.equal(player.temporarilyInvincible, true, 'dodge grants the short i-frame window');
+    drive(engine, 16); // 266 ms > 180 ms dodge
+    assert.ok(player.position.x > startX + 60, `dodge moved right (${player.position.x - startX}px)`);
+    assert.equal(game.state.dodgeMs, 0, 'dodge burst ends');
+    assert.equal(game.tryDodge(), false, 'cooldown refuses an immediate second dodge');
+    assert.equal(game.state.lastHaptic, 'dodge');
+    // ---- Lantern bash: knockback + stun, NO damage ----
+    const lantern = session.state.night.lantern;
+    lantern.isOn = true;
+    lantern.fuel = 50;
+    player.facingDirection = mainModule.FACING.RIGHT;
+    player.position.x = 62 * 64;
+    player.position.y = 40 * 64;
+    player._refreshCache();
+    const bashTarget = new BlightCrawler();
+    bashTarget.setTilePosition(63, 40);
+    bashTarget.health = 20;
+    bashTarget.invincibleCountdown = 0;
+    loc.addCharacter(bashTarget);
+    bashTarget._refreshCache();
+    const bashStartX = bashTarget.position.x;
+    assert.equal(game.tryLanternBash(), true, 'lantern bash fires');
+    assert.equal(bashTarget.health, 20, 'lantern bash deals NO HP damage');
+    assert.ok(bashTarget.stunTime >= combatFeelModule.LANTERN_BASH.stunMs, 'bash stuns the target');
+    // M14 review fix: knockback is a shell-driven slide (not a stun-gated trajectory impulse),
+    // queued independently of the target's frozen AI movement.
+    assert.equal(bashTarget.xVelocity, 0, 'no stun-gated velocity impulse left behind');
+    assert.equal(bashTarget.yVelocity, 0);
+    assert.equal(game.state.bashSlides.length, 1, 'a bash slide is queued');
+    assert.equal(lantern.fuel, 49, 'bash spends 1 lantern oil');
+    assert.equal(game.state.lastHaptic, 'repelled');
+    assert.ok(game.state.lanternBashFx != null, 'bash shockwave FX armed');
+    assert.equal(game.state.hitstopMs, combatFeelModule.LANTERN_BASH.hitstopMs, 'bash hitstop');
+    assert.equal(engine.paused, true, 'hitstop pauses the engine under its own reason');
+    // Paused/hitstop guards: neither dodge nor bash can spend stamina/oil behind a hold.
+    assert.equal(game.tryDodge(), false, 'dodge refuses while hitstop pauses the engine');
+    assert.equal(game.tryLanternBash(), false, 'bash refuses while hitstop pauses the engine');
+    // Release the synthetic hitstop hold and drive the slide out: the stunned monster must
+    // visibly displace (~119 px = 1.85 tiles) while its HP stays 20 and no launch is deferred.
+    engine.resume('hitstop');
+    drive(engine, 14); // 233 ms > 180 ms slideMs
+    assert.ok(bashTarget.position.x > bashStartX + 80, `bash slide moved the target (${bashTarget.position.x - bashStartX}px)`);
+    assert.equal(bashTarget.health, 20, 'still no damage after the slide');
+    assert.ok(bashTarget.stunTime > 0, 'target is still stunned after the slide');
+    assert.equal(game.state.bashSlides.length, 0, 'slide finishes cleanly');
+    // Reset through the title (clears hitstop + combat-feel transients), then resume live play.
+    game.showTitle();
+    assert.equal(game.state.lanternBashFx, null, 'title return clears combat-feel FX');
+    assert.equal(game.state.hitstopMs, 0, 'title return clears hitstop');
+    game.startPlaying();
+    drive(engine, 1);
+    // A modal pause blocks both combat-feel actions (M14 review blocker 4).
+    engine.pause('menu');
+    assert.equal(game.tryDodge(), false, 'dodge refuses while a modal pauses the engine');
+    assert.equal(game.tryLanternBash(), false, 'bash refuses while a modal pauses the engine');
+    engine.resume('menu');
+    drive(engine, 1);
+    loc.removeCharacter(bashTarget);
+    // ---- Sword kill: steel rhythm, hitstop, flash, swing arc FX, haptic ----
+    const sword = createSword('steel');
+    player.items.items[0] = sword;
+    player.currentToolIndex = 0;
+    player.currentTool = sword;
+    player.usingTool = false;
+    player.toolSwing = null;
+    player.canMove = true;
+    player.facingDirection = mainModule.FACING.RIGHT;
+    player.position.x = 62 * 64;
+    player.position.y = 40 * 64;
+    player._refreshCache();
+    const swordTarget = new BlightCrawler();
+    swordTarget.setTilePosition(63, 40);
+    swordTarget.health = 8; // one Steel hit (18) kills
+    swordTarget.invincibleCountdown = 0;
+    loc.addCharacter(swordTarget);
+    swordTarget._refreshCache();
+    keys.down('Space');
+    drive(engine, 1);
+    keys.up('Space');
+    assert.equal(swordTarget.health <= 0, true, 'steel sword kills the 8 HP crawler');
+    assert.equal(game.state.lastHaptic, 'kill');
+    assert.equal(game.state.hitstopMs, combatFeelModule.HITSTOP_MS.kill, 'kill hitstop');
+    assert.equal(engine.paused, true, 'sword kill paused the engine for hitstop');
+    assert.ok(game.state.hitFlash > 0.5, 'screen punch flash armed');
+    assert.ok(game.state.swingFx != null, 'sword swing arc FX armed');
+    assert.equal(game.state.swingFx.rhythmId, 'steel');
+    assert.equal(game.state.swingFx.arc, 'sweep');
+    assert.equal(game.state.swingFx.reach, 1.15);
+    assert.equal(game.state.swingFx.totalMs, combatFeelModule.WEAPON_RHYTHMS.steel.swingMs);
+    assert.ok(game.camera.shake >= 1.5, `kill screen shake, got ${game.camera.shake}`);
+    // Title return resets every combat-feel transient and releases the hitstop pause.
+    game.showTitle();
+    assert.equal(game.state.swingFx, null);
+    assert.equal(game.state.hitFlash, 0);
+    assert.equal(game.state.hitstopMs, 0);
+    assert.equal(game.state.lastHaptic, null);
+    game.startPlaying();
+    drive(engine, 1);
+    // ---- Bell ripple on the 18:00 curfew crossing ----
+    game.state.phase = 'amber';
+    game.state.audioPrevMinute = 1079.8;
+    game.world.clock = 1080.05;
+    drive(engine, 1);
+    assert.ok(game.state.bellRippleMs > 900 && game.state.bellRippleMs <= combatFeelModule.BELL_RIPPLE_MS,
+      `curfew bell ripple armed, got ${game.state.bellRippleMs}`);
+    assert.equal(game.state.bellRippleTotalMs, combatFeelModule.BELL_RIPPLE_MS);
+    // The combat-feel UI layer is registered and draws designed overlays without throwing.
+    const feelLayer = engine.drawLayers?.find?.((l) => l.id === 'combat-feel');
+    assert.ok(feelLayer != null, 'combat-feel draw layer registered');
+    assert.equal(feelLayer.target, 'ui');
   } finally {
     doc.getElementById = savedGetElementById;
     doc.documentElement = savedDocumentElement;

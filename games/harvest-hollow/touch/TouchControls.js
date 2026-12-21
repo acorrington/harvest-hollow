@@ -48,6 +48,18 @@ import { armOpeningClickGuard } from './clickGuard.js';
 /** The joystick's normalization radius in CSS px — dx/dy are divided by this before moveStick. */
 export const TOUCH_STICK_RADIUS = 56;
 
+/**
+ * Pointer capture can throw `NotFoundError` when the pointer is already gone (fast synthetic
+ * taps, a cancelled touch); capture is an optimisation, so a failure must never break the input.
+ */
+function capturePointer(element, pointerId) {
+  try {
+    element?.setPointerCapture?.(pointerId);
+  } catch {
+    // no active pointer with that id — the overlay still tracks it by pointerId
+  }
+}
+
 /** How long the lantern button must be held before the oil quick-use fires (ms). */
 export const TOUCH_LANTERN_HOLD_MS = 450;
 
@@ -192,6 +204,12 @@ export function createTouchControls({ touchInput, actions = {}, readHotbar, read
 
   /** The pointer that owns the joystick, if any — one thumb, ever (consult Q1). */
   let stickPointerId = null;
+  // M14 (Q-190): double-tap on the joystick zone (two short, motionless taps inside 340 ms)
+  // calls `actions.dodge?.()` — the touch gesture for the dodge-step.
+  let zoneTapStart = 0;
+  let zoneTapMoved = false;
+  let lastZoneTapAt = 0;
+  const nowMs = (event) => (typeof event?.timeStamp === 'number' && event.timeStamp > 0 ? event.timeStamp : Date.now());
 
   /** Top-right row: Pause / Save / Craft / Mute. */
   const topRow = document.createElement('div');
@@ -267,7 +285,7 @@ export function createTouchControls({ touchInput, actions = {}, readHotbar, read
   lanternButton.addEventListener('pointerdown', (event) => {
     event.preventDefault();
     event.stopPropagation();
-    lanternButton.setPointerCapture?.(event.pointerId);
+    capturePointer(lanternButton, event.pointerId);
     lanternHoldFired = false;
     lanternButton.classList.add('hh-tc-pressed');
     clearLanternHold();
@@ -326,7 +344,7 @@ export function createTouchControls({ touchInput, actions = {}, readHotbar, read
     if (primaryPointerId !== null) return; // one thumb per button; a stray second finger is ignored
     const action = currentAction();
     primaryPointerId = event.pointerId;
-    primaryButton.setPointerCapture?.(event.pointerId);
+    capturePointer(primaryButton, event.pointerId);
     primaryButton.classList.add('hh-tc-pressed');
     if (action.kind === 'interact') {
       primarySpaceHeld = false;
@@ -376,7 +394,9 @@ export function createTouchControls({ touchInput, actions = {}, readHotbar, read
     event.preventDefault();
     if (stickPointerId !== null) return; // the stick owns one thumb; extras fall to the buttons
     stickPointerId = event.pointerId;
-    zone.setPointerCapture?.(event.pointerId);
+    zoneTapStart = nowMs(event);
+    zoneTapMoved = false;
+    capturePointer(zone, event.pointerId);
     stickBase.classList.add('hh-tc-floating', 'hh-tc-active');
     stickBase.style.left = `${event.clientX}px`;
     stickBase.style.top = `${event.clientY}px`;
@@ -392,6 +412,7 @@ export function createTouchControls({ touchInput, actions = {}, readHotbar, read
     const baseY = rect.top + rect.height / 2;
     const dx = (event.clientX - baseX) / TOUCH_STICK_RADIUS;
     const dy = (event.clientY - baseY) / TOUCH_STICK_RADIUS;
+    if (Math.hypot(dx, dy) > 0.15) zoneTapMoved = true;
     touchInput.moveStick(event.pointerId, dx, dy);
     // The knob tracks the raw thumb offset, clamped to the base's edge for honest feedback.
     const px = dx * TOUCH_STICK_RADIUS;
@@ -406,6 +427,26 @@ export function createTouchControls({ touchInput, actions = {}, readHotbar, read
     touchInput.endStick(event.pointerId);
     stickPointerId = null;
     dockStick();
+    // M14 (Q-190): a short motionless tap can be the first half of a double-tap dodge.
+    if (event == null || event.type === 'pointerup' || event.type === 'lostpointercapture') {
+      const at = nowMs(event);
+      const shortTap = !zoneTapMoved && at - zoneTapStart >= 0 && at - zoneTapStart <= 260;
+      if (shortTap) {
+        if (lastZoneTapAt > 0 && at - lastZoneTapAt <= 340) {
+          lastZoneTapAt = 0;
+          actions.dodge?.();
+        } else {
+          lastZoneTapAt = at;
+        }
+      } else {
+        lastZoneTapAt = 0;
+      }
+    } else {
+      // pointercancel: never let a cancelled tap pair with the next one into a surprise dodge.
+      zoneTapStart = 0;
+      zoneTapMoved = false;
+      lastZoneTapAt = 0;
+    }
   }
   zone.addEventListener('pointerup', stickEnd);
   zone.addEventListener('pointercancel', stickEnd);
@@ -604,6 +645,10 @@ export function createTouchControls({ touchInput, actions = {}, readHotbar, read
     touchInput.clearAll();
     stickPointerId = null;
     dockStick();
+    // M14 (Q-190): a tap captured before an overlay/cancel must not pair with a later tap.
+    zoneTapStart = 0;
+    zoneTapMoved = false;
+    lastZoneTapAt = 0;
     primaryPointerId = null;
     primarySpaceHeld = false;
     primaryButton.classList.remove('hh-tc-pressed');

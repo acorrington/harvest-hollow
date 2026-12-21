@@ -117,6 +117,14 @@ import { curfewBellEdge, syncBellLatch, cricketAmbient, soundtrackAt } from '../
 // archetypes the nightfall seam spawns, and the weapon-type table the sword wrapper replicates.
 import { tickMonsters } from '../../js/monsters/monsterAI.js';
 import { resolveMonsterSwing } from '../../js/combat/combatResolver.js';
+// M14 (Combat Feel, Q-190): the pure combat-feel rules (dodge, weapon rhythm, swing feedback,
+// lantern bash, threat-edge / bell-ripple math, touch swing buffer, haptics) and the UI draw layer.
+import {
+  DODGE, dodgePlan, dodgeInvincibilityState, weaponRhythmFor, swingFeedbackFor,
+  LANTERN_BASH, lanternBashTargets, BELL_RIPPLE_MS, TOUCH_SWING_BUFFER_MS,
+  swingBufferAfterPress, swingBufferStep, hapticPattern,
+} from '../../js/combat/combatFeel.js';
+import { createCombatFeelLayer } from './render/CombatFeelLayer.js';
 // Milestone 4 (Chunk 5): the Cozy Fail State resolver — one headless `resolveCozyFail` both fail
 // triggers route through (0 HP and the 2:00 AM pass-out). It applies the penalty and the rescue
 // heal; the wake (porch warp, 50/100 stamina) is the shell's `beginSleep`, fed `wakeStamina`.
@@ -850,6 +858,8 @@ export function registerGame(engine, options = {}) {
       state.wailerLastNight = false;
       state.townRitualKey = null;
       state.townChatKey = null;
+      // M14 (Q-190): combat-feel transients (hitstop, flash, swing/bash arcs, dodge, buffer) reset.
+      resetCombatFeel();
       // M11 review fix: the runtime-only Long Watch marker never survives a load.
       if (session.state.progression != null) delete session.state.progression.ending;
       // Milestone 5: the zone topology rebuilds IN PLACE off the RESTORED beacon bag — the
@@ -904,6 +914,15 @@ export function registerGame(engine, options = {}) {
       event.type === 'MINE_LEVEL_GENERATED'
     ) {
       state.refusedToastKey = null; // Milestone 2: a successful warp re-arms the curfew toast
+      // M14 (Q-190): a warp ends any live dodge burst / swing FX / bash slide so the landing tile
+      // owns the farmer and monsters (dodging onto a step-on warp tile cannot slide off the arrival).
+      state.dodgeMs = 0;
+      state.dodgeTotalMs = 0;
+      state.dodgeVx = 0;
+      state.dodgeVy = 0;
+      state.swingFx = null;
+      state.lanternBashFx = null;
+      state.bashSlides = [];
       // A direction held through the warp is dropped until released (see `warpSwallow` above): the
       // farmer stops on the landing tile instead of walking straight back onto the door tile.
       if (event.type === 'WARPED') swallowHeldDirections();
@@ -1026,7 +1045,29 @@ export function registerGame(engine, options = {}) {
     wailerLastNight: false,
     townRitualKey: null,
     townChatKey: null,
+    // M14 (Q-190): combat-feel runtime state — never serialized. Hitstop / flash / swing and bash
+    // draw timers, the dodge burst (ms left, total, velocity px/s, cooldown), bash cooldown, the
+    // touch sword swing buffer (ms remaining), the bell ripple timer, the last-health latch that
+    // detects contact damage for hurt haptics, and the last haptic kind (QA read).
+    hitstopMs: 0,
+    hitFlash: 0,
+    swingFx: null,
+    lanternBashFx: null,
+    bashSlides: [],
+    dodgeMs: 0,
+    dodgeTotalMs: 0,
+    dodgeVx: 0,
+    dodgeVy: 0,
+    dodgeCooldownMs: 0,
+    lanternBashCooldownMs: 0,
+    touchSwingBufferMs: 0,
+    bellRippleMs: 0,
+    bellRippleTotalMs: BELL_RIPPLE_MS,
+    lastHealth: Number.isFinite(player.health) ? player.health : 0,
+    lastHaptic: null,
   };
+  /** @type {ReturnType<typeof setTimeout>|null} the real-time hitstop resume timer */
+  let hitstopTimer = null;
 
   // M12: seed the morning anchors once (was above, before `state` existed); the `time` system
   // re-parks every tick and the dawn/reset paths re-park explicitly.
@@ -1078,6 +1119,238 @@ export function registerGame(engine, options = {}) {
   const audio = createAudioManager({
     onUnknownCue: (name) => toast(`Audio: unknown cue '${name}'.`),
   });
+
+  // -------------------------------------------------------------------------
+  // M14 (Q-190): combat-feel shell helpers — haptics, hitstop, bell ripple, dodge-step and the
+  // lantern-bash. All decisions come from `js/combat/combatFeel.js`; these helpers apply them to
+  // the live farmer/session and drive the shell's transient feedback fields.
+  // -------------------------------------------------------------------------
+
+  /**
+   * Buzzes the device for a haptic event (hit / kill / nearMiss / hurt ...). Honours reduced
+   * motion; `state.lastHaptic` records the kind even where the device has no vibrator (QA).
+   * @param {string} kind a key of HAPTIC_PATTERNS
+   * @returns {boolean} true when navigator.vibrate actually fired
+   */
+  function haptic(kind) {
+    const pattern = hapticPattern(kind);
+    if (pattern == null) return false;
+    state.lastHaptic = kind;
+    if (reducedMotion()) return false;
+    try {
+      const nav = typeof navigator !== 'undefined' ? navigator : globalThis.navigator;
+      if (nav != null && typeof nav.vibrate === 'function') {
+        nav.vibrate(Array.from(pattern));
+        return true;
+      }
+    } catch {
+      // Vibration can be refused by permissions/policy — feedback is optional, never an error.
+    }
+    return false;
+  }
+
+  /** Starts the curfew / eve bell's visible ripple (muted-phone readability, Q-190). */
+  function ringBellRipple() {
+    state.bellRippleMs = BELL_RIPPLE_MS;
+    state.bellRippleTotalMs = BELL_RIPPLE_MS;
+  }
+
+  /**
+   * Freezes the simulation briefly on a solid hit (hitstop). Uses a real-time timer so the engine
+   * can sit paused under the 'hitstop' reason without a system having to tick. Reduced motion skips
+   * it; a second call extends the current freeze.
+   * @param {number} ms milliseconds; 0/negative is a no-op
+   */
+  function triggerHitstop(ms) {
+    if (!(ms > 0) || reducedMotion()) return;
+    state.hitstopMs = Math.max(state.hitstopMs, ms);
+    engine.pause('hitstop');
+    if (hitstopTimer != null) clearTimeout(hitstopTimer);
+    hitstopTimer = setTimeout(() => {
+      hitstopTimer = null;
+      state.hitstopMs = 0;
+      engine.resume('hitstop');
+      // M14 review fix: if a modal opened during the hitstop, its pause() happened while the
+      // engine was already paused (no pause event re-emitted, and our pause handler exempts the
+      // hitstop reason) — re-apply the touch-strip disable once the hitstop releases under it.
+      if (engine.paused) touchControls?.setEnabled(false);
+    }, state.hitstopMs);
+    hitstopTimer?.unref?.();
+  }
+
+  /** Clears every runtime combat-feel field (title, load, KeyR, dawn) and releases any hitstop. */
+  function resetCombatFeel() {
+    state.hitstopMs = 0;
+    state.hitFlash = 0;
+    state.swingFx = null;
+    state.lanternBashFx = null;
+    state.bashSlides = [];
+    state.dodgeMs = 0;
+    state.dodgeTotalMs = 0;
+    state.dodgeVx = 0;
+    state.dodgeVy = 0;
+    state.dodgeCooldownMs = 0;
+    state.lanternBashCooldownMs = 0;
+    state.touchSwingBufferMs = 0;
+    state.bellRippleMs = 0;
+    state.bellRippleTotalMs = BELL_RIPPLE_MS;
+    state.lastHealth = Number.isFinite(player.health) ? player.health : 0;
+    state.lastHaptic = null;
+    if (player != null) {
+      player.temporarilyInvincible = false;
+      player.temporaryInvincibilityTimer = 0;
+    }
+    if (hitstopTimer != null) {
+      clearTimeout(hitstopTimer);
+      hitstopTimer = null;
+    }
+    if (typeof engine.resume === 'function') engine.resume('hitstop');
+  }
+
+  /**
+   * M14 (Q-190): a short dodge-step in the held direction (or facing when no direction is held),
+   * costing 12 stamina with a 420 ms cooldown and a 200 ms invulnerability window. Refusals are
+   * silent except for the two stamina cases, which toast once.
+   * @returns {boolean} true when the dodge burst started
+   */
+  function tryDodge() {
+    if (state.screen !== 'playing' || state.sleeping || state.fadeTarget !== 0 || state.epilogueOpen) return false;
+    if (engine.paused || state.hitstopMs > 0 || state.dodgeMs > 0) return false;
+    if (player.isDowned) return false;
+    const plan = dodgePlan({
+      up: mergedInput.isKeyDown('Up') || mergedInput.isKeyDown('ArrowUp'),
+      down: mergedInput.isKeyDown('Down') || mergedInput.isKeyDown('ArrowDown'),
+      left: mergedInput.isKeyDown('Left') || mergedInput.isKeyDown('ArrowLeft'),
+      right: mergedInput.isKeyDown('Right') || mergedInput.isKeyDown('ArrowRight'),
+      facingDirection: player.facingDirection,
+      stamina: player.stamina,
+      exhausted: player.exhausted === true,
+      usingTool: player.usingTool === true || player.toolSwing != null,
+      cooldownMs: state.dodgeCooldownMs,
+      tileSize: (session.activeLocation ?? world).tileSize ?? SIM_TILE,
+    });
+    if (!plan.ok) {
+      if (plan.reason === 'exhausted') toast('You are too exhausted to dodge.');
+      else if (plan.reason === 'tired') toast('Too winded to dodge.');
+      return false;
+    }
+    player.stamina = Math.max(0, player.stamina - plan.staminaCost);
+    state.dodgeMs = plan.durationMs;
+    state.dodgeTotalMs = plan.durationMs;
+    state.dodgeVx = plan.vx;
+    state.dodgeVy = plan.vy;
+    state.dodgeCooldownMs = plan.cooldownMs;
+    player.facingDirection = plan.facingDirection;
+    // Brief i-frames reuse the farmer's own invincibility latch. M14 review fix: never shorten a
+    // longer running window (e.g. the 1,200 ms post-hit i-frames) — only set/extend when the
+    // remaining window is below the dodge's 200 ms.
+    const inv = dodgeInvincibilityState({
+      temporarilyInvincible: player.temporarilyInvincible === true,
+      timerMs: player.temporaryInvincibilityTimer,
+      durationMs: player.currentTemporaryInvincibilityDuration,
+      invulnerableMs: plan.invulnerableMs,
+    });
+    player.temporarilyInvincible = inv.temporarilyInvincible;
+    player.temporaryInvincibilityTimer = inv.timerMs;
+    player.currentTemporaryInvincibilityDuration = inv.durationMs;
+    const feet = camera.worldToLogical(player.feetPoint().x, player.feetPoint().y);
+    particles.burst(feet.x, feet.y, '#d8d0bc', 5, 24);
+    haptic('dodge');
+    return true;
+  }
+
+  /**
+   * M14 (Q-190): the lantern-bash — a front-arc repel that knocks monsters back and stuns them
+   * for 900 ms WITHOUT dealing any HP damage. Costs 1 lantern oil, 650 ms cooldown; requires the
+   * lantern to be lit. A Wailer caught mid-wind-up loses that wail.
+   * @returns {boolean} true when the bash fired
+   */
+  function tryLanternBash() {
+    if (state.screen !== 'playing' || state.sleeping || state.fadeTarget !== 0 || state.epilogueOpen) return false;
+    if (engine.paused || state.hitstopMs > 0 || player.isDowned) return false;
+    if (state.lanternBashCooldownMs > 0) return false;
+    const night = session.state.night;
+    const lantern = night?.lantern ?? null;
+    if (lantern == null || lantern.isOn !== true) {
+      toast('Light the lantern first (F, or the LAMP button).');
+      return false;
+    }
+    const fuel = Number(lantern.fuel) || 0;
+    if (fuel < LANTERN_BASH.fuelCost) {
+      toast('The lantern is out of oil.');
+      state.lanternBashCooldownMs = 300;
+      return false;
+    }
+    const loc = session.activeLocation ?? world;
+    const tileSize = loc.tileSize ?? SIM_TILE;
+    const monsters = (loc.characters ?? []).filter((c) => c != null && c.isMonster === true
+      && c.health > 0 && c !== state.railWatcher);
+    const targets = lanternBashTargets({
+      player,
+      monsters,
+      facingDirection: player.facingDirection,
+      tileSize,
+    });
+    lantern.fuel = Math.max(0, fuel - LANTERN_BASH.fuelCost);
+    state.lanternBashCooldownMs = LANTERN_BASH.cooldownMs;
+    state.lanternBashFx = { ms: 260, totalMs: 260, dir: player.facingDirection, hitCount: targets.length };
+    const pc = player.center();
+    const facing = player.facingDirection === 0 ? { x: 0, y: -1 }
+      : player.facingDirection === 1 ? { x: 1, y: 0 }
+        : player.facingDirection === 2 ? { x: 0, y: 1 } : { x: -1, y: 0 };
+    for (const target of targets) {
+      const m = target.monster;
+      const cx = m.position.x + tileSize / 2;
+      const cy = m.position.y + tileSize / 2;
+      // Away-from-player trajectory: x = monster - player, y = player - monster (the source
+      // trajectory convention in utility.js getAwayFromPlayerTrajectory; y is subtracted in
+      // Monster.update). Zero-length falls back to the farmer's facing direction.
+      let tx = cx - pc.x;
+      let ty = pc.y - cy;
+      if (Math.abs(tx) < 1e-6 && Math.abs(ty) < 1e-6) { tx = facing.x; ty = -facing.y; }
+      const len = Math.hypot(tx, ty) || 1;
+      const mult = Number.isFinite(m.knockbackMultiplier) ? m.knockbackMultiplier : 1;
+      const strength = LANTERN_BASH.knockback * Math.max(0.25, mult);
+      // M14 review fix: knockback is a shell-driven slide, not a stun-gated trajectory impulse.
+      // A stunned monster's movePosition is gated by stunTime (Monster.js L1013-1016), so setting
+      // velocity + stun froze the target in place and dropped the impulse when the stun ended.
+      // Convert the px/frame@60 vector to direct sim-px/sec displacement (x = trajX, y = -trajY
+      // because the trajectory convention subtracts y) and slide it while the AI is stunned.
+      const trajX = (tx / len) * strength;
+      const trajY = (ty / len) * strength;
+      m.xVelocity = 0;
+      m.yVelocity = 0;
+      state.bashSlides.push({
+        monster: m,
+        vx: trajX * 60,
+        vy: -trajY * 60,
+        msLeft: LANTERN_BASH.slideMs,
+        totalMs: LANTERN_BASH.slideMs,
+      });
+      m.stunTime = Math.max(m.stunTime ?? 0, LANTERN_BASH.stunMs);
+      if (m.archetype === 'wailer') {
+        m.wailing = false;
+        m.wailPulse = 0;
+        if (m.ai != null) {
+          m.ai.wailing = false;
+          m.ai.wailMs = 0;
+          if (typeof m.screamCooldownMs === 'number') m.ai.screamTimerMs = m.screamCooldownMs;
+        }
+      }
+      const logical = camera.worldToLogical(cx, cy);
+      particles.burst(logical.x, logical.y, '#ffd98a', 8, 42);
+      particles.burst(logical.x, logical.y, '#fff1cf', 4, 28);
+    }
+    if (targets.length > 0) {
+      haptic('repelled');
+      camera.shake = Math.max(camera.shake, LANTERN_BASH.shake);
+      state.hitFlash = Math.max(state.hitFlash, 0.2);
+      triggerHitstop(LANTERN_BASH.hitstopMs);
+    } else {
+      haptic('miss');
+    }
+    return true;
+  }
 
   // Phase 11.5: the debris pickup toast — the shell's stand-in for the source's coin-sound-and-message
   // feedback on a collected chunk (Debris.cs L783-794, unported). `Debris.updateChunks` calls the
@@ -1264,6 +1537,8 @@ export function registerGame(engine, options = {}) {
     state.wailerLastNight = false;
     state.townRitualKey = null;
     state.townChatKey = null;
+    // M14 (Q-190): combat-feel transients clear and any hitstop hold releases on the title return.
+    resetCombatFeel();
     // Milestone 6: the DOM pause menu closes like the rest — its `close()` is the
     // idempotent no-op if it was never up — and the touch strip hides with the card:
     // it owns the play screen, and the title owns this one.
@@ -1962,6 +2237,8 @@ export function registerGame(engine, options = {}) {
       interact: () => interact(),
       lanternToggle: () => lanternToggle(),
       lanternOil: () => lanternOil(),
+      // M14 (Q-190): double-tap the joystick zone to dodge-step (costs stamina).
+      dodge: () => tryDodge(),
       pause: () => pauseOverlay?.open(),
       save: () => openSaveLoad(),
       craft: () => craftTorch(),
@@ -2160,7 +2437,10 @@ export function registerGame(engine, options = {}) {
   // `pointer-events: none` on every control, so nothing keeps walking — or tapping —
   // behind a card. Blur and visibilitychange self-wire inside the overlay; the engine
   // pause is the one seam the shell wires.
-  engine.on('pause', () => {
+  engine.on('pause', (event) => {
+    // M14 (Q-190): a hitstop is a 42-78 ms simulation freeze inside a live swing, not a modal —
+    // keep the touch strip live so its held stick is never cleared mid-fight (and never dims).
+    if (event?.reason === 'hitstop') return;
     touchControls?.setEnabled(false);
   });
 
@@ -2297,36 +2577,58 @@ export function registerGame(engine, options = {}) {
         weapon.doFunction(location, x, y, power, who); // L674-676: `base.DoFunction`
       }
       weapon.lastUser = who; // L677
-      const wielderBox = who.getBoundingBox();
-      const { area: areaOfEffect } = weapon.getAreaOfEffect(
-        x,
-        y,
-        facingDirection,
-        wielderBox,
-        who.currentAnimationIndex, // inert at -1, so the base path only
-        who.currentLocation?.tileSize ?? 64, // the resolver's SOURCE_TILE_SIZE fallback
-      );
-      weapon.mostRecentArea = areaOfEffect; // L687 — `hitWithWeapon` reads it
-      // The sweep: the resolver's, with the warded flag and the hit collector. The drops shed
-      // through the location's `spawnObjectDebris` (every registered location carries it).
-      const report = resolveMonsterSwing(location, weapon, who, { x, y, facingDirection });
+      // M14 (Q-190): the tier's rhythm drives the reach (resolver reachScale) and the drawn arc.
+      const rhythm = weaponRhythmFor(weapon);
+      // The sweep: the resolver's, with the warded flag, the hit collector and the rhythm's reach.
+      // The drops shed through the location's `spawnObjectDebris` (every registered location has it).
+      const report = resolveMonsterSwing(location, weapon, who, { x, y, facingDirection, reachScale: rhythm.reach });
+      weapon.mostRecentArea = report.area; // L687 — `hitWithWeapon` reads it
       // Milestone 6 (Gate-1 Q2): the slash sounds on EVERY swing — hit or miss — so the cue rides
       // the resolver call itself; the swords publish no `toolActionResult`, so the work system's
       // impact dispatch never sees them and this is the one slash point.
       audio.cue('slash');
-      // Shell feedback — particles, shake, and the two lines the player needs. Nothing here
-      // changes a monster's state; the report is the read-only answer the sweep already gave.
-      if (report.killed.length > 0) {
-        for (const monster of report.killed) {
+      // M14 (Q-190): the swing's game-feel feedback — hitstop, screen punch, flash, haptic, arc
+      // and per-hit impact bursts. The pure helper turns the resolver report into numbers; the
+      // shell only paints/plays them (no monster state changes here).
+      const feedback = swingFeedbackFor(report, rhythm);
+      state.swingFx = {
+        ms: rhythm.swingMs,
+        totalMs: rhythm.swingMs,
+        dir: facingDirection,
+        rhythmId: rhythm.id,
+        arc: rhythm.arc,
+        span: rhythm.arcSpan,
+        reach: rhythm.reach,
+        color: rhythm.color,
+        kind: feedback.kind,
+      };
+      if (feedback.hitstopMs > 0) triggerHitstop(feedback.hitstopMs);
+      camera.shake = Math.max(camera.shake, feedback.shake);
+      state.hitFlash = Math.max(state.hitFlash, feedback.flash);
+      haptic(feedback.haptic);
+      const burstTileSize = location.tileSize ?? 64;
+      for (const hit of report.hits) {
+        const monster = hit.monster;
+        if (monster == null || monster.position == null) continue;
+        const logical = camera.worldToLogical(
+          monster.position.x + burstTileSize / 2,
+          monster.position.y + burstTileSize / 2,
+        );
+        const color = KILL_BURST_COLORS[monster.archetype] ?? COLORS.rockHi;
+        if (hit.killed) {
           monster.wailing = false;
           monster.wailPulse = 0;
-          const color = KILL_BURST_COLORS[monster.archetype] ?? COLORS.rockHi;
-          particles.burst(monster.position.x + 32, monster.position.y + 32, color, 10, 42);
+          particles.burst(logical.x, logical.y, color, feedback.impactCount, feedback.impactSpeed);
+          particles.burst(logical.x, logical.y, '#fff4d8', 4, 34);
+        } else if ((hit.dealt ?? 0) > 0) {
+          particles.burst(logical.x, logical.y, color, feedback.impactCount, feedback.impactSpeed);
+          particles.burst(logical.x, logical.y, '#fff1cf', 3, 30);
+        } else if (hit.resisted) {
+          particles.burst(logical.x, logical.y, '#d6dde8', 4, 26);
         }
-        camera.shake = Math.max(camera.shake, 0.9);
-        if (report.killed.some((m) => m.archetype === 'hollowed')) {
-          toast('The Hollowed falls — the warded blade was the only key.');
-        }
+      }
+      if (report.killed.some((m) => m.archetype === 'hollowed')) {
+        toast('The Hollowed falls — the warded blade was the only key.');
       }
       // Milestone 5: Beacon #3's guardian gate. The finale chamber is the one floor whose monsters
       // are exactly FINALE_MONSTER_PLAN (the band plan is fixed there and the GreenSlime seam is
@@ -2711,6 +3013,7 @@ export function registerGame(engine, options = {}) {
         const cover = getSafetyState(night?.lightRegistry, key, player.tilePoint.x, player.tilePoint.y, {});
         const shielded = cover.tier === 'hard' || cover.tier === 'absolute';
         if (shielded) {
+          haptic('blocked');
           toast('The Wailer screams — the light holds the sound at bay.');
         } else {
           const hitLands = typeof player.canBeDamaged === 'function' ? player.canBeDamaged() : true;
@@ -2718,6 +3021,10 @@ export function registerGame(engine, options = {}) {
           if (hitLands && (event.staminaDrain ?? 0) > 0) player.drainStamina(event.staminaDrain);
           toast('The Wailer’s scream claws at your ears.');
         }
+      } else if (dist <= radius + 2.5) {
+        // M14 (Q-190): a wail that just misses is still felt — near-miss haptic + screen nudge.
+        haptic('nearMiss');
+        camera.shake = Math.max(camera.shake ?? 0, 0.45);
       }
       // Only placed torches are snuffed (statics, wards and the carried lantern are never touched);
       // the demo's torches are registry-only (Q-149), so removeLight is the whole visual state.
@@ -2969,6 +3276,8 @@ export function registerGame(engine, options = {}) {
         state.wailerLastNight = false;
         state.townRitualKey = null;
         state.townChatKey = null;
+        // M14 (Q-190): combat-feel transients clear on the fresh run.
+        resetCombatFeel();
         // Milestone 5: the Beacons go dark again and the Day-1 story bag rolls back to beat 0 —
         // both IN PLACE, so the bag identities the closures and the serializer hold survive the
         // reset. The fresh `foragedToday` empties with the rest (commands.js's ADVANCE_DAY clears
@@ -3123,8 +3432,20 @@ export function registerGame(engine, options = {}) {
         }
         return true;
       }
+      case 'KeyQ': {
+        // M14 (Q-190): short dodge-step in the held direction (or facing), costing stamina.
+        event.preventDefault?.();
+        tryDodge();
+        return true;
+      }
+      case 'KeyZ': {
+        // M14 (Q-190): lantern-bash — front-arc repel that knocks back + stuns without killing.
+        event.preventDefault?.();
+        tryLanternBash();
+        return true;
+      }
       case 'KeyF': {
-        // Milestone 2: the lantern latch — the named helper (the strip's lantern
+        // Milestone 2: the lantern latch - the named helper (the strip's lantern
         // tap runs the same seam): `F` flips the lantern any time of day, night, the
         // dark Mine, or high noon, and the persisted bag on `session.state.night.lantern`
         // owns the result.
@@ -3233,7 +3554,10 @@ export function registerGame(engine, options = {}) {
         });
         state.audioBellRungToday = bell.bellRungToday;
         state.audioPrevMinute = minute;
-        if (bell.rung) audio.cue('curfewBell');
+        if (bell.rung) {
+          audio.cue('curfewBell');
+          ringBellRipple(); // M14 (Q-190): visible bell ripple for muted phones
+        }
         // M12 (Q-189): the daily town rituals — Morning Market (7:30-8:30), Diner Lunch Rush
         // (12:00-13:00) and Evening Rush (17:00-18:00). The window receipt toasts once when it
         // opens; the temporary ritual lamp rides the night light pass below for the whole window.
@@ -3249,6 +3573,7 @@ export function registerGame(engine, options = {}) {
         // [1050, 1080), arriving indoors exactly as the 18:00 curfew locks the doors.
         if (curfewEveEdge({ prevMinute, minute })) {
           audio.cue('curfewBell');
+          ringBellRipple(); // M14 (Q-190): the 5:30 eve bell gets the same visual ripple
           // M10: a Fog Night gets an early warning at the eve bell so the player can light the field.
           toast(isFogNightNow()
             ? 'The 5:30 bell rings - the town closes up, and fog is gathering. Light your crops before dark.'
@@ -3511,6 +3836,21 @@ export function registerGame(engine, options = {}) {
         // animation frame has no caller left to hand its answer to.
         player.toolActionResult = null;
 
+        // M14 (Q-190): touch swing buffer. A sword tap from the touch primary that lands while a
+        // swing is still busy (usingTool or the toolSwing clock) arms a 260 ms buffer; when the
+        // hand frees up the buffered tap fires the next swing immediately.
+        const heldToolNow = player.items.items[player.currentToolIndex] ?? null;
+        // M14 review nit: only a sword tap arms the swing buffer (and only after the title-card
+        // swallow guard above), so non-sword tools can never populate the buffer.
+        const touchSwingTap = touch && heldToolNow?.toolType === 'MeleeWeapon'
+          && touchInput.wasKeyPressed('Space');
+        const swingBusy = player.usingTool || player.toolSwing != null;
+        state.touchSwingBufferMs = swingBufferAfterPress({
+          bufferMs: state.touchSwingBufferMs,
+          pressedNow: touchSwingTap,
+          busy: swingBusy,
+        });
+
         if (pressed && !player.usingTool && !player.toolSwing) {
           // Harvest first, and it takes the press over completely (L11617-11629): `canGrabSomethingFromHere` →
           // `terrainFeatures[tile].performUseAction(tile)` → `return true`, three branches before the tool is
@@ -3535,8 +3875,7 @@ export function registerGame(engine, options = {}) {
           // `damageMonster` arm, so a swing lands from the resolver and never double-lands. The
           // wrap runs BEFORE `pressUseTool` (the press dispatch reaches `doDamage` synchronously
           // inside it) and is idempotent, so every later press re-checks and moves on.
-          const heldTool = player.items.items[player.currentToolIndex] ?? null;
-          if (heldTool?.toolType === 'MeleeWeapon') wireSwordDriver(heldTool);
+          if (heldToolNow?.toolType === 'MeleeWeapon') wireSwordDriver(heldToolNow);
           if (!farmTookPress) player.pressUseTool(aim);
         } else if (released && player.usingTool && player.canReleaseTool) {
           // L13003's four conditions, `canReleaseTool` included: `Tool.beginUsing` clears it for a refill
@@ -3605,6 +3944,25 @@ export function registerGame(engine, options = {}) {
         // began the animation, so holding the key through the swing changes nothing.
         player.tickToolCharge(dtMs, { held: held && player.usingTool });
         player.tickToolSwing(dtMs);
+
+        // M14 (Q-190): consume the touch swing buffer once the previous swing frees the hand.
+        {
+          const bufferedSwing = swingBufferStep({
+            bufferMs: state.touchSwingBufferMs,
+            busy: player.usingTool || player.toolSwing != null,
+            dtMs,
+          });
+          state.touchSwingBufferMs = bufferedSwing.bufferMs;
+          if (bufferedSwing.fire) {
+            state.touchSwingBufferMs = 0;
+            if (touch && heldToolNow?.toolType === 'MeleeWeapon') {
+              wireSwordDriver(heldToolNow);
+              // A buffered tap is a complete press+release: the sword lands on press, and the
+              // matched release hands movement back (Q-132's one-swing-per-press lifecycle).
+              if (player.pressUseTool(null)) player.endUsingTool();
+            }
+          }
+        }
 
         if (player.toolActionResult) {
           // Milestone 6 (Gate-1 Q2): the tool-impact cues read the swing result's own hit fields —
@@ -3783,6 +4141,93 @@ export function registerGame(engine, options = {}) {
 
   engine.addSystem(
     {
+      id: 'combatFeel',
+      /**
+       * M14 (Q-190): the dodge-step movement + cooldown timers and the contact-damage latch.
+       * Runs after the farmer's own update (order 10) so a dodge burst adds to this frame's
+       * position, and before the work system (order 15) which consumes the hotkeys' dodge/buffer
+       * state.
+       */
+      update(dt) {
+        if (state.sleeping) return;
+        const dtMs = dt * 1000;
+        if (state.dodgeCooldownMs > 0) state.dodgeCooldownMs = Math.max(0, state.dodgeCooldownMs - dtMs);
+        if (state.lanternBashCooldownMs > 0) {
+          state.lanternBashCooldownMs = Math.max(0, state.lanternBashCooldownMs - dtMs);
+        }
+        if (state.dodgeMs > 0) {
+          const loc = session.activeLocation ?? world;
+          if (state.fadeTarget !== 0) {
+            state.dodgeMs = 0;
+          } else {
+            const stepMs = Math.min(state.dodgeMs, dtMs);
+            const mx = state.dodgeVx * (stepMs / 1000);
+            const my = state.dodgeVy * (stepMs / 1000);
+            const box = player.getBoundingBox();
+            const nextBox = { x: box.x + mx, y: box.y + my, width: box.width, height: box.height };
+            const tileSize = loc.tileSize ?? SIM_TILE;
+            const cx = Math.floor((nextBox.x + nextBox.width / 2) / tileSize);
+            const cy = Math.floor((nextBox.y + nextBox.height / 2) / tileSize);
+            const onMap = typeof loc.isTileOnMap === 'function' ? loc.isTileOnMap(cx, cy) : true;
+            if (onMap && !loc.isCollidingPosition(nextBox, player)) {
+              player.position.x += mx;
+              player.position.y += my;
+              player._refreshCache();
+            } else {
+              state.dodgeMs = 0; // a wall or map edge ends the burst early — no phasing
+            }
+            state.dodgeMs = Math.max(0, state.dodgeMs - stepMs);
+          }
+        }
+        // M14 (Q-190): shell-driven lantern-bash slide. Runs even though the target is stunned
+        // (its own AI/movePosition is frozen), respecting map bounds + collisions, so the repel
+        // visibly shoves the monster ~1.85 tiles over 180 ms instead of freezing it in place.
+        if (state.bashSlides.length > 0) {
+          for (const slide of state.bashSlides) {
+            const m = slide.monster;
+            const mLoc = m?.currentLocation ?? session.activeLocation ?? world;
+            if (m == null || !(m.health > 0) || slide.msLeft <= 0) {
+              slide.msLeft = 0;
+              continue;
+            }
+            const stepMs = Math.min(slide.msLeft, dtMs);
+            const mx = slide.vx * (stepMs / 1000);
+            const my = slide.vy * (stepMs / 1000);
+            const box = m.getBoundingBox();
+            const nextBox = { x: box.x + mx, y: box.y + my, width: box.width, height: box.height };
+            const tileSize = mLoc.tileSize ?? SIM_TILE;
+            const cx = Math.floor((nextBox.x + nextBox.width / 2) / tileSize);
+            const cy = Math.floor((nextBox.y + nextBox.height / 2) / tileSize);
+            const onMap = typeof mLoc.isTileOnMap === 'function' ? mLoc.isTileOnMap(cx, cy) : true;
+            if (onMap && !mLoc.isCollidingPosition(nextBox, m)) {
+              m.position.x += mx;
+              m.position.y += my;
+              m._refreshCache?.();
+            } else {
+              slide.msLeft = 0;
+            }
+            slide.msLeft = Math.max(0, slide.msLeft - stepMs);
+          }
+          state.bashSlides = state.bashSlides.filter((slide) => slide.msLeft > 0);
+        }
+        // Hurt haptic + screen punch when contact damage lowers health: monster hits land inside
+        // Player.update's Farmer.checkDamage, so the health read is the common feedback seam.
+        if (Number.isFinite(player.health)) {
+          if (state.lastHealth > 0 && player.health < state.lastHealth) {
+            const lost = state.lastHealth - player.health;
+            haptic('hurt');
+            state.hitFlash = Math.max(state.hitFlash, 0.65);
+            camera.shake = Math.max(camera.shake, Math.min(1.6, 0.9 + lost * 0.02));
+          }
+          state.lastHealth = player.health;
+        }
+      },
+    },
+    14,
+  );
+
+  engine.addSystem(
+    {
       id: 'fx',
       update(dt) {
         // Milestone 7: reduced motion drops the decorative movement (shake + particle spray)
@@ -3791,9 +4236,22 @@ export function registerGame(engine, options = {}) {
         if (reducedMotion()) {
           particles.clear();
           camera.shake = 0;
+          // M14 review nit: hit flash is decorative motion feedback too — honour reduced motion.
+          state.hitFlash = 0;
         }
         particles.update(dt);
         camera.shake = Math.max(0, camera.shake - dt * 22);
+        // M14 (Q-190): transient combat-feel timers decay on the real-time drift clock.
+        if (state.hitFlash > 0) state.hitFlash = Math.max(0, state.hitFlash - dt * 3.4);
+        if (state.swingFx != null) {
+          state.swingFx.ms = Math.max(0, state.swingFx.ms - dt * 1000);
+          if (state.swingFx.ms <= 0) state.swingFx = null;
+        }
+        if (state.lanternBashFx != null) {
+          state.lanternBashFx.ms = Math.max(0, state.lanternBashFx.ms - dt * 1000);
+          if (state.lanternBashFx.ms <= 0) state.lanternBashFx = null;
+        }
+        if (state.bellRippleMs > 0) state.bellRippleMs = Math.max(0, state.bellRippleMs - dt * 1000);
         // Fade keeps running through `freezeControls`, otherwise the sleep wipe would stall at
         // half black while the scheduled day rollover waits for control to return.
         state.fade += (state.fadeTarget - state.fade) * smoothing(9, dt);
@@ -5064,6 +5522,8 @@ export function registerGame(engine, options = {}) {
         state.wailerLastNight = state.wailerSpawnedTonight === true;
         state.townRitualKey = null;
         state.townChatKey = null;
+        // M14 (Q-190): dawn clears the day's combat-feel transients too (hitstop released).
+        resetCombatFeel();
         // Milestone 4 (Q-154): the raid ends at dawn — every outdoor party leaves with the night.
         // The phase re-sync above means the time system's edge never sees night -> day, so this
         // callback is where the despawn lives (KeyR and SNAPSHOT_IMPORTED carry the same call).
@@ -5453,6 +5913,11 @@ export function registerGame(engine, options = {}) {
   // feeds the deps and reads the answer; the beat and errand channels stay separate (Q-4: a story
   // beat never writes `errands.pinnedId`). The resting hint is the shell's own line for the quiet
   // stretch after the tutorial closes and before an errand pins.
+  // M14 (Q-190): the combat-feel and muted-phone readability overlay — swing arcs, lantern-bash
+  // shockwave, Wailer wind-up arrow + wail-radius ring, off-screen threat edge chevrons, bell
+  // ripple, hit flash and dodge streaks — on the UI buffer just under the HUD (order 28).
+  engine.addDrawLayer(createCombatFeelLayer({ state, player, session, camera, world }), 28);
+
   engine.addDrawLayer(
     createHudLayer({
       world, player, session, state, isDarkLocation,
@@ -5532,6 +5997,10 @@ export function registerGame(engine, options = {}) {
   game.readTouchAction = readAction;
   game.cropLightsAt = cropLightsAt;
   game.isFogNightNow = isFogNightNow;
+  // M14 (Q-190): combat-feel seams exposed for QA/headless tests (pure logic lives in combatFeel.js).
+  game.tryDodge = tryDodge;
+  game.tryLanternBash = tryLanternBash;
+  game.haptic = haptic;
   game.beaconVisionOverlay = beaconVisionOverlay;
   game.fieldNotesOverlay = fieldNotesOverlay;
   game.openFieldNotes = openFieldNotes;
