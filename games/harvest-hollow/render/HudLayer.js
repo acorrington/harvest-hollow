@@ -627,6 +627,8 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
       // #8d8375 text was nearly unreadable on a phone. It now paints a full-width dark strip
       // behind the row (with a subtle top highlight) and uses warm high-contrast text (#f0e8d8 /
       // #d8ceb8); the flash colour stays bright red. The strip moves with the touch lift.
+      // The HUD paints all its text with the 'top' baseline (the panel rows set it and nothing
+      // resets it), so the 11px hint glyphs occupy hintY..hintY+11 and descenders reach +12.
       const hintY = H - 22 - stripLift;
       const hintText = fitText(player.message ?? '', W - 28);
       const hoverText = !canvasHotbarHidden && !narrow
@@ -635,14 +637,18 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
             : `${player.running ? 'run' : 'walk'} x${player.speed}  facing ${FACING_NAME[player.facingDirection]}  tile ${player.tilePoint.x},${player.tilePoint.y}`)
         : '';
       if (hintText.length > 0 || hoverText.length > 0) {
-        const barY = hintY - 12;
-        ctx.fillStyle = 'rgba(8,12,16,0.68)';
-        ctx.fillRect(0, barY, W, 17);
+        // Center the strip on the top-baseline glyph box: 4px above the cap tops and 3px below
+        // the deepest descender (barY..barY+19 covers hintY-4..hintY+15).
+        const barY = hintY - 4;
+        const barH = 19;
+        ctx.fillStyle = 'rgba(8,12,16,0.72)';
+        ctx.fillRect(0, barY, W, barH);
         ctx.fillStyle = 'rgba(240,230,214,0.14)';
         ctx.fillRect(0, barY, W, 1);
         ctx.fillStyle = 'rgba(8,12,16,0.28)';
-        ctx.fillRect(0, barY + 17, W, 2);
+        ctx.fillRect(0, barY + barH, W, 2);
       }
+      ctx.textBaseline = 'top';
       ctx.font = '11px ui-monospace, "Cascadia Mono", Consolas, monospace';
       if (hintText.length > 0) {
         ctx.fillStyle = player.flash > 0 ? '#ff8a7b' : '#f0e8d8';
