@@ -49,6 +49,7 @@ export const INTERACTABLE_ACTION_LABELS = Object.freeze({
   bed: 'SLEEP',
   moonBloom: 'PICK',
   ghostCap: 'PICK',
+  harvestTable: 'SHARE', // M20 (Q-198): the Sunday Harvest Table — share a held produce stack
 });
 
 /** Prompt verbs the combat rule may override while the sword is in hand. */
@@ -69,6 +70,8 @@ export function promptVerb(promptText) {
   if (/^talk\b/i.test(body)) return 'talk';
   if (/^read\b/i.test(body)) return 'read';
   if (/^inspect\b/i.test(body)) return 'inspect';
+  // M20 (Q-198): the Sunday Harvest Table prompt reads "Share at the Harvest Table" -> SHARE.
+  if (/^share\b/i.test(body)) return 'share';
   return 'other';
 }
 
@@ -94,7 +97,7 @@ export function contextAction({
   combat = false,
 } = {}) {
   const verb = promptVerb(promptText);
-  const labels = { talk: 'TALK', read: 'READ', inspect: 'INSPECT', other: 'USE' };
+  const labels = { talk: 'TALK', read: 'READ', inspect: 'INSPECT', share: 'SHARE', other: 'USE' };
   const swordInHand = toolId === 'sword';
   const facing = typeof interactable === 'string' && interactable.length > 0 ? interactable : null;
 

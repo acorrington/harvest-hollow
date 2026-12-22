@@ -1,8 +1,8 @@
-# Harvest Hollow - Roadmap (Milestones 10-19)
+# Harvest Hollow - Roadmap (Milestones 10-20)
 
 Seven player-facing pillars that take Harvest Hollow from cozy-farm demo to a finished, distinctive
 game, followed by the post-roadmap **M17** conversion/share/feedback pillar, **M18** tactical
-light-network pillar and **M19** risk-crop/paranoia pillar from the joint next-level brainstorm. Each milestone is gated by the same rules as M1-M9: pure headless logic under `js/`, shell
+light-network pillar, **M19** risk-crop/paranoia pillar and **M20** weekly-cadence pillar from the joint next-level brainstorm. Each milestone is gated by the same rules as M1-M9: pure headless logic under `js/`, shell
 presentation under `games/harvest-hollow/`, no save-format bump unless strictly required, every
 deliberate behaviour numbered in `docs/quirks.md` and pinned by a headless test, and the generator
 kept byte-deterministic.
@@ -19,6 +19,7 @@ kept byte-deterministic.
 | **M17 — First 60 Seconds & The One-More-Night Loop** | 8. Conversion, share & feedback polish | Live dusk title + playable cold open, baked postcard/Night Strip PNGs, Dusk Forecast and a Morning Report | **Implemented (Q-195)** |
 | **M18 - Light Network & Lantern Sight** | 9. Tactical horror-farm | Paired Ember Braziers (ember-lines that halt Crawlers/block the Hollowed, storm-resistant when paired), directional Reflector Posts (10-tile beams), and a Lantern Sight planning overlay (coverage, radii, raid lanes) | **Implemented (Q-196)** |
 | **M19 - Dusk Gamble & Paranoia Tells** | 10. Risk crops & paranoia | Duskbell night-bloom gamble (safe 70g Duskbell, 220g bloom under steady light, 6g husk in the dark or a Storm sputter), Scarecrow Nights (real crop ward or disguised Mimic with a head-turn tell), Wisp-Lure gutter tell, Storm porch knock (answer for a traveller's gift or a Crawler ambush), Overworld harvest/ship fix | **Implemented (Q-197)** |
+| **M20 - The Valley's Week** | 11. A 7-day cadence | Sunday Harvest Table on the town green (share a held produce stack for half again its counter worth, townsfolk gather 09:00-15:00) and the Sunday-night Hollow Tide (one Hollowed at the treeline + a tide Crawler wave + thicker night fog, layered over the signature night) | **Implemented (Q-198)** |
 
 ## M10 — Nightfield (item 1: the farm matters after dark)
 
@@ -192,3 +193,32 @@ adds a conditional `gamble` key; the schema stays v8) and no new assets.
 - **Presentation** - Duskbell bud/bloom/husk crop art, scarecrow prop art, the mimic's disguised and
   revealed bodies with the glint tell, the Wisp-Lure gutter overlay, a `porchKnock` procedural cue,
   a paranoia-tells Field Guide tip, and Storm Dusk Forecast lines that name Duskbells and the knock.
+
+## M20 - The Valley's Week (post-roadmap pillar 11) - **Implemented (Q-198)**
+
+**Goal:** give the valley a readable 7-day rhythm - a communal daytime Sunday and a Sunday night
+when the dark surges - with no vote UI, no new save keys (schema stays v8) and no new assets.
+
+- **Sunday Harvest Table** (town green beside the Diner, `OVERWORLD_LANDMARKS.harvestTable`) - a
+  temporary trestle-table prop stands every Sunday (days 7 / 14 / 21 / 28) from dawn to the next
+  dawn:
+  - share a held stack of produce (crops and forage) and the valley pays **half again** its counter
+    worth on the spot (`round(price * stack * 1.5)`; Clara's counter price, or the item's own price
+    where she does not buy it); seeds, tools, dishes and drops are refused; closed after the 5:30
+    bell;
+  - between 09:00 and 15:00 Clara, Marge, Gideon and Vance gather at four seats around the table;
+  - the facing prompt reads `[E] Share at the Harvest Table`, the touch smart primary reads
+    **SHARE**, and a faced table beats the neighbouring townsfolk.
+- **Hollow Tide** (Sunday night, after onboarding, while Beacon #3 is unlit) - a modifier layered
+  over whatever signature night the calendar gives (Storm / Fog-Wall Sundays keep their name and
+  append the tide):
+  - one **Hollowed** rises at the treeline 10-14 tiles from the farmer on dark clear ground - slow,
+    stopped only by hard/absolute light (Ward Post, streetlamp, porch, ember-line);
+  - a **tide wave** of 2 crop-hunting Blight-Crawlers (3 on Echo Cycle 1, 4 from Cycle 2; its own
+    pool, never counted by the raid cap or Fog-Wave pools) crawls around the Homestead field;
+  - the night fog thickens 1.18x through a dedicated `fogTide` hook;
+  - the Dusk Forecast carries the tide all day (a calm Sunday escalates to the warning tone) and
+    the Morning Report tags the night ` · Hollow Tide` with its own note.
+- **Sunday morning** - the wake toast names the Harvest Table (a pass-out wake keeps Vance's
+  rescue line instead); the Dusk Forecast carries the Hollow Tide all day and the nightfall toast
+  names it; the Morning Report tags the night ` · Hollow Tide`.

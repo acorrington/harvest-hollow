@@ -214,6 +214,9 @@ export const OVERWORLD_LANDMARKS = Object.freeze({
   clinicLanding: at('crossroads', 15, 9), // (67, 47) — the frontage tile below the door, the exit landing
   churchDoor: at('crossroads', 24, 8), // (76, 46)
   churchLanding: at('crossroads', 24, 9), // (76, 47) — the frontage tile below the door, the exit landing
+  // M20 (Q-198): the Sunday Harvest Table — the open green beside the Diner (legacy Crossroads
+  // 13,19 -> overworld (65,57)), with four free tiles around it for the gathering townsfolk.
+  harvestTable: at('crossroads', 13, 19), // (65, 57)
   // Town street geometry (translated legacy rects): loop lane rows 50-51, median rows 52-53,
   // main street rows 54-55, north-south avenue x 71-72 from the top row 38 down to the bottom 69.
   townLoopLane: Object.freeze({ x0: 53, y0: 50, x1: 94, y1: 51 }),

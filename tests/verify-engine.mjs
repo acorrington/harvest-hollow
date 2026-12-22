@@ -4878,6 +4878,192 @@ check('M19 Dusk Gamble & Paranoia Tells: Overworld harvest + shipping, Duskbell 
   }
 });
 
+check('M20 The Valley\'s Week: Sunday Harvest Table (prop sync, 1.5x payout, refusals, 09:00-15:00 gathering), Sunday-night Hollow Tide spawns + forecast/report flag, KeyR cleanup', () => {
+  const canvas = makeCanvas({ parentWidth: 2560, parentHeight: 1440 });
+  const savedGetElementById = doc.getElementById;
+  const savedDocumentElement = doc.documentElement;
+  doc.getElementById = (id) => (id === 'game' ? canvas : null);
+  doc.documentElement = { setAttribute() {}, dataset: {} };
+  try {
+    const game = mainModule.startGame({ canvas });
+    const engine = game.engine;
+    const { session, player, world } = game;
+    engine.stop();
+    own(engine);
+    engine.start();
+    keys.down('Enter');
+    keys.up('Enter');
+    drive(engine, 2);
+    assert.equal(game.state.screen, 'playing');
+    const overworld = session.locations.get(OVERWORLD_KEY);
+    const table = OVERWORLD_LANDMARKS.harvestTable;
+    const countItem = (id) => (player.items?.asArray?.() ?? []).reduce((n, it) => n + (it?.qualifiedItemId === id ? (it.stack ?? 0) : 0), 0);
+    const actorOf = (id) => overworld.characters.find((c) => c?.isNpc === true && c.npcId === id) ?? null;
+    const pressE = () => {
+      keys.down('KeyE');
+      drive(engine, 1);
+      keys.up('KeyE');
+      drive(engine, 1);
+    };
+
+    // 1. Monday (Fall 1, the boot date): no Harvest Table on the town green.
+    assert.equal(overworld.getObjectAt(table.x, table.y), null, 'no table on a Monday');
+    assert.equal(overworld.interactableAt(table.x, table.y), null, 'no table interactable on a Monday');
+
+    // 2. Fall 7 (Sunday): syncHarvestTable sets the prop + interactable (idempotent).
+    session.state.date.dayOfMonth = 7;
+    session.state.daysPlayed = 7;
+    session.state.progression.day1IntroDone = true;
+    session.state.progression.beatIndex = 4;
+    session.state.beacons = { homestead: false, woods: false, mine: false };
+    game.syncHarvestTable();
+    assert.equal(overworld.getObjectAt(table.x, table.y)?.kind, 'harvestTable', 'the table prop stands on Sunday');
+    assert.equal(overworld.interactableAt(table.x, table.y)?.kind, 'harvestTable');
+    game.syncHarvestTable();
+    assert.equal(overworld.getObjectAt(table.x, table.y)?.kind, 'harvestTable', 'sync is idempotent');
+
+    // 3. Sunday 10:00: the four townsfolk stand at their seats, the prompt reads Share, the touch
+    //    primary reads SHARE.
+    world.clock = 600;
+    game.state.phase = 'day';
+    game.state.audioPrevMinute = 600;
+    player.centerOnTile(table.x, table.y + 1);
+    player.facingDirection = mainModule.FACING.UP;
+    drive(engine, 2);
+    const at = (c) => `${c.tilePoint.x},${c.tilePoint.y}`;
+    assert.equal(at(actorOf('clara')), `${table.x - 1},${table.y + 1}`, 'Clara stands at her table seat');
+    assert.equal(at(actorOf('marge')), `${table.x + 1},${table.y + 1}`, 'Marge stands at her table seat');
+    assert.equal(at(actorOf('gideon')), `${table.x - 1},${table.y}`, 'Gideon stands at his table seat');
+    assert.equal(at(actorOf('vance')), `${table.x + 1},${table.y}`, 'Vance stands at his table seat');
+    // Every gathered townsperson FACES the table (up for Clara/Marge below it, right for Gideon on
+    // its left, left for Vance on its right) — the stationary branch honours the seat facing.
+    assert.equal(actorOf('clara').facingDirection, mainModule.FACING.UP, 'Clara faces up at the table');
+    assert.equal(actorOf('marge').facingDirection, mainModule.FACING.UP, 'Marge faces up at the table');
+    assert.equal(actorOf('gideon').facingDirection, mainModule.FACING.RIGHT, 'Gideon faces right at the table');
+    assert.equal(actorOf('vance').facingDirection, mainModule.FACING.LEFT, 'Vance faces left at the table');
+    assert.equal(game.readTouchAction().label, 'SHARE', 'the smart primary reads SHARE at the table');
+    assert.match(game.state.promptText, /Share at the Harvest Table/);
+
+    // 4. Payout: 3 turnips in one stack pay 3 * 50 * 1.5 = 225g on the spot, and the stack leaves.
+    player.addItemToInventoryBool(new StObject({ name: 'Turnip', qualifiedItemId: '(O)950', stack: 3, price: 50, type: 'Vegetable' }));
+    player.selectSlot(player.items.items.findIndex((s) => s?.qualifiedItemId === '(O)950'));
+    const goldBefore = world.coins;
+    pressE();
+    assert.equal(world.coins - goldBefore, 225, 'the Harvest Table pays half again (225g for 3 turnips)');
+    assert.equal(countItem('(O)950'), 0, 'the shared stack left the pack');
+    assert.match(game.state.toast, /pays 225g \(half again its 150g worth\)/);
+
+    // 5. Refusals: seeds are not produce; after the 5:30 bell the table is closed.
+    player.addItemToInventoryBool(new StObject({ name: 'Turnip Seeds', qualifiedItemId: '(O)951', stack: 4, price: 30, type: 'Resource' }));
+    player.selectSlot(player.items.items.findIndex((s) => s?.qualifiedItemId === '(O)951'));
+    pressE();
+    assert.match(game.state.toast, /wants the harvest itself/, 'seeds are refused');
+    assert.equal(countItem('(O)951'), 4, 'a refused stack stays in the pack');
+    player.addItemToInventoryBool(new StObject({ name: 'Turnip', qualifiedItemId: '(O)950', stack: 1, price: 50, type: 'Vegetable' }));
+    player.selectSlot(player.items.items.findIndex((s) => s?.qualifiedItemId === '(O)950'));
+    world.clock = 1065; // 17:45 — past the 17:30 close
+    game.state.audioPrevMinute = 1065;
+    drive(engine, 1);
+    const goldBeforeClosed = world.coins;
+    pressE();
+    assert.match(game.state.toast, /cleared for the evening/, 'closed after 17:30');
+    assert.equal(countItem('(O)950'), 1, 'a closed-table press consumes nothing');
+    assert.equal(world.coins, goldBeforeClosed, 'no gold after closing');
+
+    // 6. The gathering ends at 15:00: Clara leaves her seat for her routine.
+    world.clock = 960;
+    game.state.audioPrevMinute = 960;
+    drive(engine, 2);
+    assert.notEqual(at(actorOf('clara')), `${table.x - 1},${table.y + 1}`, 'Clara leaves the table after 15:00');
+
+    // 7. Sunday night (Night 7) Hollow Tide: at the nightfall edge the forecast carries the tide
+    //    (quiet base), nightStats.hollowTide flips, the tide wave + one Hollowed spawn alongside the
+    //    normal raid (their own pools: the raid cap is untouched).
+    player.centerOnTile(table.x, table.y + 1);
+    world.clock = hollowClockModule.NIGHTFALL_MINUTE - 0.5;
+    game.state.phase = 'dusk';
+    game.state.audioPrevMinute = world.clock;
+    drive(engine, 1);
+    world.clock = hollowClockModule.NIGHTFALL_MINUTE + 0.1;
+    drive(engine, 1);
+    assert.equal(game.isHollowTideNow(), true, 'Night 7 is a Hollow Tide night');
+    assert.equal(game.state.nightStats.hollowTide, true, 'nightStats flags the Hollow Tide');
+    assert.equal(game.state.nightStats.forecastId, 'quiet', 'Night 7 cycle 0 keeps its base Quiet identity');
+    assert.match(game.state.toast, /Hollow Tide rises/);
+    const monsters = overworld.characters.filter((c) => c?.isMonster === true);
+    const tideHollowed = monsters.filter((c) => c.hollowTideHollowed === true);
+    const tideCrawlers = monsters.filter((c) => c.hollowTideCrawler === true);
+    const raidParty = monsters.filter((c) => c.outdoorRaid === true && c.hollowTideHollowed !== true && c.hollowTideCrawler !== true);
+    assert.equal(tideHollowed.length, 1, 'one Hollowed rises with the tide');
+    assert.equal(tideHollowed[0].archetype, 'hollowed');
+    assert.equal(tideHollowed[0].outdoorRaid, true, 'the tide Hollowed clears with the raid at dawn');
+    assert.ok(tideCrawlers.length >= 1 && tideCrawlers.length <= 2, `the tide wave Crawlers spawned (${tideCrawlers.length})`);
+    assert.equal(tideCrawlers.every((c) => c.outdoorRaid === true), true);
+    assert.ok(raidParty.length >= 1 && raidParty.length <= 3, `the normal raid stays in its own pool (${raidParty.length})`);
+    // The forecast/hud reads the tide; a repeat call never double-spawns the tide.
+    assert.equal(game.forecastNow().hollowTide, true);
+    assert.match(game.forecastNow().hud, /Hollow Tide/);
+    assert.equal(game.spawnHollowTide().hollowed, 0, 'the night already has its Hollowed');
+
+    // 8. KeyT -> dawn of Monday (Day 8): the Morning Report carries the · Hollow Tide tag + note,
+    //    the table prop/interactable are cleaned away at dawn and the tide monsters leave.
+    keys.down('KeyT');
+    keys.up('KeyT');
+    drive(engine, 90);
+    assert.equal(game.state.sleeping, false, 'woke from the Sunday-night rollover');
+    const report = game.state.lastMorningReport;
+    assert.ok(report != null, 'dawn built the Morning Report');
+    assert.equal(report.subtitle, 'Night 7 · Quiet Night · Hollow Tide', 'Morning Report subtitle tags the tide');
+    assert.ok(report.notes.some((n) => /The Hollow Tide rose — a Hollowed walked with it\./.test(n)), 'Morning Report notes the tide');
+    assert.equal(overworld.getObjectAt(table.x, table.y)?.kind === 'harvestTable', false, 'the Monday dawn removes the table prop');
+    assert.equal(overworld.interactableAt(table.x, table.y)?.kind === 'harvestTable', false, 'the Monday dawn removes the table interactable');
+    assert.equal(overworld.characters.some((c) => c?.isMonster === true && (c.hollowTideCrawler === true || c.hollowTideHollowed === true)), false, 'dawn clears the tide spawns');
+
+    // 9. Re-arm a Sunday night and let the QA seam spawn the tide; KeyR (fresh run, Fall 1 Monday)
+    //    cleans the table away, clears the tide monsters and turns the tide off; spawnHollowTide
+    //    off a tide night is a no-op.
+    session.state.date.dayOfMonth = 7;
+    session.state.daysPlayed = 7;
+    game.syncHarvestTable();
+    world.clock = 1200;
+    game.state.audioPrevMinute = 1200;
+    game.state.phase = 'night';
+    assert.equal(overworld.getObjectAt(table.x, table.y)?.kind, 'harvestTable', 'the re-armed Sunday has its table');
+    const rearmed = game.spawnHollowTide();
+    assert.equal(rearmed.hollowed, 1, 'the QA seam spawns the tide Hollowed on a Sunday night');
+    assert.equal(overworld.characters.some((c) => c?.isMonster === true && c.hollowTideHollowed === true), true);
+    keys.down('KeyR');
+    keys.up('KeyR');
+    drive(engine, 1);
+    assert.equal(overworld.getObjectAt(table.x, table.y)?.kind === 'harvestTable', false, 'KeyR removes the Sunday table');
+    assert.equal(overworld.interactableAt(table.x, table.y)?.kind === 'harvestTable', false, 'KeyR removes the table interactable');
+    assert.equal(game.isHollowTideNow(), false, 'a fresh Monday run is no tide night');
+    assert.equal(overworld.characters.some((c) => c?.isMonster === true && (c.hollowTideCrawler === true || c.hollowTideHollowed === true)), false, 'KeyR clears the tide spawns');
+    assert.equal(game.spawnHollowTide().hollowed, 0, 'spawnHollowTide is a no-op off a tide night');
+
+    // 10. A Saturday-night pass-out wakes on Sunday with Vance's rescue line as the last word — the
+    //     Sunday Harvest Table toast must not overwrite it (fromFail guard), while the table prop
+    //     still appears and the forecast still carries the Hollow Tide.
+    session.state.date.dayOfMonth = 6;
+    session.state.daysPlayed = 6;
+    game.syncHarvestTable(); // Saturday: no table
+    world.clock = DAY_END_MINUTE - 0.05;
+    game.state.audioPrevMinute = world.clock;
+    game.state.phase = 'night';
+    drive(engine, 2);
+    drive(engine, 90);
+    assert.equal(game.state.sleeping, false, 'woke from the Saturday pass-out');
+    assert.equal(session.state.date.dayOfMonth, 7, 'the pass-out rolled into Sunday');
+    assert.match(game.state.toast, /Vance found you passed out/, 'the rescue line keeps the last word on a Sunday fail wake');
+    assert.equal(/^Sunday —/.test(game.state.toast), false, 'the Sunday table toast did not clobber the rescue line');
+    assert.equal(overworld.getObjectAt(table.x, table.y)?.kind, 'harvestTable', 'the Sunday table appears even after a fail wake');
+    assert.equal(game.forecastNow().hollowTide, true, 'Sunday still forecasts the Hollow Tide');
+  } finally {
+    doc.getElementById = savedGetElementById;
+    doc.documentElement = savedDocumentElement;
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Report
 // ---------------------------------------------------------------------------

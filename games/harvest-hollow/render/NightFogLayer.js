@@ -120,6 +120,10 @@ export function createNightFogLayer({
   fogWall = () => false,
   // M16 (Q-194): echo-cycle fog-wall density multiplier (1..2, clamped; 1/omitted = pre-M16).
   fogEcho = () => 1,
+  // M20 (Q-198): Hollow Tide night-fog multiplier (1..2, clamped; 1/omitted = pre-M20). Applies
+  // whenever the callback answers > 1 (any outdoor night), unlike fogEcho which only applies on a
+  // Fog-Wall night.
+  fogTide = () => 1,
 }) {
   return {
     id: 'fog',
@@ -142,7 +146,9 @@ export function createNightFogLayer({
       // M16 (Q-194): echo cycles thicken the Fog-Wall strength a further 1.15x / 1.30x (clamped 1..2).
       const echoRaw = typeof fogEcho === 'function' ? Number(fogEcho()) : 1;
       const echo = wall && Number.isFinite(echoRaw) ? Math.max(1, Math.min(2, echoRaw)) : 1;
-      const strength = (boosted ? 1.55 : 1) * (wall ? 1.22 : 1) * echo * (1 - 0.30 * thin);
+      const tideRaw = typeof fogTide === 'function' ? Number(fogTide()) : 1;
+      const tide = Number.isFinite(tideRaw) ? Math.max(1, Math.min(2, tideRaw)) : 1;
+      const strength = (boosted ? 1.55 : 1) * (wall ? 1.22 : 1) * echo * tide * (1 - 0.30 * thin);
       const view = eng?.view ?? { logicalWidth: 0, logicalHeight: 0 };
       const W = view.logicalWidth;
       const H = view.logicalHeight;

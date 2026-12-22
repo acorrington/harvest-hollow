@@ -818,6 +818,37 @@ function paintProp(ctx, prop, atlases = null) {
       ctx.fillStyle = COLORS.rockHi;
       ctx.fillRect(x + 5 + jitter, y + 1, 4, 2);
     }
+  } else if (prop.kind === 'harvestTable') {
+    // M20 (Q-198): the Sunday Harvest Table — a trestle table with a gingham cloth, a basket of
+    // produce, a loaf and a little lantern at one corner.
+    ctx.fillStyle = 'rgba(0,0,0,0.24)';
+    ctx.fillRect(x - 1, y + 12, 18, 4);
+    ctx.fillStyle = '#6a4a2c';
+    ctx.fillRect(x + 2, y + 6, 2, 8); ctx.fillRect(x + 12, y + 6, 2, 8);
+    ctx.fillRect(x + 4, y + 7, 1, 6); ctx.fillRect(x + 11, y + 7, 1, 6);
+    ctx.fillStyle = '#8a643c';
+    ctx.fillRect(x - 1, y + 2, 18, 5);
+    ctx.fillStyle = '#b08a5c';
+    ctx.fillRect(x - 1, y + 2, 18, 1);
+    ctx.fillStyle = '#c94f4f';
+    ctx.fillRect(x, y + 5, 16, 4);
+    ctx.fillStyle = '#f4efe2';
+    ctx.fillRect(x + 2, y + 6, 2, 2); ctx.fillRect(x + 6, y + 6, 2, 2); ctx.fillRect(x + 10, y + 6, 2, 2); ctx.fillRect(x + 14, y + 6, 1, 2);
+    ctx.fillRect(x + 4, y + 5, 2, 1); ctx.fillRect(x + 8, y + 5, 2, 1); ctx.fillRect(x + 12, y + 5, 2, 1);
+    ctx.fillStyle = '#a37a45';
+    ctx.fillRect(x + 2, y - 2, 7, 4);
+    ctx.fillStyle = '#7d5a33';
+    ctx.fillRect(x + 2, y, 7, 1);
+    ctx.fillStyle = '#e8a33c';
+    ctx.fillRect(x + 3, y - 3, 2, 2);
+    ctx.fillStyle = '#c94f4f';
+    ctx.fillRect(x + 5, y - 3, 2, 2);
+    ctx.fillStyle = '#7fc46a';
+    ctx.fillRect(x + 7, y - 4, 1, 3);
+    ctx.fillStyle = '#d9b552';
+    ctx.fillRect(x + 9, y - 2, 3, 2);
+    ctx.fillStyle = '#ffd27a';
+    ctx.fillRect(x + 13, y - 2, 2, 3);
   } else if (prop.kind === 'scarecrow') {
     // M19 (Q-197): a real Scarecrow Night guardian — the harmless straw man on a post. The
     // disguised Scarecrow Mimic copies this silhouette (paintScarecrowFigure); only a mimic's head

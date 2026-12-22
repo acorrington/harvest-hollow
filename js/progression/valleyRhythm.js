@@ -13,6 +13,8 @@
  */
 import { signatureNightAt } from '../monsters/signatureNights.js';
 import { echoFogWaveBonus, echoWailerCount, normalizeEchoCycle } from './valleyRemembers.js';
+// M20 (Q-198): The Valley's Week — the Sunday-night Hollow Tide layers on the signature identity.
+import { HOLLOW_TIDE_LINES, hollowTidePlanAt } from './valleysWeek.js';
 
 /** Human labels for every signature-night id the forecast / report can name. */
 export const NIGHT_LABELS = Object.freeze({
@@ -41,10 +43,15 @@ export const FORECAST_COLORS = Object.freeze({
  * @param {boolean} [state.day1IntroDone=false]
  * @param {{ homestead: boolean, woods: boolean, mine: boolean }|null} [state.beacons=null]
  * @param {number} [state.cycle=0] the M16 echo cycle
+ * M20 (Q-198): Sunday nights add the **Hollow Tide** (`hollowTide: true`, `tide: {...}`), appended
+ * to `hud` / `eve` / `nightfall` / `hint`; a calm night escalated by the tide takes the `warning`
+ * tone. Non-Sunday nights answer `hollowTide: false`, `tide: null` and the exact pre-M20 strings.
+ *
  * @returns {{
  *   id: string, label: string, tone: 'calm'|'eerie'|'warning'|'danger', color: string,
  *   hud: string, eve: string, nightfall: string, hint: string,
- *   waveBonus: number, wailers: number, cycle: number
+ *   waveBonus: number, wailers: number, cycle: number,
+ *   hollowTide: boolean, tide: object|null
  * }}
  */
 export function duskForecastAt({ daysPlayed = 1, day1IntroDone = false, beacons = null, cycle = 0 } = {}) {
@@ -52,8 +59,44 @@ export function duskForecastAt({ daysPlayed = 1, day1IntroDone = false, beacons 
   const c = normalizeEchoCycle(cycle);
   const waveBonus = echoFogWaveBonus(c);
   const wailers = echoWailerCount(c);
+  // M20 (Q-198): Sunday nights carry the Hollow Tide — a modifier layered OVER the signature
+  // identity (a Storm/Fog-Wall Sunday keeps its id, label and tone and appends the tide wording).
+  const tide = hollowTidePlanAt({ daysPlayed, day1IntroDone, beacons, cycle: c });
   const base = { id: sig.id, label: NIGHT_LABELS[sig.id] ?? 'Night', waveBonus, wailers, cycle: c };
-  switch (sig.id) {
+  const result = forecastForSignature(sig.id, base, c, waveBonus, wailers, daysPlayed);
+  if (tide.active !== true) return { ...result, hollowTide: false, tide: null };
+  // A calm night that turns into a Hollow Tide reads as a warning, not a calm night.
+  const tone = result.tone === 'calm' ? 'warning' : result.tone;
+  const color = tone === result.tone ? result.color : FORECAST_COLORS.warning;
+  return {
+    ...result,
+    tone,
+    color,
+    hollowTide: true,
+    tide: Object.freeze({
+      label: HOLLOW_TIDE_LINES.label,
+      hud: HOLLOW_TIDE_LINES.hud,
+      eve: HOLLOW_TIDE_LINES.eve,
+      nightfall: HOLLOW_TIDE_LINES.nightfall,
+      hint: HOLLOW_TIDE_LINES.hint,
+      waveCrawlers: tide.waveCrawlers,
+      hollowed: tide.hollowed,
+      fogDensityScale: tide.fogDensityScale,
+    }),
+    hud: `${result.hud} ${HOLLOW_TIDE_LINES.hud}`,
+    eve: `${result.eve} ${HOLLOW_TIDE_LINES.eve}`,
+    nightfall: `${result.nightfall} ${HOLLOW_TIDE_LINES.nightfall}`,
+    hint: `${result.hint} ${HOLLOW_TIDE_LINES.hint}`,
+  };
+}
+
+/**
+ * The base forecast for one signature-night id (the pre-M20 per-night wording). Split out of
+ * {@link duskForecastAt} so the Hollow Tide modifier can wrap every night uniformly.
+ * @returns {{ id: string, label: string, tone: string, color: string, hud: string, eve: string, nightfall: string, hint: string, waveBonus: number, wailers: number, cycle: number }}
+ */
+function forecastForSignature(sigId, base, c, waveBonus, wailers, daysPlayed) {
+  switch (sigId) {
     case 'lifted':
       return {
         ...base, tone: 'calm', color: FORECAST_COLORS.calm,
@@ -117,7 +160,8 @@ export function duskForecastAt({ daysPlayed = 1, day1IntroDone = false, beacons 
 /**
  * Fresh runtime night counters (never serialized — reset at dawn and on every fresh run / load).
  * @returns {{ blightedCrops: number, destroyedCrops: number, torchesSnuffed: number,
- *   monstersKilled: number, hitsTaken: number, wailerSeen: boolean, forecastId: string|null }}
+ *   monstersKilled: number, hitsTaken: number, wailerSeen: boolean, forecastId: string|null,
+ *   hollowTide: boolean }}
  */
 export function createNightStats() {
   return {
@@ -128,6 +172,8 @@ export function createNightStats() {
     hitsTaken: 0,
     wailerSeen: false,
     forecastId: null,
+    // M20 (Q-198): tonight's forecast carried the Sunday-night Hollow Tide (Morning Report notes it).
+    hollowTide: false,
   };
 }
 
@@ -215,6 +261,8 @@ export function morningReportFor({
 
   const notes = [];
   if (s.wailerSeen === true) notes.push('The Wailer walked at midnight.');
+  // M20 (Q-198): the Sunday-night Hollow Tide gets its own Morning Report note + subtitle tag.
+  if (s.hollowTide === true) notes.push('The Hollow Tide rose — a Hollowed walked with it.');
   if (watcherVanished === true) notes.push('The watcher was gone with the dawn.');
   if (fromFail === true) notes.push('Vance carried you home before sunrise.');
   if ((Number(farmSummary?.ready) || 0) > 0 || (Number(farmSummary?.grown) || 0) > 0) {
@@ -240,6 +288,6 @@ export function morningReportFor({
     ],
     notes,
     title: `Morning Report — Day ${Number(day) || 1}`,
-    subtitle: `Night ${nightNumber} · ${nightLabel}`,
+    subtitle: `Night ${nightNumber} · ${nightLabel}${s.hollowTide === true ? ' · Hollow Tide' : ''}`,
   };
 }

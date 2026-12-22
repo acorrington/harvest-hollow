@@ -169,6 +169,11 @@ import {
   porchKnockWindowAt, porchKnockOutcomeAt, porchKnockTellsAt,
 } from '../../js/monsters/paranoiaTells.js';
 import { ScarecrowMimic } from '../../js/characters/ScarecrowMimic.js';
+// M20 (Q-198): The Valley's Week — the Sunday Harvest Table and the Sunday-night Hollow Tide.
+import {
+  VALLEYS_WEEK, HARVEST_TABLE_LINES, isSundayAt, harvestTableOpenAt, isHarvestTableProduce,
+  harvestTablePayout, gatherSeatFor, hollowTideAt, hollowTidePlanAt,
+} from '../../js/progression/valleysWeek.js';
 // M15 (Atmosphere & Showcase, Q-193): pure ambience/weather/caption/first-time-tip rules, the
 // world-transition atmosphere draw layer and the Photo Mode / postcard card.
 import {
@@ -616,6 +621,20 @@ export function registerGame(engine, options = {}) {
    */
   function isStormEffectNow() { return isStormNightNow() && isNight(world.clock); }
   function isFogWallEffectNow() { return isFogWallNightNow() && isNight(world.clock); }
+  /** M20 (Q-198): tonight's Hollow Tide — Sunday nights after onboarding while Beacon #3 is unlit. */
+  function hollowTideNow() {
+    return hollowTideAt({
+      daysPlayed: session.state.daysPlayed,
+      day1IntroDone: session.state.progression?.day1IntroDone === true,
+      beacons: session.state.beacons,
+    });
+  }
+  function isHollowTideNow() { return hollowTideNow().active === true; }
+  /** The tide's fog/effect gate: a Hollow Tide night, after dark, on an outdoor surface. */
+  function isHollowTideEffectNow() {
+    return isHollowTideNow() && isNight(world.clock)
+      && session.activeLocation?.isOutdoors === true && !isDarkLocation(session.activeLocationKey);
+  }
 
   /** M13: clear every runtime Signature Nights field (title, load, KeyR, dawn). */
   function resetSignatureNights() {
@@ -780,19 +799,32 @@ export function registerGame(engine, options = {}) {
         // those commutes the long afternoon errand block is not a statue pose — `strollAt` walks
         // repeated closed loops around the NPC's post with pauses at the anchor. Outside the walk
         // windows the routine anchor answers as before.
-        // M12 (Q-189): `visitAt` slots between the afternoon stroll and the routine anchor — Clara
-        // walks to the Greenhouse landing and back, Vance to the Clinic landing and back, instead
-        // of teleporting at the stop boundary.
-        const walk = commuteAt(TOWNSFOLK[id], minute)
-          ?? strollAt(TOWNSFOLK[id], minute)
-          ?? visitAt(TOWNSFOLK[id], minute);
-        if (walk != null) {
-          spot = { location: walk.location, tile: walk.tile };
-          walkX = walk.fx;
-          walkY = walk.fy;
-          walkFacing = walk.facing;
+        // M20 (Q-198): the Sunday Harvest Table gathering — 09:00-15:00 on a Sunday the four
+        // townsfolk stand at their table seats on the town green (Clara & Marge below the table,
+        // Gideon & Vance flanking it), overriding the routine / stroll / commute for that window.
+        const seat = gatherSeatFor(id, {
+          table: OVERWORLD_LANDMARKS.harvestTable,
+          minute,
+          dayOfMonth: session.state.date?.dayOfMonth ?? 1,
+        });
+        if (seat != null) {
+          spot = { location: OVERWORLD_KEY, tile: seat.tile };
+          walkFacing = seat.facing;
         } else {
-          spot = routineAt(TOWNSFOLK[id], minute);
+          // M12 (Q-189): `visitAt` slots between the afternoon stroll and the routine anchor — Clara
+          // walks to the Greenhouse landing and back, Vance to the Clinic landing and back, instead
+          // of teleporting at the stop boundary.
+          const walk = commuteAt(TOWNSFOLK[id], minute)
+            ?? strollAt(TOWNSFOLK[id], minute)
+            ?? visitAt(TOWNSFOLK[id], minute);
+          if (walk != null) {
+            spot = { location: walk.location, tile: walk.tile };
+            walkX = walk.fx;
+            walkY = walk.fy;
+            walkFacing = walk.facing;
+          } else {
+            spot = routineAt(TOWNSFOLK[id], minute);
+          }
         }
       }
       plans.push({ id, actor, spot, walkX, walkY, walkFacing });
@@ -831,11 +863,12 @@ export function registerGame(engine, options = {}) {
         actor.isMoving = true;
         actor.walkPhase = minute * 3.5;
       } else {
-        // Stationary townsperson (anchor, stop, or Vance's override): idle, facing the partner
-        // when in a chat or the camera otherwise.
+        // Stationary townsperson (anchor, stop, Vance's override, or a Harvest Table seat): idle,
+        // facing the partner when in a chat, else the plan's facing (a table seat faces the table),
+        // else the camera (down).
         actor.facingDirection = chatting.has(id) && Number.isInteger(chat.facing[id])
           ? chat.facing[id]
-          : FACING.DOWN;
+          : Number.isInteger(plan.walkFacing) ? plan.walkFacing : FACING.DOWN;
         actor.isMoving = false;
         actor.walkPhase = 0;
       }
@@ -1093,7 +1126,13 @@ export function registerGame(engine, options = {}) {
       resetParanoiaHints(); // M19 (Q-197): the tell / Duskbell hints and gamble readout reset on load
       // M17 review fix: reloading mid-night restores tonight's forecast id (the nightfall edge
       // never re-fires), so a Storm / Fog-Wall night's Morning Report keeps its label.
-      if (state.phase === 'night') state.nightStats.forecastId = forecastNow().id;
+      if (state.phase === 'night') {
+        const restoredForecast = forecastNow();
+        state.nightStats.forecastId = restoredForecast.id;
+        state.nightStats.hollowTide = restoredForecast.hollowTide === true; // M20 (Q-198)
+      }
+      // M20 (Q-198): the Harvest Table prop follows the loaded calendar date (Sunday -> present).
+      syncHarvestTable();
       // M11 review fix: the runtime-only Long Watch marker never survives a load.
       if (session.state.progression != null) delete session.state.progression.ending;
       // Milestone 5: the zone topology rebuilds IN PLACE off the RESTORED beacon bag — the
@@ -1128,6 +1167,9 @@ export function registerGame(engine, options = {}) {
       // re-sync is NOT here: both ADVANCE_DAY paths reset the clock AFTER the dispatch (sleep's
       // morning callback, KeyR), and those sites re-sync off the fresh dawn minute.
       if (event.torchesBurned > 0) audio.cue('torchBurnout');
+      // M20 (Q-198): the harvestTable prop follows the new day's date on every ADVANCE_DAY (sleep,
+      // pass-out, KeyT and the F2 inspector's Next Day button all emit this event).
+      syncHarvestTable();
       return;
     }
     if (event.type === 'WARP_REFUSED') {
@@ -1688,6 +1730,7 @@ export function registerGame(engine, options = {}) {
   // the KeyR reset land here; a loaded save always lands where its own state says, because the
   // SNAPSHOT_IMPORTED listener restores the saved placement and never re-runs this line.
   session.dispatch({ type: 'WARP_LOCATION', ...OVERWORLD_START });
+  syncHarvestTable(); // M20 (Q-198): boot date Fall 1 is a Monday -> no table; keeps boot consistent if a Sunday date is ever used
   const bootFarmAt = world.characters.indexOf(player);
   if (bootFarmAt >= 0) world.characters.splice(bootFarmAt, 1);
 
@@ -2904,11 +2947,10 @@ export function registerGame(engine, options = {}) {
     const pixel = interactPixel(null, loc);
     const tx = Math.floor(pixel.x / loc.tileSize);
     const ty = Math.floor(pixel.y / loc.tileSize);
-    if (npcNearTile(loc, tx, ty) != null) return 'npc';
-    if (typeof loc.interactableAt === 'function') {
-      const info = loc.interactableAt(tx, ty);
-      if (info != null) return String(info.kind ?? 'use');
-    }
+    const info = typeof loc.interactableAt === 'function' ? loc.interactableAt(tx, ty) : null;
+    // M20 (Q-198): a faced Harvest Table wins over the townsfolk gathered around it.
+    if (info?.kind !== 'harvestTable' && npcNearTile(loc, tx, ty) != null) return 'npc';
+    if (info != null) return String(info.kind ?? 'use');
     if (loc === world && world.mineEntranceTile) {
       const entrance = world.mineEntranceTile;
       const near = Math.abs(player.tilePoint.x - entrance.x) <= 1 && Math.abs(player.tilePoint.y - entrance.y) <= 1;
@@ -3692,6 +3734,7 @@ export function registerGame(engine, options = {}) {
     // interior this detaches him from the location the rollover just deleted. `player.reset`
     // above re-centres the tile but touches no camera, so the `WARPED` listener snaps it.
     session.dispatch({ type: 'WARP_LOCATION', ...OVERWORLD_START });
+    syncHarvestTable(); // M20 (Q-198): the Sunday Harvest Table prop follows the fresh run's date (Fall 1 = Monday -> none)
     parkTownsfolk(); // the fresh dawn re-parks every townsfolk at their morning anchor
     particles.clear();
     state.readyToHarvest = 0;
@@ -3970,6 +4013,172 @@ export function registerGame(engine, options = {}) {
     }
   }
 
+  // -------------------------------------------------------------------------
+  // M20 (Q-198): The Valley's Week — the Sunday Harvest Table (town green) and the Sunday-night
+  // Hollow Tide. Pure rules live in `js/progression/valleysWeek.js`; this is the shell's drawing.
+  // -------------------------------------------------------------------------
+
+  /**
+   * M20: keep the Overworld's Harvest Table prop + interactable in sync with the calendar — present
+   * all Sunday (days 7 / 14 / 21 / 28), cleaned away on every other day. Reads the live Overworld
+   * objects so it is safe after a load / reset rebuild (the table is a temporary prop, never
+   * serialized).
+   */
+  function syncHarvestTable() {
+    const ow = session.locations.get(OVERWORLD_KEY);
+    if (ow == null) return;
+    const tile = OVERWORLD_LANDMARKS.harvestTable;
+    const dayOfMonth = session.state.date?.dayOfMonth ?? 1;
+    const sunday = isSundayAt({ dayOfMonth });
+    const existing = ow.getObjectAt?.(tile.x, tile.y) ?? null;
+    const info = typeof ow.interactableAt === 'function' ? ow.interactableAt(tile.x, tile.y) : null;
+    if (sunday) {
+      if (existing == null) ow.addProp({ kind: 'harvestTable', tx: tile.x, ty: tile.y, solid: true });
+      if (info == null || info.kind !== 'harvestTable') {
+        ow.addInteractable(tile.x, tile.y, {
+          kind: 'harvestTable',
+          message: 'The Sunday Harvest Table. Share a stack of produce and the valley pays half again.',
+        });
+      }
+    } else {
+      if (existing != null && existing.kind === 'harvestTable') ow.removeObjectAt?.(tile.x, tile.y);
+      if (info != null && info.kind === 'harvestTable') {
+        if (typeof ow.removeInteractable === 'function') ow.removeInteractable(tile.x, tile.y);
+        else ow.interactables?.delete?.(`${tile.x},${tile.y}`);
+      }
+    }
+  }
+
+  /**
+   * M20: share the farmer's held produce stack at the Sunday Harvest Table. Open Sundays 06:00-17:30;
+   * produce only (`isHarvestTableProduce`); pays `round(counterPrice * stack * 1.5)` gold on the
+   * spot — Clara's counter price when she has one, else the item's own listed price. Refusals toast
+   * and consume nothing.
+   * @returns {boolean} true when a stack was shared
+   */
+  function shareAtHarvestTable() {
+    const date = session.state.date;
+    const open = harvestTableOpenAt({ dayOfMonth: date?.dayOfMonth ?? 1, minute: world.clock });
+    if (!open) {
+      toast(HARVEST_TABLE_LINES.closed);
+      return false;
+    }
+    const item = player.activeItem ?? null;
+    const itemId = item?.qualifiedItemId ?? null;
+    if (item == null || !isHarvestTableProduce(itemId)) {
+      toast(HARVEST_TABLE_LINES.nothingHeld);
+      return false;
+    }
+    const stack = Math.max(1, Math.trunc(Number(item.stack) || 1));
+    const counterPrice = TOWNSFOLK.clara?.shop?.sell?.[itemId];
+    const unitPrice = Number.isFinite(Number(counterPrice)) ? Number(counterPrice) : Number(item.price ?? 0);
+    const result = harvestTablePayout({ itemId, unitPrice, stack });
+    if (result.accepted !== true) {
+      toast(HARVEST_TABLE_LINES.nothingHeld);
+      return false;
+    }
+    const name = item.name ?? 'produce';
+    player.activeItem = null; // the setter removes the whole held stack from the pack
+    world.coins += result.payout; // the farmer wallet accessor (same seam as the overnight sale)
+    audio.cue('pickup');
+    toast(`The Harvest Table weighs your ${name} ×${stack} — the valley pays ${result.payout}g (half again its ${result.baseValue}g worth).`);
+    player.message = `Shared ${name} ×${stack} at the Harvest Table — +${result.payout}g.`;
+    return true;
+  }
+
+  /**
+   * M20: the Sunday-night Hollow Tide spawns, drawn at the nightfall edge next to the raid:
+   *   - the **tide wave**: `waveCrawlers` crop-hunting Blight-Crawlers around the Homestead field
+   *     (its own `hollowTideCrawler` pool — never counted by the raid cap or the Fog-Wave cap);
+   *   - the **Hollowed**: one rises at the treeline 10-14 tiles from the farmer on in-bounds dark
+   *     clear ground — slow, stopped only by hard/absolute light (Ward Post, streetlamp, porch,
+   *     ember-line). Both carry `outdoorRaid`, so dawn / KeyR / load clear them with the raid.
+   * @param {object} loc the active outdoor location
+   * @param {object} night session.state.night (lightRegistry)
+   * @param {string} key the active location key
+   * @returns {{ crawlers: number, hollowed: number }}
+   */
+  function spawnHollowTide(loc, night, key) {
+    const none = { crawlers: 0, hollowed: 0 };
+    if (loc?.isOutdoors !== true || night?.lightRegistry == null) return none;
+    const plan = hollowTidePlanAt({
+      daysPlayed: session.state.daysPlayed,
+      day1IntroDone: session.state.progression?.day1IntroDone === true,
+      beacons: session.state.beacons,
+      cycle: echoCycle(session.state.progression),
+    });
+    if (plan.active !== true) return none;
+    const rng = world.game1Random;
+    const out = { crawlers: 0, hollowed: 0 };
+    const ts = loc.tileSize ?? SIM_TILE;
+    const extraLights = cropLightsAt(loc);
+    const spawnable = (tx, ty, minTilesSq) => {
+      if (typeof loc.isTileOnMap === 'function' && !loc.isTileOnMap(tx, ty)) return false;
+      const dx = tx - player.tilePoint.x;
+      const dy = ty - player.tilePoint.y;
+      if (dx * dx + dy * dy < minTilesSq) return false;
+      if (getSafetyState(night.lightRegistry, key, tx, ty, { extraLights }).tier !== 'none') return false;
+      const box = { x: tx * ts + 8, y: ty * ts + 16, width: 48, height: 32 };
+      return !loc.isCollidingPosition(box, player);
+    };
+    // Occupied character tiles (the farmer, raid party, townsfolk...) — no tide spawn lands on any.
+    const picked = new Set();
+    for (const c of loc.characters) {
+      if (c?.tilePoint != null) picked.add(`${c.tilePoint.x},${c.tilePoint.y}`);
+    }
+    // 1. The tide wave around the Homestead field.
+    if (key === OVERWORLD_KEY) {
+      const field = OVERWORLD_LANDMARKS.field;
+      const tideAlive = () => loc.characters.filter((c) => c.isMonster === true && c.outdoorRaid === true
+        && c.hollowTideCrawler === true && c.health > 0).length;
+      for (let n = 0; n < plan.waveCrawlers; n++) {
+        if (tideAlive() >= plan.waveCrawlers) break;
+        for (let attempt = 0; attempt < 80; attempt++) {
+          const spanX = (field.x1 - field.x0 + 1) + 6;
+          const spanY = (field.y1 - field.y0 + 1) + 6;
+          const tx = field.x0 - 3 + rng.Next(spanX);
+          const ty = field.y0 - 3 + rng.Next(spanY);
+          const mark = `${tx},${ty}`;
+          if (picked.has(mark)) continue;
+          if (!spawnable(tx, ty, 25)) continue; // at least 5 tiles from the farmer
+          const crawler = new BlightCrawler();
+          crawler.setTilePosition(tx, ty);
+          crawler.outdoorRaid = true;
+          crawler.hollowTideCrawler = true;
+          loc.addCharacter(crawler);
+          crawler._refreshCache();
+          picked.add(mark);
+          out.crawlers += 1;
+          break;
+        }
+      }
+    }
+    // 2. The Hollowed at the treeline (idempotent per night: only tops up to `plan.hollowed`).
+    const hollowedAlive = loc.characters.filter((c) => c.isMonster === true && c.outdoorRaid === true
+      && c.hollowTideHollowed === true && c.health > 0).length;
+    for (let n = hollowedAlive; n < plan.hollowed; n++) {
+      for (let attempt = 0; attempt < 60; attempt++) {
+        const angle = rng.NextDouble() * Math.PI * 2;
+        const dist = VALLEYS_WEEK.hollowTide.spread + rng.NextDouble() * VALLEYS_WEEK.hollowTide.spreadJitter;
+        const tx = Math.round(player.tilePoint.x + Math.cos(angle) * dist);
+        const ty = Math.round(player.tilePoint.y + Math.sin(angle) * dist);
+        const mark = `${tx},${ty}`;
+        if (picked.has(mark)) continue;
+        if (!spawnable(tx, ty, 81)) continue; // 9 tiles, squared — out in the dark
+        const hollowed = new Hollowed();
+        hollowed.setTilePosition(tx, ty);
+        hollowed.outdoorRaid = true;
+        hollowed.hollowTideHollowed = true;
+        loc.addCharacter(hollowed);
+        hollowed._refreshCache();
+        picked.add(mark);
+        out.hollowed += 1;
+        break;
+      }
+    }
+    return out;
+  }
+
   /**
    * M4 (Q-154) / M5: the outdoor night spawn. On the phase edge INTO nightfall the shell asks the
    * pure {@link getNightSpawnPlan} ONE question and draws its answer: the plan decides WHAT spawns
@@ -4021,7 +4230,10 @@ export function registerGame(engine, options = {}) {
     // M16 (Q-194): echo cycles raise the Homestead fog-wave cap by 0/1/2 (2 base -> 3 -> 4).
     const fogWaveCap = FOG_NIGHT_WAVE_CAP + echoFogWaveBonus(echoCycle(session.state.progression));
     const spawnLights = cropLightsAt(loc);
-    const normalAlive = () => loc.characters.filter((c) => c.isMonster === true && c.outdoorRaid === true && c.fogNightCrawler !== true).length;
+    // M20 (Q-198): the Hollow Tide's tide Crawlers and tide Hollowed carry `outdoorRaid` for the
+    // dawn cleanup but live in their own pools — never count them against the normal raid cap.
+    const normalAlive = () => loc.characters.filter((c) => c.isMonster === true && c.outdoorRaid === true
+      && c.fogNightCrawler !== true && c.hollowTideCrawler !== true && c.hollowTideHollowed !== true).length;
     const fogAlive = () => loc.characters.filter((c) => c.isMonster === true && c.outdoorRaid === true && c.fogNightCrawler === true).length;
     if (normalAlive() >= RAID_CAP && (!fogNight || fogAlive() >= fogWaveCap)) return;
     const rng = world.game1Random; // the location's seeded bag — the raid is deterministic per save
@@ -4869,10 +5081,16 @@ export function registerGame(engine, options = {}) {
             // line is the nightfall toast (storm/fog wording preserved, incl. "Blight-Crawlers").
             const forecast = forecastNow();
             state.nightStats.forecastId = forecast.id;
+            state.nightStats.hollowTide = forecast.hollowTide === true; // M20 (Q-198): Sunday-night tide
             toast(forecast.nightfall);
             // Milestone 4 (Q-154): the outdoor raid spawns on the night edge — surface locations
             // only, capped, and cleared again at dawn (the sleep callback) / KeyR / a load.
             spawnNightThreats();
+            // M20 (Q-198): the Sunday-night Hollow Tide — the tide Crawler wave + one Hollowed at
+            // the treeline, layered on top of the raid (never inside its cap / the Fog-Wave pool).
+            if (forecast.hollowTide === true) {
+              spawnHollowTide(session.activeLocation ?? world, night, session.activeLocationKey);
+            }
           }
         }
         // Milestone 2: the 19:30 auto-light latch (ADVANCE_DAY resets `autoOnFiredToday`). Checked
@@ -5233,7 +5451,9 @@ export function registerGame(engine, options = {}) {
         const promptTile = interactPixel(aim, loc);
         const promptTx = Math.trunc(promptTile.x / loc.tileSize);
         const promptTy = Math.trunc(promptTile.y / loc.tileSize);
-        const nearNpc = npcNearTile(loc, promptTx, promptTy);
+        const promptInfo = typeof loc.interactableAt === 'function' ? loc.interactableAt(promptTx, promptTy) : null;
+        // M20 (Q-198): a faced Harvest Table wins over the townsfolk gathered around it.
+        const nearNpc = promptInfo?.kind === 'harvestTable' ? null : npcNearTile(loc, promptTx, promptTy);
         // Touch has no E / V keys: the prompt names the on-screen USE button instead (the counter
         // browse lives on the dialogue card's "Browse shop" button there).
         if (loc.key === OVERWORLD_KEY && state.porchKnock != null
@@ -5249,6 +5469,10 @@ export function registerGame(engine, options = {}) {
         } else if (typeof loc.interactableAt === 'function' && loc.interactableAt(promptTx, promptTy)?.kind === 'fallenTree') {
           // Q-175: the uprooted Crash Site tree is a real prompt when faced, not a silent prop.
           state.promptText = touchMode.isTouch ? 'USE: Inspect the fallen tree' : '[E] Inspect the fallen tree';
+        } else if (loc.key === OVERWORLD_KEY && typeof loc.interactableAt === 'function'
+          && loc.interactableAt(promptTx, promptTy)?.kind === 'harvestTable') {
+          // M20 (Q-198): the Sunday Harvest Table — share the held produce stack for half again.
+          state.promptText = touchMode.isTouch ? 'USE: Share at the Harvest Table' : '[E] Share at the Harvest Table';
         }
       },
     },
@@ -6408,7 +6632,10 @@ export function registerGame(engine, options = {}) {
     // overlay persists `met`/`rotation` itself). The context answers the two situational pools:
     // `nearBeacon` (the farmer stands near a beacon light), `lockedDoor` false — a knocked door is
     // the door arm's business below. Consumed: the press never falls through to a tile or tool arm.
-    const npc = npcNearTile(loc, tx, ty);
+    // M20 (Q-198): the gathered townsfolk stand around the Harvest Table, so a neighbouring NPC
+    // must not swallow a press aimed at the table tile itself — the faced table wins.
+    const faceInteractable = typeof loc.interactableAt === 'function' ? loc.interactableAt(tx, ty) : null;
+    const npc = faceInteractable?.kind === 'harvestTable' ? null : npcNearTile(loc, tx, ty);
     if (npc != null && dialogueOverlay != null) {
       // Milestone 5: the win's meeting — talking to Vance while the highway is open (Beacon #3
       // lit, the run not yet won) opens the epilogue card INSTEAD of his routine dialogue: the
@@ -6563,6 +6790,12 @@ export function registerGame(engine, options = {}) {
         // farmer is standing at the bin; otherwise the inspect line explains what the bin is for.
         if (shipHeldToBin()) return true;
         toast(info.message);
+        return true;
+      }
+      if (info.kind === 'harvestTable' && loc.key === OVERWORLD_KEY) {
+        // M20 (Q-198): the Sunday Harvest Table — share the held produce stack for half again
+        // (refusals toast: closed after 17:30, or nothing the table accepts in hand).
+        shareAtHarvestTable();
         return true;
       }
       toast(info.message);
@@ -7123,6 +7356,8 @@ export function registerGame(engine, options = {}) {
         state.lastDuskGamble = duskGamble != null && (duskGamble.bloomed + duskGamble.withered) > 0
           ? { day, bloomed: duskGamble.bloomed, withered: duskGamble.withered }
           : null;
+        // M20 (Q-198): the new day's Harvest Table prop (Sunday -> set on the town green, else cleared).
+        syncHarvestTable();
 
         // Milestone 2: the new day starts at 6:00 AM. The clock is shell-owned (the `time` system ticks
         // `world.clock`), so the morning reset lives here — before the warp and the auto-save, for two
@@ -7243,6 +7478,13 @@ export function registerGame(engine, options = {}) {
             daysPlayed: session.state.daysPlayed,
           });
           if (morningLead != null) toast(`Lead: ${morningLead}${watcherNote}`);
+        }
+        // M20 (Q-198): Sunday morning — name the Harvest Table (open 6:00-17:30 on the town green).
+        // Guarded on `!fromFail` like the lead above so a Saturday-night pass-out keeps Vance's
+        // rescue/gold-loss toast as the last word. Sits before the Duskbell readout, which keeps
+        // the last word when both fire.
+        if (!options.fromFail && isSundayAt({ dayOfMonth: session.state.date?.dayOfMonth ?? 1 })) {
+          toast(HARVEST_TABLE_LINES.open);
         }
         // M19 (Q-197): the Duskbell gamble's dawn readout — what bloomed, what the dark took. It
         // follows the lead so the morning's newest number is the last word when both fire.
@@ -7661,6 +7903,8 @@ export function registerGame(engine, options = {}) {
     fogWall: () => isFogWallEffectNow(),
     // M16 (Q-194): echo cycles thicken Fog-Wall nights a further 1.15x / 1.30x (only while walled).
     fogEcho: () => (isFogWallEffectNow() ? echoFogDensityScale(echoCycle(session.state.progression)) : 1),
+    // M20 (Q-198): the Sunday-night Hollow Tide thickens the night fog (1.18x, outdoor nights only).
+    fogTide: () => (isHollowTideEffectNow() ? VALLEYS_WEEK.hollowTide.fogDensityScale : 1),
     // M11: every relit Beacon thins the valley fog a little (10% per flame). Count the persisted
     // beacon bag directly (Beacon #3 lives in Mine F15 and has no overworld zone light row).
     fogThin: () => {
@@ -7834,6 +8078,11 @@ export function registerGame(engine, options = {}) {
   game.trySpawnNightScarecrow = () => trySpawnNightScarecrow(session.activeLocation ?? world, session.activeLocationKey);
   game.tryHarvest = tryHarvest;
   game.tryShip = tryShip;
+  // M20 (Q-198): The Valley's Week QA seams.
+  game.isHollowTideNow = isHollowTideNow;
+  game.syncHarvestTable = syncHarvestTable;
+  game.shareAtHarvestTable = shareAtHarvestTable;
+  game.spawnHollowTide = () => spawnHollowTide(session.activeLocation ?? world, session.state.night, session.activeLocationKey);
   game.beginNewRun = beginNewRun;
   // M16 (Q-194): The Valley Remembers — New Game+ seams for QA/tests (pure rules in valleyRemembers.js).
   game.beginNewGamePlus = beginNewGamePlus;

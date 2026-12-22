@@ -243,8 +243,9 @@ check('M17 Dusk Forecast: every night variant, echo-cycle wording, eve/nightfall
 check('M17 Morning Report rules: night stats, report gate, grading thresholds, rows and notes', () => {
   const fresh = createNightStats();
   assert.deepEqual(Object.keys(fresh).sort(), [
-    'blightedCrops', 'destroyedCrops', 'forecastId', 'hitsTaken', 'monstersKilled', 'torchesSnuffed', 'wailerSeen',
+    'blightedCrops', 'destroyedCrops', 'forecastId', 'hitsTaken', 'hollowTide', 'monstersKilled', 'torchesSnuffed', 'wailerSeen', // M20 (Q-198) added hollowTide
   ]);
+  assert.equal(fresh.hollowTide, false, 'M20: the Hollow Tide flag starts false');
   assert.equal(hasMorningReport(fresh), false, 'a fresh daytime nap has no night to report');
   assert.equal(hasMorningReport(fresh, true), true, 'a Cozy Fail always reports');
   assert.equal(hasMorningReport({ ...fresh, forecastId: 'quiet' }), true, 'a night began');
