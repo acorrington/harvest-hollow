@@ -162,6 +162,13 @@ import {
 } from '../../js/monsters/signatureNights.js';
 import { createSignatureNightLayer } from './render/SignatureNightLayer.js';
 import { DeepDweller } from '../../js/characters/DeepDweller.js';
+// M19 (Q-197): the Dusk Gamble crop verdicts + the night's paranoia set-pieces and tells.
+import { DUSK_GAMBLE, duskHarvestFor } from '../../js/crops/duskGamble.js';
+import {
+  SCARECROW_NIGHT, WISP_TELL, PORCH_KNOCK, scarecrowPlanAt, scarecrowTellAt, wispTellAt,
+  porchKnockWindowAt, porchKnockOutcomeAt, porchKnockTellsAt,
+} from '../../js/monsters/paranoiaTells.js';
+import { ScarecrowMimic } from '../../js/characters/ScarecrowMimic.js';
 // M15 (Atmosphere & Showcase, Q-193): pure ambience/weather/caption/first-time-tip rules, the
 // world-transition atmosphere draw layer and the Photo Mode / postcard card.
 import {
@@ -198,6 +205,7 @@ import {
   TOWNSFOLK, TOWNSFOLK_IDS, doorLockMinute,
   ITEM_PARSNIP, ITEM_TURNIP, ITEM_GOLDEN_SQUASH, ITEM_SUN_FLAX, ITEM_AMBER,
   ITEM_MOON_BLOOM, ITEM_GHOST_CAP, ITEM_WICK_REED, ITEM_EMBER_BEET,
+  ITEM_DUSKBELL_SEEDS, ITEM_DUSKBELL, ITEM_DUSKBELL_BLOOM, ITEM_HOLLOW_HUSK,
 } from '../../js/npcs/townsfolkData.js';
 import { routineAt, commuteAt, strollAt, visitAt } from '../../js/npcs/NpcRoutine.js';
 // M12 (Living Town, Q-189): the daily ritual windows + the two-person street chats (pure reads).
@@ -266,6 +274,8 @@ const NETWORK_FACING_NAMES = Object.freeze(['north', 'east', 'south', 'west']);
 const HARVEST_PRODUCE_IDS = Object.freeze([
   ITEM_PARSNIP, ITEM_TURNIP, ITEM_GOLDEN_SQUASH, ITEM_SUN_FLAX, ITEM_AMBER,
   ITEM_MOON_BLOOM, ITEM_GHOST_CAP, ITEM_WICK_REED, ITEM_EMBER_BEET,
+  // M19 (Q-197): the Duskbell gamble's three possible harvests.
+  ITEM_DUSKBELL, ITEM_DUSKBELL_BLOOM, ITEM_HOLLOW_HUSK,
 ]);
 
 /**
@@ -657,7 +667,8 @@ export function registerGame(engine, options = {}) {
     if (!Array.isArray(killed)) return 0;
     let added = 0;
     for (const monster of killed) {
-      if (monster?.outdoorRaid === true) {
+      // M19 (Q-197): a felled Scarecrow Mimic counts as a night thing turned back too.
+      if (monster?.outdoorRaid === true || monster?.scarecrowMimic === true) {
         state.nightStats.monstersKilled += 1;
         added += 1;
       }
@@ -1079,6 +1090,7 @@ export function registerGame(engine, options = {}) {
       morningReportOverlay?.close();
       resetNightLog();
       state.lanternSight = false; // M18 (Q-196): a load starts with the sight overlay off
+      resetParanoiaHints(); // M19 (Q-197): the tell / Duskbell hints and gamble readout reset on load
       // M17 review fix: reloading mid-night restores tonight's forecast id (the nightfall edge
       // never re-fires), so a Storm / Fog-Wall night's Morning Report keeps its label.
       if (state.phase === 'night') state.nightStats.forecastId = forecastNow().id;
@@ -1257,6 +1269,20 @@ export function registerGame(engine, options = {}) {
     coldOpenReturn: 'title',
     // M18 (Q-196): Lantern Sight planning overlay toggle (runtime-only; cleared on title/load/reset).
     lanternSight: false,
+    // M19 (Q-197): runtime-only paranoia / Dusk Gamble latches (never serialized). `scarecrowTonight`
+    // is `{ mimic, tile, prop }` while a Scarecrow Night's figure stands on the field; `porchKnock`
+    // is `{ outcome, startedMinute, elapsedMs, tellPulse }` while the Storm knock is live
+    // (`porchKnockDoneDay` is the night it was answered/faded, so it fires once per night);
+    // `tellHints` / `duskbellHinted` are the once-per-session first-time hint latches; `lastDuskGamble`
+    // is the latest rollover's `{ day, bloomed, withered }` readout (QA / tests).
+    scarecrowTonight: null,
+    scarecrowAttemptedDay: 0,
+    porchKnock: null,
+    porchKnockDoneDay: 0,
+    porchKnockTellPulse: null,
+    lastDuskGamble: null,
+    tellHints: { wisp: false, scarecrow: false, knockTraveller: false, knockMimic: false },
+    duskbellHinted: false,
     // M17 (Q-195): runtime-only night log for the Morning Report and the auto-captured Night Strip
     // (never serialized; reset at dawn / fresh run / load).
     nightStats: createNightStats(),
@@ -1777,6 +1803,7 @@ export function registerGame(engine, options = {}) {
     state.toast = '';
     state.toastLife = 0;
     state.lanternSight = false; // M18 (Q-196): the sight overlay never follows the player to the title
+    resetParanoiaHints(); // M19 (Q-197): the tell / Duskbell hint latches reset on a title visit
     // The mine prompt, the blacksmith, the save menu and the three townsfolk modals are over the
     // scene: returning to the title with any open would leave the card visible and its key listener
     // swallowing the title's keys until Esc. Close all of them first (each resumes its own pause
@@ -2661,9 +2688,10 @@ export function registerGame(engine, options = {}) {
    */
   function interact() {
     if (player.usingTool) return;
-    const loc = session.activeLocation ?? world;
     if (tryInteract(null)) return;
-    if (loc === world) tryHarvest(null);
+    // M19 (Q-197): the harvest pickup is the ACTIVE location's now (the unified Overworld field is
+    // the real farm), so the touch primary / X / E picks crops wherever they grow.
+    tryHarvest(null);
   }
 
   /** The lantern latch — the KeyF arm's body, verbatim. Answers whether it landed (headless: false). */
@@ -2918,12 +2946,15 @@ export function registerGame(engine, options = {}) {
   const readAction = () => {
     const loc = session.activeLocation ?? world;
     let readyToHarvest = false;
-    if (loc === world && typeof world.getTerrainFeatureAt === 'function') {
+    // M19 (Q-197): the ready-crop read follows the ACTIVE location (Overworld field, Farm fallback),
+    // matching tryHarvest so the smart primary shows HARVEST wherever a crop is ripe.
+    if (loc != null && typeof loc.getTerrainFeatureAt === 'function') {
       const facing = player.getToolLocation(null, true);
+      const ts = loc.tileSize ?? SIM_TILE;
       // Math.floor (not trunc): a facing pixel off the left/top edge must land on tile -1, not 0.
-      const tx = Math.floor(facing.x / world.tileSize);
-      const ty = Math.floor(facing.y / world.tileSize);
-      const feature = world.getTerrainFeatureAt(tx, ty);
+      const tx = Math.floor(facing.x / ts);
+      const ty = Math.floor(facing.y / ts);
+      const feature = loc.getTerrainFeatureAt(tx, ty);
       readyToHarvest = feature?.readyForHarvest?.() === true;
     }
     const index = player.currentToolIndex;
@@ -3309,6 +3340,9 @@ export function registerGame(engine, options = {}) {
     let best = null;
     for (const c of loc.characters ?? []) {
       if (c.isMonster !== true || !(c.health > 0)) continue;
+      // M19 (Q-197): a disguised Scarecrow Mimic is just a scarecrow — it must not raise the
+      // soundtrack threat layer or flip the touch primary to SWING before its tell ever shows.
+      if (c.archetype === 'scarecrowMimic' && c.disguised === true) continue;
       const d = Math.hypot(c.tilePoint.x - player.tilePoint.x, c.tilePoint.y - player.tilePoint.y);
       if (best === null || d < best.tiles) best = { tiles: d, archetype: c.archetype ?? null };
     }
@@ -3334,6 +3368,7 @@ export function registerGame(engine, options = {}) {
     hollowed: COLORS.hollowedEye,
     deepDweller: COLORS.dwellerBody,
     wailer: COLORS.wailerBody,
+    scarecrowMimic: '#d9b552', // M19 (Q-197): straw burst
   });
 
   /**
@@ -3577,6 +3612,7 @@ export function registerGame(engine, options = {}) {
     coldOpenOverlay?.close();
     resetNightLog();
     state.lanternSight = false; // M18 (Q-196): fresh run / New Game+ starts with Lantern Sight off
+    resetParanoiaHints(); // M19 (Q-197): the tell / Duskbell hints and gamble readout reset on a fresh run
     // Milestone 5: the Beacons go dark again and the Day-1 story bag rolls back to beat 0 —
     // both IN PLACE, so the bag identities the closures and the serializer hold survive the
     // reset. The fresh `foragedToday` empties with the rest (commands.js's ADVANCE_DAY clears
@@ -3678,6 +3714,260 @@ export function registerGame(engine, options = {}) {
     // M16 (Q-194): ordinary run keeps 'Fresh farm, same seed.'; echo cycles name what changed.
     toast(echoStartToast(echo.cycle));
     return true;
+  }
+
+  // -------------------------------------------------------------------------
+  // M19 (Q-197): Paranoia Nights — the scarecrow figure, the Wisp-Lure / mimic tells and the
+  // Storm porch knock. Pure rules live in `js/monsters/paranoiaTells.js`; everything here is the
+  // shell's drawing/timing and is runtime-only (never serialized).
+  // -------------------------------------------------------------------------
+
+  /** M19: clear the per-night paranoia set-pieces (dawn, KeyR, load). */
+  function clearParanoiaNight() {
+    // A real scarecrow tonight was a temporary solid prop on the Overworld: take it back off the map.
+    const s = state.scarecrowTonight;
+    if (s != null && s.mimic !== true && s.tile != null) {
+      const ow = session.locations.get(OVERWORLD_KEY);
+      const prop = s.prop ?? ow?.getObjectAt?.(s.tile.x, s.tile.y) ?? null;
+      if (ow != null && prop != null && prop.kind === 'scarecrow') {
+        ow.removeObjectAt?.(s.tile.x, s.tile.y); // also clears `objects` + spatial state
+      }
+    }
+    state.scarecrowTonight = null;
+    state.scarecrowAttemptedDay = 0;
+    state.porchKnock = null;
+    state.porchKnockDoneDay = 0;
+    state.porchKnockTellPulse = null;
+  }
+
+  /** M19: reset the once-per-session tell / Duskbell hint latches (title, KeyR, load). */
+  function resetParanoiaHints() {
+    state.tellHints = { wisp: false, scarecrow: false, knockTraveller: false, knockMimic: false };
+    state.duskbellHinted = false;
+    state.lastDuskGamble = null;
+  }
+
+  /** M19: active crop wards for the Blight-Crawler AI — a REAL scarecrow on the field tonight. */
+  function activeCropWards(loc) {
+    const s = state.scarecrowTonight;
+    if (s == null || s.mimic === true || s.tile == null) return [];
+    if (session.activeLocationKey !== OVERWORLD_KEY || loc?.key !== OVERWORLD_KEY) return [];
+    if (!isNight(world.clock)) return [];
+    return [{ x: s.tile.x, y: s.tile.y, radius: SCARECROW_NIGHT.wardRadius }];
+  }
+
+  /**
+   * M19: spawn tonight's scarecrow figure when its night is due and the farmer is on the Overworld
+   * after dark (before midnight — a late step outside still finds it). One attempt per night. A
+   * real scarecrow becomes a solid temporary prop + crop ward; a mimic becomes a disguised
+   * `ScarecrowMimic` tagged `scarecrowMimic` (NOT `outdoorRaid`, so the raid cap and Fog-Wave pools
+   * never count it) and `despawnNightThreats` clears it at dawn / KeyR / load like the raid party.
+   * A socket tile the farmer is standing on is never picked (no solid prop on top of the player).
+   * @param {object} loc the active location
+   * @param {string} key the active location key
+   * @returns {object|null} the `state.scarecrowTonight` record, or null
+   */
+  function trySpawnNightScarecrow(loc, key) {
+    if (state.scarecrowTonight != null) return state.scarecrowTonight;
+    if (key !== OVERWORLD_KEY || loc?.key !== OVERWORLD_KEY) return null;
+    if (!isNight(world.clock) || world.clock >= MIDNIGHT_MINUTE) return null;
+    const day = session.state.daysPlayed ?? 1;
+    if (state.scarecrowAttemptedDay === day) return null;
+    if (session.state.night?.lightRegistry == null) return null;
+    const ts = loc.tileSize ?? SIM_TILE;
+    const plan = scarecrowPlanAt({
+      daysPlayed: day,
+      day1IntroDone: session.state.progression?.day1IntroDone === true,
+      beacons: session.state.beacons,
+      seed: world.seed ?? 0,
+      field: OVERWORLD_LANDMARKS.field,
+      isOpen: (tx, ty) => {
+        if (typeof loc.isTileOnMap === 'function' && !loc.isTileOnMap(tx, ty)) return false;
+        // Never stand the figure on the farmer's own tile: `isCollidingPosition` ignores the player,
+        // so a real scarecrow would otherwise turn solid on top of them (or a mimic spawn at 0 tiles).
+        if (tx === player.tilePoint.x && ty === player.tilePoint.y) return false;
+        if (loc.getObjectAt?.(tx, ty) != null) return false;
+        if (loc.getTerrainFeatureAt?.(tx, ty) != null) return false;
+        return !loc.isCollidingPosition({ x: tx * ts + 8, y: ty * ts + 16, width: 48, height: 32 }, player);
+      },
+    });
+    // Mark the attempt for any night the pure planner is due on, even when every socket is blocked,
+    // so the check runs once per night instead of every tick.
+    if (plan.reason === 'scarecrow-night' || plan.reason === 'no-socket') state.scarecrowAttemptedDay = day;
+    if (!plan.active) return null;
+    const { x: tx, y: ty } = plan.tile;
+    if (plan.mimic) {
+      const mimic = new ScarecrowMimic();
+      mimic.setTilePosition(tx, ty);
+      // Tagged `scarecrowMimic`, NOT `outdoorRaid`: the raid cap/counts (and the Fog-Wave pools)
+      // must never see the field figure as part of the night's raid party. despawnNightThreats
+      // clears it at dawn / KeyR / load and noteKilledMonsters counts its kill explicitly.
+      mimic.scarecrowMimic = true;
+      loc.addCharacter(mimic);
+      mimic._refreshCache(); // Q-158: refresh the lazily cached tilePoint / standingPixel
+      state.scarecrowTonight = { mimic: true, tile: { x: tx, y: ty }, monster: mimic, prop: null };
+    } else {
+      const prop = loc.addProp({ kind: 'scarecrow', tx, ty, solid: true });
+      state.scarecrowTonight = { mimic: false, tile: { x: tx, y: ty }, monster: null, prop };
+    }
+    return state.scarecrowTonight;
+  }
+
+  /** M19: the porch apron tiles an answered mimic's Crawlers spill onto (never the farmer's tile). */
+  function porchAmbushTiles(loc) {
+    const door = OVERWORLD_LANDMARKS.farmhouseDoor;
+    const candidates = [
+      { x: door.x, y: door.y + 1 }, { x: door.x - 1, y: door.y + 1 }, { x: door.x + 1, y: door.y + 1 },
+      { x: door.x - 2, y: door.y + 1 }, { x: door.x + 2, y: door.y + 1 },
+      { x: door.x, y: door.y + 2 }, { x: door.x - 1, y: door.y + 2 }, { x: door.x + 1, y: door.y + 2 },
+    ];
+    const ts = loc.tileSize ?? SIM_TILE;
+    const open = [];
+    for (const t of candidates) {
+      if (typeof loc.isTileOnMap === 'function' && !loc.isTileOnMap(t.x, t.y)) continue;
+      if (t.x === player.tilePoint.x && t.y === player.tilePoint.y) continue;
+      const box = { x: t.x * ts + 8, y: t.y * ts + 16, width: 48, height: 32 };
+      if (loc.isCollidingPosition(box, player)) continue;
+      open.push(t);
+    }
+    return open;
+  }
+
+  /** M19: answer the live Storm porch knock — the traveller's gift or the mimic's ambush. */
+  function answerPorchKnock(loc) {
+    const knock = state.porchKnock;
+    if (knock == null) return false;
+    const day = session.state.daysPlayed ?? 1;
+    state.porchKnock = null;
+    state.porchKnockDoneDay = day;
+    state.porchKnockTellPulse = null;
+    if (knock.outcome === 'traveller') {
+      audio.cue('doorCreak');
+      let dropped = false;
+      for (const gift of PORCH_KNOCK.travellerReward) {
+        if (!player.addItemToInventoryBool(createDebrisItem(gift.itemId, gift.stack))) {
+          // Pack full: the gift lands as porch debris at the farmer's feet instead of vanishing.
+          dropped = true;
+          loc.spawnObjectDebris?.(gift.itemId, player.tilePoint.x, player.tilePoint.y, player, gift.stack);
+        }
+      }
+      player.message = PORCH_KNOCK.lines.travellerAnswered;
+      toast(PORCH_KNOCK.lines.travellerAnswered);
+      if (dropped) toast('Your pack is full — the traveller’s gift is left on the porch.');
+    } else {
+      camera.shake = Math.max(camera.shake ?? 0, 1.4);
+      audio.cue('slash', { volume: 0.8 });
+      const tiles = porchAmbushTiles(loc);
+      const count = Math.min(PORCH_KNOCK.ambushCrawlers, tiles.length);
+      for (let i = 0; i < count; i++) {
+        const t = tiles[i % tiles.length];
+        const crawler = new BlightCrawler();
+        crawler.setTilePosition(t.x, t.y);
+        crawler.outdoorRaid = true;
+        crawler.porchAmbush = true;
+        loc.addCharacter(crawler);
+        crawler._refreshCache();
+      }
+      player.message = PORCH_KNOCK.lines.mimicAnswered;
+      toast(PORCH_KNOCK.lines.mimicAnswered);
+    }
+    return true;
+  }
+
+  /**
+   * M19: per-tick paranoia night driver (called by the time system after the clock tick): the
+   * scarecrow spawn attempt, the Storm porch knock window / tell lines / fade, all runtime-only.
+   */
+  function updateParanoiaNight(loc, key, minute, dt) {
+    trySpawnNightScarecrow(loc, key);
+    if (key !== OVERWORLD_KEY || loc?.key !== OVERWORLD_KEY) {
+      // The knock only runs while the farmer is on the Overworld: stepping indoors or into town
+      // leaves it unheard (the window still closes on the clock).
+      if (state.porchKnock != null && minute >= PORCH_KNOCK.endMinute) {
+        state.porchKnock = null;
+        state.porchKnockTellPulse = null;
+        state.porchKnockDoneDay = session.state.daysPlayed ?? 1;
+      }
+      return;
+    }
+    const day = session.state.daysPlayed ?? 1;
+    const storm = isStormNightNow();
+    // 1. Start the knock when its window opens on a Storm Night (once per night).
+    if (
+      state.porchKnock == null && state.porchKnockDoneDay !== day
+      && porchKnockWindowAt({ minute, stormNight: storm, resolvedTonight: state.porchKnockDoneDay === day })
+    ) {
+      const outcome = porchKnockOutcomeAt({ daysPlayed: day, seed: world.seed ?? 0 }).mimic ? 'mimic' : 'traveller';
+      state.porchKnock = { outcome, startedMinute: minute, elapsedMs: 0 };
+      // Seed the tell pulse to 0 so the first tell line lands on the NEXT cycle (3.6 s in), never
+      // on the tick after the start: the start toast and the 0.84 s three-knock cue get to play out.
+      state.porchKnockTellPulse = 0;
+      audio.cue('porchKnock');
+      toast(PORCH_KNOCK.lines.start);
+      return;
+    }
+    const knock = state.porchKnock;
+    if (knock == null) return;
+    // 2. Window closes unanswered: the knock fades and the night's latch closes.
+    if (minute >= PORCH_KNOCK.endMinute) {
+      state.porchKnock = null;
+      state.porchKnockTellPulse = null;
+      state.porchKnockDoneDay = day;
+      toast(PORCH_KNOCK.lines.fade);
+      return;
+    }
+    // 3. Tell lines while the farmer is near the farmhouse door (one toast per tell pulse).
+    knock.elapsedMs = (Number(knock.elapsedMs) || 0) + dt * 1000;
+    const door = OVERWORLD_LANDMARKS.farmhouseDoor;
+    const dist = Math.hypot(player.tilePoint.x - door.x, player.tilePoint.y - door.y);
+    const mimic = knock.outcome === 'mimic';
+    const tell = porchKnockTellsAt({ elapsedMs: knock.elapsedMs, mimic, distanceTiles: dist });
+    if (tell.tell && tell.pulse !== state.porchKnockTellPulse) {
+      state.porchKnockTellPulse = tell.pulse;
+      audio.cue('porchKnock', { volume: 0.55 });
+      toast(tell.line);
+      if (mimic) state.tellHints.knockMimic = true;
+      else state.tellHints.knockTraveller = true;
+    }
+  }
+
+  /**
+   * M19: tag disguised Wisp-Lures / Scarecrow Mimics with their current tell and fire the
+   * once-per-session teaching toasts the first time a tell shows (the painter reads `wispTell`,
+   * `tellGlint` and `tellHeadShift` off the monster).
+   */
+  function tagParanoiaTells(loc, monsters) {
+    if (monsters.length === 0) return;
+    const ptx = player.tilePoint.x;
+    const pty = player.tilePoint.y;
+    const elapsedMs = state.drift * 1000;
+    for (const monster of monsters) {
+      if (monster.archetype === 'wispLure' && monster.disguised === true) {
+        const dist = Math.hypot(monster.tilePoint.x - ptx, monster.tilePoint.y - pty);
+        const tell = wispTellAt({ elapsedMs, distanceTiles: dist, disguised: true });
+        monster.wispTell = tell.tell === true;
+        if (tell.tell && state.tellHints.wisp !== true) {
+          state.tellHints.wisp = true;
+          toast('The pale wisp’s flame gutters — no wind, no shadow. Real light does not do that.');
+        }
+      } else if (monster.archetype === 'wispLure') {
+        monster.wispTell = false; // revealed: the gutter tell is gone
+      } else if (monster.archetype === 'scarecrowMimic' && monster.disguised === true) {
+        const dx = ptx - monster.tilePoint.x;
+        const dy = pty - monster.tilePoint.y;
+        const dist = Math.hypot(dx, dy);
+        const tell = scarecrowTellAt({ elapsedMs, distanceTiles: dist, dxTiles: dx, mimic: true, disguised: true });
+        monster.tellGlint = tell.glint === true;
+        monster.tellHeadShift = tell.headShift ?? 0;
+        if (tell.watching && state.tellHints.scarecrow !== true) {
+          state.tellHints.scarecrow = true;
+          toast('The scarecrow’s head turns with a creak — it is watching you back.');
+        }
+      } else if (monster.archetype === 'scarecrowMimic') {
+        monster.tellGlint = false;
+        monster.tellHeadShift = 0;
+      }
+    }
   }
 
   /**
@@ -3982,7 +4272,9 @@ export function registerGame(engine, options = {}) {
     for (const loc of session.locations.values()) {
       for (let i = loc.characters.length - 1; i >= 0; i--) {
         const character = loc.characters[i];
-        if (character.isMonster === true && character.outdoorRaid === true) {
+        // M19 (Q-197): the Scarecrow Mimic carries its own `scarecrowMimic` tag (never `outdoorRaid`,
+        // so the raid cap and Fog-Wave pools ignore it) and leaves at dawn / KeyR / load with the raid.
+        if (character.isMonster === true && (character.outdoorRaid === true || character.scarecrowMimic === true)) {
           character.wailing = false;
           character.wailPulse = 0;
           loc.removeCharacter(character);
@@ -3997,6 +4289,9 @@ export function registerGame(engine, options = {}) {
     state.wailerSpawnedTonight = false;
     // M16 (Q-194): the echo-cycle per-night Wailer count resets with it.
     state.wailersSpawnedTonight = 0;
+    // M19 (Q-197): the Scarecrow Night figure (a real one's temporary prop included) and the Storm
+    // porch knock are per-night too — dawn, KeyR and a load all clear them here.
+    clearParanoiaNight();
   }
 
   /**
@@ -4027,6 +4322,11 @@ export function registerGame(engine, options = {}) {
       toast('The blight crawler destroyed your crop.');
     } else if (event.type === 'wispLunged') {
       particles.burst(cx, cy, COLORS.wispGlow, 10, 40);
+    } else if (event.type === 'scarecrowWoke') {
+      // M19 (Q-197): the scarecrow drops its disguise with a lunge — straw, a red glint and a lurch.
+      particles.burst(cx, cy, '#d8c07a', 12, 46);
+      camera.shake = Math.max(camera.shake ?? 0, 1);
+      toast('The scarecrow drops its disguise — it was never straw.');
     } else if (event.type === 'wailerScream') {
       // Q-172/Q-193: the ambient night scream, attenuated by distance and panned left/right
       // relative to the farmer (directional audio cue).
@@ -4580,6 +4880,9 @@ export function registerGame(engine, options = {}) {
         // is the one that survives when nightfall fires both; `maybeAutoOn` answers false for a lantern
         // already lit by hand, so a hand-lit bag never re-toasts.
         if (night && maybeAutoOn(night.lantern, world.clock)) toast('Nightfall — the lantern lights itself.');
+        // M19 (Q-197): the night's paranoia set-pieces — the Scarecrow Night figure (one attempt
+        // per night on the Overworld after dark) and the Storm porch knock's window / tell lines.
+        updateParanoiaNight(loc, key, minute, dt);
         if (world.clock >= DAY_END_MINUTE) {
           world.clock = DAY_END_MINUTE;
           // Milestone 4 (Chunk 5): the 2:00 AM pass-out is a Cozy Fail State trigger — it routes
@@ -4775,7 +5078,9 @@ export function registerGame(engine, options = {}) {
           // (Farmer.js L1759), so a swing in the mine reaches the mine's stones. The short-circuit order
           // is the source's: harvest is tested first, then the bin, and a press either took never reaches
           // the tool (L11633-11634).
-          const farmTookPress = loc === world && (tryHarvest(aim) || tryShip(aim));
+          // M19 (Q-197): harvest + ship are the ACTIVE field location's (Overworld or legacy Farm);
+          // the Mine and interiors keep the plain tool/item press.
+          const farmTookPress = (loc === world || loc.key === OVERWORLD_KEY) && (tryHarvest(aim) || tryShip(aim));
           // Milestone 4 (Q-152): the held sword's press path is wrapped ONCE per instance so the
           // resolver is the single combat driver — the wrapper replaces `doDamage`'s own
           // `damageMonster` arm, so a swing lands from the resolver and never double-lands. The
@@ -4931,7 +5236,11 @@ export function registerGame(engine, options = {}) {
         const nearNpc = npcNearTile(loc, promptTx, promptTy);
         // Touch has no E / V keys: the prompt names the on-screen USE button instead (the counter
         // browse lives on the dialogue card's "Browse shop" button there).
-        if (nearNpc != null) {
+        if (loc.key === OVERWORLD_KEY && state.porchKnock != null
+          && promptTx === OVERWORLD_LANDMARKS.farmhouseDoor.x && promptTy === OVERWORLD_LANDMARKS.farmhouseDoor.y) {
+          // M19 (Q-197): someone is knocking on the farmhouse door — answering it beats entering.
+          state.promptText = touchMode.isTouch ? 'USE: Answer the door' : '[E] Answer the door';
+        } else if (nearNpc != null) {
           state.promptText = touchMode.isTouch
             ? `USE: Talk to ${nearNpc.name}`
             : `[E] Talk to ${nearNpc.name} · [V] Browse the counter`;
@@ -5023,6 +5332,8 @@ export function registerGame(engine, options = {}) {
           // M13 (Q-192): Fog-Wall Nights make surface Crawlers chase the lit lantern. Night +
           // outdoors only (never leaks into daytime or the Mine).
           fogWall: loc.isOutdoors === true && isFogWallEffectNow(),
+          // M19 (Q-197): a real scarecrow on the field wards the crops around it from Crawler blight.
+          cropWards: activeCropWards(loc),
         };
         for (const event of tickMonsters(monsters, worldCtx, dt)) {
           handleMonsterEvent(event, loc);
@@ -5033,16 +5344,22 @@ export function registerGame(engine, options = {}) {
         const ftx = player.tilePoint.x;
         const fty = player.tilePoint.y;
         for (const monster of monsters) {
-          monster.threatTelegraph = telegraphFor(
-            monster.archetype,
-            Math.hypot(monster.tilePoint.x - ftx, monster.tilePoint.y - fty),
-          );
+          // M19 (Q-197): a disguised Scarecrow Mimic shows no danger telegraph — the red warning
+          // would give the mimic away before the farmer ever reads the tell.
+          monster.threatTelegraph = monster.archetype === 'scarecrowMimic' && monster.disguised === true
+            ? 0
+            : telegraphFor(
+                monster.archetype,
+                Math.hypot(monster.tilePoint.x - ftx, monster.tilePoint.y - fty),
+              );
           // The painter's pulse phase rides the shell's real-time drift (state.drift, the same clock
           // the HUD's curfew pulse breathes on) so even a stationary monster's warning ring pulses.
           monster.threatPulse = 0.5 + 0.5 * Math.sin(state.drift * 9 + (monster.position?.x ?? 0) * 0.01);
     // Q-167: the real-time clock for the 4-frame monster_anim loop (paintMonsterArt reads it).
     monster.animTime = state.drift;
         }
+        // M19 (Q-197): the Wisp-Lure gutter tell / Scarecrow Mimic head-turn tell + first-time hints.
+        tagParanoiaTells(loc, monsters);
       },
     },
     12,
@@ -5629,14 +5946,22 @@ export function registerGame(engine, options = {}) {
   function tryHarvest(aim) {
     // L11616: the cursor's pixel when the pointer is visible, otherwise `GetToolLocation()` — which with a
     // zeroed `lastClick` answers with the facing offset, so a keyboard pick takes the tile being faced.
+    // M19 (Q-197): the crop lookup asks the ACTIVE location (the unified Overworld is the real field;
+    // the legacy FarmWorld stays the fallback while nothing is active).
+    const loc = session.activeLocation ?? world;
     const pixel = aim ?? player.getToolLocation(null, true);
-    const tx = Math.trunc(pixel.x / world.tileSize);
-    const ty = Math.trunc(pixel.y / world.tileSize);
+    const ts = loc.tileSize ?? SIM_TILE;
+    const tx = Math.trunc(pixel.x / ts);
+    const ty = Math.trunc(pixel.y / ts);
 
-    const dirt = world.getTerrainFeatureAt(tx, ty);
+    const dirt = typeof loc.getTerrainFeatureAt === 'function' ? loc.getTerrainFeatureAt(tx, ty) : null;
     if (!dirt?.readyForHarvest?.()) return false;
 
     const data = Crop.tryGetData(dirt.crop?.seedIndex);
+    const gamble = dirt.crop?.gamble;
+    // M19 (Q-197): a Duskbell's harvest depends on its resolved overnight gamble (safe Duskbell /
+    // Duskbell Bloom / Hollow Husk); every other crop answers null here and keeps the data row.
+    const gambleHarvest = duskHarvestFor(dirt.crop?.seedIndex, gamble);
     // Milestone 5: the night-harvest gate — the pure predicate (`js/crops/harvestGates.js`) runs
     // BEFORE the engine's harvest arm (Q-148 discipline: Crop.js and the engine are never touched
     // for this). A `nightHarvestOnly` crop (Moon-Bloom) refuses the pick before nightfall with its
@@ -5661,18 +5986,22 @@ export function registerGame(engine, options = {}) {
     // resolves the content pack, which Harvest Hollow has not ported — the demo builds the same
     // `Object` from `CROP_DATA`, with an explicit `type` because the pack that would supply it
     // (Object.cs L894, `data.Type`) is absent and `canBeShipped` (L1624-1632) needs one.
+    const harvestItemId = gambleHarvest?.itemId ?? `(O)${data?.harvestItemId ?? ''}`;
+    const harvestName = gambleHarvest?.name ?? data?.harvestName ?? 'crop';
+    const harvestPrice = gambleHarvest?.price ?? data?.price ?? 0;
     const harvested = new StObject({
-      name: data?.harvestName ?? 'crop',
-      qualifiedItemId: `(O)${data?.harvestItemId ?? ''}`,
-      price: data?.price ?? 0,
+      name: harvestName,
+      qualifiedItemId: harvestItemId,
+      price: harvestPrice,
       type: 'Vegetable', // demo choice: the pack would set this from `Data/Objects`; see quirks.md
     });
     player.addItemToInventoryBool(harvested); // Crop.cs L623
     // Phase 14: the pick's farming XP, the source's own formula — `16 * ln(0.018 * price + 1)`,
     // rounded (Crop.cs L690-693). The `junimoHarvester == null` guard (L691) has no demo
     // counterpart — no junimo harvester is ported — so the grant is unconditional. The `price`
-    // it reads is the built item's own (`obj.Price`, L686-688), i.e. `data.price`.
-    player.gainExperience(0, Math.round(16 * Math.log(0.018 * (data?.price ?? 0) + 1)));
+    // it reads is the built item's own (`obj.Price`, L686-688), i.e. `harvestPrice` (the Duskbell
+    // verdict's price when a gamble resolved, otherwise `data.price`).
+    player.gainExperience(0, Math.round(16 * Math.log(0.018 * harvestPrice + 1)));
 
     const center = tileCenter(tx, ty);
     particles.burst(center.x, center.y, COLORS.cropHead, 12, 55);
@@ -5688,7 +6017,15 @@ export function registerGame(engine, options = {}) {
     });
     camera.shake = 2;
     player.swing = 0.18;
-    player.message = `Picked a ${data?.harvestName ?? 'crop'} — ship it at the bin for gold. ${world.harvested} today.`;
+    if (gamble === 'bloomed') {
+      player.message = `Picked a Duskbell Bloom — the gamble paid off! Ship it at the bin for gold. ${world.harvested} today.`;
+    } else if (gamble === 'withered') {
+      player.message = `Picked a Hollow Husk — the dark took its bloom. ${world.harvested} today.`;
+    } else if (gambleHarvest != null) {
+      player.message = `Picked a Duskbell — leave the next one one lit night to gamble for a Bloom. ${world.harvested} today.`;
+    } else {
+      player.message = `Picked a ${harvestName} — ship it at the bin for gold. ${world.harvested} today.`;
+    }
     return true;
   }
 
@@ -5714,12 +6051,51 @@ export function registerGame(engine, options = {}) {
     // L11616: the cursor's pixel when the pointer is visible, otherwise `GetToolLocation()` — the
     // same keyboard fallback `tryHarvest` above uses.
     const pixel = aim ?? player.getToolLocation(null, true);
-    for (const building of world.buildings) {
-      if (building.canLeftClick(pixel) && building.leftClicked(player)) {
-        return true; // L8117-8119 → L11632-11634: the press is consumed
+    // The legacy Farm's ShippingBin building only answers while the farmer is actually on the Farm
+    // (M19 review-proof: a click in the Mine or Overworld must never match the Farm's old rects).
+    if ((session.activeLocation ?? world) === world) {
+      for (const building of world.buildings) {
+        if (building.canLeftClick(pixel) && building.leftClicked(player)) {
+          return true; // L8117-8119 → L11632-11634: the press is consumed
+        }
       }
     }
-    return false; // L8127: no building (and no object) took it
+    // M19 (Q-197): the unified Overworld's shipping bin is the `bin` prop at the landmark. Its hit
+    // rect mirrors ShippingBin.canLeftClick (the footprint shifted up one tile and extended down
+    // one), and the ship mirrors ShippingBin.leftClicked: a shippable HELD item, the farmer within
+    // 2 tiles of the bin's front, into the legacy FarmWorld's shared bin so the overnight sale in
+    // `FarmWorld.dayUpdate` stays the one sale path.
+    const loc = session.activeLocation ?? world;
+    if (loc === world) return false; // L8127: no building (and no object) took it
+    if (loc.key !== OVERWORLD_KEY) return false;
+    const bin = OVERWORLD_LANDMARKS.shippingBin;
+    const ts = loc.tileSize ?? SIM_TILE;
+    const withinHit = pixel.x >= bin.x * ts && pixel.x < (bin.x + 1) * ts
+      && pixel.y >= (bin.y - 1) * ts && pixel.y < (bin.y + 1) * ts;
+    if (!withinHit) return false;
+    return shipHeldToBin();
+  }
+
+  /**
+   * M19 (Q-197): ship the farmer's held shippable item into the shared bin (the Overworld half of
+   * `ShippingBin.leftClicked`, ShippingBin.cs L182-196). Answers false when nothing shippable is in
+   * hand or the farmer is further than 2 tiles from the bin's front (the source's own gate).
+   * @returns {boolean} true when the item left the hand for the bin
+   */
+  function shipHeldToBin() {
+    const item = player.activeItem ?? null;
+    if (item?.canBeShipped?.() !== true) return false;
+    const bin = OVERWORLD_LANDMARKS.shippingBin;
+    // The Overworld bin is a 1x1 prop at the bin landmark, so the reach gate is measured to the
+    // bin's own tile (symmetric east/west; every adjacent tile is 1.0-1.41 tiles away).
+    const dx = player.tilePoint.x - bin.x;
+    const dy = player.tilePoint.y - bin.y;
+    if (Math.hypot(dx, dy) > 2) return false;
+    player.activeItem = null;
+    world.sharedShippingBin.add(item);
+    world.lastItemShipped = item;
+    toast(`Shipped ${item.name ?? 'goods'} — it sells overnight.`);
+    return true;
   }
 
   /**
@@ -6081,6 +6457,12 @@ export function registerGame(engine, options = {}) {
       if (info.kind === 'door') {
         const warp = typeof loc.warpAt === 'function' ? loc.warpAt(tx, ty) : null;
         if (warp) {
+          // M19 (Q-197): the Storm porch knock — answering the farmhouse door resolves tonight's
+          // visitor (a traveller's gift or a mimic's ambush) instead of entering the house.
+          if (loc.key === OVERWORLD_KEY && warp.key === 'Farmhouse' && state.porchKnock != null) {
+            answerPorchKnock(loc);
+            return true;
+          }
           // Milestone 3: a knock first — when the door is locked right now (the curfew gate's own
           // arithmetic, {@link doorIsLocked}) and a townsfolk is indoors behind it, the press is a
           // knock on the locked door (the selector's top pool) instead of the refusal toast the
@@ -6174,6 +6556,13 @@ export function registerGame(engine, options = {}) {
         // Milestone 3: the Diner's notice board — the errand queue. The overlay's rows run the
         // headless errand manager and report a perk back through `onPerk` (the lamp seed above).
         if (noticeBoardOverlay != null) noticeBoardOverlay.open();
+        return true;
+      }
+      if (info.kind === 'bin' && loc.key === OVERWORLD_KEY) {
+        // M19 (Q-197): E / X / touch on the Overworld's shipping bin ships the held item when the
+        // farmer is standing at the bin; otherwise the inspect line explains what the bin is for.
+        if (shipHeldToBin()) return true;
+        toast(info.message);
         return true;
       }
       toast(info.message);
@@ -6421,6 +6810,15 @@ export function registerGame(engine, options = {}) {
         particles.burst(center.x, center.y, '#d9c07a', 5, 22);
       }
       player.message = 'Seeds sown. Water them before morning.';
+      // M19 (Q-197): a first-time hint when Duskbell seeds go in — the gamble needs explaining.
+      if (state.duskbellHinted !== true) {
+        const sownLoc = session.activeLocation ?? world;
+        const sownDuskbell = result.sowed.some((tile) => String(sownLoc.getTerrainFeatureAt?.(tile.x, tile.y)?.crop?.seedIndex ?? '') === DUSK_GAMBLE.seedIndex);
+        if (sownDuskbell) {
+          state.duskbellHinted = true;
+          toast('Duskbell sown — a gamble: pick it ripe for 70g, or leave it one more night. Under steady light it blooms (220g); in the dark, or when a storm-sputtered lamp fails, it withers to a 6g husk.');
+        }
+      }
       return;
     }
 
@@ -6719,8 +7117,12 @@ export function registerGame(engine, options = {}) {
         // it as `farmSummary`; the mine cache drops the way `clearActiveMines` does (MineShaft.cs
         // L4758-4765). No host-owned key to skip: `hostDayKeys` is gone, so the farm rolls here like
         // every other location instead of through a separate `world.advanceDay` call.
-        const { day, farmSummary } = session.dispatch({ type: 'ADVANCE_DAY' });
+        const { day, farmSummary, duskGamble } = session.dispatch({ type: 'ADVANCE_DAY' });
         state.readyToHarvest = farmSummary?.ready ?? 0;
+        // M19 (Q-197): remember tonight's Duskbell gamble readout for the dawn toast (runtime-only).
+        state.lastDuskGamble = duskGamble != null && (duskGamble.bloomed + duskGamble.withered) > 0
+          ? { day, bloomed: duskGamble.bloomed, withered: duskGamble.withered }
+          : null;
 
         // Milestone 2: the new day starts at 6:00 AM. The clock is shell-owned (the `time` system ticks
         // `world.clock`), so the morning reset lives here — before the warp and the auto-save, for two
@@ -6841,6 +7243,18 @@ export function registerGame(engine, options = {}) {
             daysPlayed: session.state.daysPlayed,
           });
           if (morningLead != null) toast(`Lead: ${morningLead}${watcherNote}`);
+        }
+        // M19 (Q-197): the Duskbell gamble's dawn readout — what bloomed, what the dark took. It
+        // follows the lead so the morning's newest number is the last word when both fire.
+        if (state.lastDuskGamble != null) {
+          const bits = [];
+          if (state.lastDuskGamble.bloomed > 0) {
+            bits.push(`${state.lastDuskGamble.bloomed} Duskbell${state.lastDuskGamble.bloomed === 1 ? '' : 's'} bloomed`);
+          }
+          if (state.lastDuskGamble.withered > 0) {
+            bits.push(`${state.lastDuskGamble.withered} withered to husk${state.lastDuskGamble.withered === 1 ? '' : 's'}`);
+          }
+          toast(`Duskbells overnight: ${bits.join(', ')}.`);
         }
         // Phase 15: the night is the save point — the demo writes the `'auto'` slot through the
         // same command the save menu drives, after the rollover, the warp-home and the refill
@@ -7415,6 +7829,11 @@ export function registerGame(engine, options = {}) {
   // M18 (Q-196): light network + Lantern Sight seams for QA/tests.
   game.toggleLanternSight = toggleLanternSight;
   game.placeNetworkLight = placeNetworkLight;
+  // M19 (Q-197): paranoia-night / Dusk Gamble QA seams.
+  game.answerPorchKnock = () => answerPorchKnock(session.activeLocation ?? world);
+  game.trySpawnNightScarecrow = () => trySpawnNightScarecrow(session.activeLocation ?? world, session.activeLocationKey);
+  game.tryHarvest = tryHarvest;
+  game.tryShip = tryShip;
   game.beginNewRun = beginNewRun;
   // M16 (Q-194): The Valley Remembers — New Game+ seams for QA/tests (pure rules in valleyRemembers.js).
   game.beginNewGamePlus = beginNewGamePlus;

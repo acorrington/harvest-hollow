@@ -91,6 +91,9 @@ export const TELEGRAPH_RANGE_TILES = Object.freeze({
   hollowed: 3.0, // the standoff radius
   deepDweller: 2.2,
   wailer: 4.0, // Q-172: the midnight stalker's wail warning band
+  // M19 (Q-197): the scarecrow mimic's lunge band (lungeRangeTiles 2.0 + 0.4) — only once revealed;
+  // the shell suppresses the telegraph while the disguise is still up so it cannot give it away.
+  scarecrowMimic: 2.4,
   slime: 1.6,
 });
 

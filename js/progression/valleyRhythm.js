@@ -81,10 +81,10 @@ export function duskForecastAt({ daysPlayed = 1, day1IntroDone = false, beacons 
     case 'storm':
       return {
         ...base, tone: 'warning', color: FORECAST_COLORS.warning,
-        hud: 'Tonight — Storm. Streetlamps sputter; keep your own light close.',
-        eve: 'The 5:30 bell rings — wind is rising. A storm is coming with the dark; keep your own light close.',
+        hud: 'Tonight — Storm. Streetlamps sputter; keep Duskbells on steady light, and mind who knocks after 22:30.',
+        eve: 'The 5:30 bell rings — wind is rising. A storm is coming with the dark; keep your own light close and your Duskbells under a steady lamp.',
         nightfall: 'Nightfall — a storm breaks over the valley. Rain lashes the lamps and streetlamps sputter.',
-        hint: 'Storm Night: streetlamps blink in and out, and lightning splits the dark.',
+        hint: 'Storm Night: streetlamps and unlinked braziers sputter, a Duskbell can wither on a guttering lamp, and something may knock at your door after 22:30.',
       };
     case 'fogWall':
       return {

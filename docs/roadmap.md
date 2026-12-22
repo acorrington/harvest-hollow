@@ -1,8 +1,8 @@
-# Harvest Hollow — Roadmap (Milestones 10–18)
+# Harvest Hollow - Roadmap (Milestones 10-19)
 
 Seven player-facing pillars that take Harvest Hollow from cozy-farm demo to a finished, distinctive
-game, followed by the post-roadmap **M17** conversion/share/feedback pillar and **M18** tactical
-light-network pillar from the joint next-level brainstorm. Each milestone is gated by the same rules as M1–M9: pure headless logic under `js/`, shell
+game, followed by the post-roadmap **M17** conversion/share/feedback pillar, **M18** tactical
+light-network pillar and **M19** risk-crop/paranoia pillar from the joint next-level brainstorm. Each milestone is gated by the same rules as M1-M9: pure headless logic under `js/`, shell
 presentation under `games/harvest-hollow/`, no save-format bump unless strictly required, every
 deliberate behaviour numbered in `docs/quirks.md` and pinned by a headless test, and the generator
 kept byte-deterministic.
@@ -17,7 +17,8 @@ kept byte-deterministic.
 | **M15 — Atmosphere & Showcase** | 6. Atmosphere and showcase polish | Layered ambience, weather and dusk transitions, a photo mode, an in-game codex and first-time tips | **Implemented (Q-193)** |
 | **M16 — The Valley Remembers** | 7. Optional moonshot | Endless / New Game+ where the valley carries echoes of your last escape | **Implemented (Q-194)** |
 | **M17 — First 60 Seconds & The One-More-Night Loop** | 8. Conversion, share & feedback polish | Live dusk title + playable cold open, baked postcard/Night Strip PNGs, Dusk Forecast and a Morning Report | **Implemented (Q-195)** |
-| **M18 — Light Network & Lantern Sight** | 9. Tactical horror-farm | Paired Ember Braziers (ember-lines that halt Crawlers/block the Hollowed, storm-resistant when paired), directional Reflector Posts (10-tile beams), and a Lantern Sight planning overlay (coverage, radii, raid lanes) | **Implemented (Q-196)** |
+| **M18 - Light Network & Lantern Sight** | 9. Tactical horror-farm | Paired Ember Braziers (ember-lines that halt Crawlers/block the Hollowed, storm-resistant when paired), directional Reflector Posts (10-tile beams), and a Lantern Sight planning overlay (coverage, radii, raid lanes) | **Implemented (Q-196)** |
+| **M19 - Dusk Gamble & Paranoia Tells** | 10. Risk crops & paranoia | Duskbell night-bloom gamble (safe 70g Duskbell, 220g bloom under steady light, 6g husk in the dark or a Storm sputter), Scarecrow Nights (real crop ward or disguised Mimic with a head-turn tell), Wisp-Lure gutter tell, Storm porch knock (answer for a traveller's gift or a Crawler ambush), Overworld harvest/ship fix | **Implemented (Q-197)** |
 
 ## M10 — Nightfield (item 1: the farm matters after dark)
 
@@ -150,3 +151,44 @@ garden — "cozy tower-defense geometry" layered on the existing tiers with no s
   (`LanternSightLayer`, order 26) that always plans for 20:00 night: dark-pocket vs tier-coloured
   tile coverage, exact light-radius rings, ember/beam lines, and red inward **raid approach lanes**
   for unlit compass sectors at the 10 / 15 / 20-tile spawn rings. Reduced motion freezes the pulse.
+
+## M19 - Dusk Gamble & Paranoia Tells (post-roadmap pillar 10) - **Implemented (Q-197)**
+
+**Goal:** give the farm a high-risk, high-reward night decision and give the dark a few things worth
+being paranoid about - with tells a careful player can learn. No save-version bump (a resolved crop
+adds a conditional `gamble` key; the schema stays v8) and no new assets.
+
+- **Duskbell, the Dusk Gamble crop** (Clara, 55g seeds; two watered days, all seasons) - pick a mature
+  bud for the safe **Duskbell** (70g), or leave it one more night:
+  - under a stationary repel light shining at the rollover (torch, ward, static lamp, crop light,
+    reflector beam, ember-line) it **blooms** into a **Duskbell Bloom** (220g);
+  - in the dark - or under a Storm Night streetlamp / unlinked-brazier sputter, sampled
+    deterministically at the rollover beat - it withers to a **Hollow Husk** (6g);
+  - paired Ember Braziers resist the storm and hold a Duskbell through it; the carried lantern never
+    counts (it walks to bed with the farmer); resolved Duskbells keep their verdict (and save it
+    conditionally), and the dawn toast reports how many bloomed and withered.
+- **Scarecrow Nights** (nights 3, 7, 11, ... while Beacon #3 is unlit) - at nightfall a scarecrow
+  stands on one of four field-edge sockets around the Homestead field:
+  - a **real scarecrow** is a solid straw guardian that wards crops within 4.5 tiles from
+    Blight-Crawler blight and targeting;
+  - a **Scarecrow Mimic** (28 HP, 14 dmg, 2 Shadow Dust) is a monster disguised as the same figure -
+    no health bar, no danger telegraph, no soundtrack threat and no SWING prompt. Its tell: within
+    7 tiles its head turns toward the farmer and its eyes glint red every few seconds, and stepping
+    inside 2 tiles or landing a hit wakes it into a lunge and chase.
+- **Wisp-Lure decoy tell** - a disguised Wisp-Lure's pale flame gutters every few seconds while you
+  are within 7 tiles: no wind, no shadow.
+- **Storm porch knock** - on Storm Nights between 22:30 and 23:15 something knocks three times at
+  the farmhouse door. Answer it (`E` / the facing prompt) or leave it:
+  - a **traveller** calls through the rain (the tell) and leaves a Duskbell Bloom and two Duskbell
+    Seeds;
+  - a **mimic** knocks in three slow, even beats with no voice (the tell) and spills two
+    Blight-Crawlers onto the porch apron;
+  - ignoring it lets the knocking fade at 23:15 with no loss; the outcome is deterministic per
+    seed + night and fires once per Storm Night on the Overworld.
+- **Unified-Overworld farm loop fix** - harvesting, shipping and the ready-crop prompt now follow
+  the active location (Space/E picks Overworld crops, the smart primary reads HARVEST, the
+  Overworld shipping bin ships the held item into the shared bin's overnight sale), and the morning
+  crop counts come from the Overworld field instead of the legacy starter plot.
+- **Presentation** - Duskbell bud/bloom/husk crop art, scarecrow prop art, the mimic's disguised and
+  revealed bodies with the glint tell, the Wisp-Lure gutter overlay, a `porchKnock` procedural cue,
+  a paranoia-tells Field Guide tip, and Storm Dusk Forecast lines that name Duskbells and the knock.

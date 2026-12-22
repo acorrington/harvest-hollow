@@ -484,7 +484,7 @@ check('leads: nextLead names the first unlit beacon recipe from BEACON_RECIPES a
 // ---------------------------------------------------------------------------
 
 check('balance: telegraphFor maps distance to the danger band; every archetype has a band and fires at >= 0.5', () => {
-  assert.deepEqual(Object.keys(TELEGRAPH_RANGE_TILES).sort(), ['blightCrawler', 'deepDweller', 'hollowed', 'slime', 'wailer', 'wispLure']);
+  assert.deepEqual(Object.keys(TELEGRAPH_RANGE_TILES).sort(), ['blightCrawler', 'deepDweller', 'hollowed', 'scarecrowMimic', 'slime', 'wailer', 'wispLure']); // M19 (Q-197) added scarecrowMimic
   assert.equal(TELEGRAPH_RANGE_TILES.wailer, 4.0, 'Q-172: the Wailer telegraphs inside 4 tiles');
   for (const [archetype, range] of Object.entries(TELEGRAPH_RANGE_TILES)) {
     assert.equal(telegraphFor(archetype, 0), 1, `${archetype} at contact`);

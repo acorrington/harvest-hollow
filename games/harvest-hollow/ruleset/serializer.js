@@ -157,7 +157,10 @@ export const SAVE_GAME_TAG = 'harvest-hollow';
  * M16 (Q-194): NO version bump — New Game+ adds one OPTIONAL additive `progression.cycle` integer,
  * serialized only when positive (the conditional-key rule used by `npcs.taught` and
  * `crop.blightCount`), so ordinary-run payloads keep their exact v8 shape and old saves load as
- * first runs (cycle 0). The sanitizer caps corrupt values and drops non-positive/fractional ones. */
+ * first runs (cycle 0). The sanitizer caps corrupt values and drops non-positive/fractional ones.
+ * M19 (Q-197): NO version bump either — a resolved Duskbell gamble adds an OPTIONAL `gamble`
+ * (`'bloomed' | 'withered'`) key on the crop row, written only when the verdict exists (same
+ * conditional-key rule), so ordinary crops and older payloads keep their exact v8 shape. */
 export const SAVE_GAME_VERSION = 8;
 /** The four forge-upgradeable hotbar slots — mirrors ShopOverlay.js L48 `UPGRADE_SLOTS`. The
  * serializer is a headless leaf module, so the list is duplicated rather than imported from
@@ -388,6 +391,10 @@ function serializeTerrainFeature(feature) {
         // It rides conditionally (the npcs `taught` rule): a never-blighted crop and a v3
         // payload keep the bare shape, and the AI's `?? 0` default answers the absence.
         ...(typeof crop.blightCount === 'number' ? { blightCount: crop.blightCount } : {}),
+        // M19 (Q-197): a resolved Duskbell gamble rides conditionally on the same rule — only a
+        // mature Duskbell that has spent a night gambling carries `'bloomed' | 'withered'`, so
+        // ordinary crops and older saves keep their exact shape (no save-version bump, v8 stays).
+        ...(crop.gamble === 'bloomed' || crop.gamble === 'withered' ? { gamble: crop.gamble } : {}),
       };
     }
     return spec;
@@ -458,6 +465,9 @@ function deserializeTerrainFeature(spec, world) {
       // M4 (v4): restore the blight counter when the payload carries one (conditional key —
       // v3 payloads and never-blighted crops omit it; the AI's `?? 0` answers the absence).
       if (typeof spec.crop.blightCount === 'number') crop.blightCount = spec.crop.blightCount;
+      // M19 (Q-197): restore a resolved Duskbell gamble verdict (conditional key; absent on
+      // ordinary crops and older payloads — the harvest helper's absence default answers base).
+      if (spec.crop.gamble === 'bloomed' || spec.crop.gamble === 'withered') crop.gamble = spec.crop.gamble;
     }
     const dirt = new HoeDirt(spec.state ?? 0, null, { crop, fertilizer: spec.fertilizer ?? null });
     world.setTerrainFeature(dirt, tx, ty);

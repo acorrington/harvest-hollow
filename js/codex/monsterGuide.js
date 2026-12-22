@@ -222,6 +222,7 @@ export const FIELD_GUIDE_TIPS = Object.freeze([
   'After a hit you get about 1.2 s of invulnerability — kiting and spacing beat face-tanking.',
   'Contact damage rolls ±25% (minimum 1). Wisp-Lure stamina drain applies only when its hit lands.',
   'Danger telegraphs appear in each archetype’s strike band (Crawler 1.8, Wisp 2.9, Dweller 2.2, Hollowed 3.0, Wailer 4.0 tiles).',
+  'Paranoia tells: a disguised Wisp-Lure’s flame gutters with no wind; a scarecrow whose head turns to watch you is a Scarecrow Mimic (a real one guards the crops around it); storm-night knocks with no voice are never a friend.',
 ]);
 
 export const FIELD_GUIDE_LIGHT_TIPS = Object.freeze([

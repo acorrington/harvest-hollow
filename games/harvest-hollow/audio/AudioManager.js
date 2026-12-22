@@ -721,6 +721,15 @@ export function createAudioManager({ backend = null, onUnknownCue = null } = {})
           }
           return;
         }
+        // M19 (Q-197): the Storm porch knock — three slow, low knocks on the farmhouse door.
+        case 'porchKnock': {
+          const knocks = [[0, 0.26], [0.42, 0.22], [0.84, 0.26]];
+          for (const [delay, peak] of knocks) {
+            tone(ctx, master, { t0: t0 + delay, freq: 92, type: 'sine', dur: 0.16, peak: peak * volume, glideTo: 58 });
+            noiseVoice(ctx, master, noise, { t0: t0 + delay, dur: 0.07, peak: 0.07 * volume, filter: 'lowpass', filterFreq: 380 });
+          }
+          return;
+        }
         // Unreachable: ONE_SHOT_CUES guards the switch.
         default:
           return;

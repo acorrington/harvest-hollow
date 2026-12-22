@@ -34,6 +34,7 @@ import { drawEntity, drawMineTiles } from './renderer.js';
 import { SOURCE_TILE_SIZE } from '../../../js/constants.js';
 import { DIRT_STATE } from '../../../js/terrain/HoeDirt.js';
 import { CROP_LIGHT_SPECS } from '../../../js/crops/cropLights.js';
+import { isDuskbell } from '../../../js/crops/duskGamble.js';
 
 /** Tiles of slack kept around the viewport when deciding whether an entity is visible. */
 const CULL_MARGIN_TILES = 2;
@@ -459,6 +460,13 @@ export class SceneRenderer {
     // (Moon-Bloom moon-blue, Wick-Reed ember-amber) so they read apart from food crops by day.
     if (ready) {
       const seedId = String(crop.seedIndex ?? '');
+      // M19 (Q-197): the Duskbell gamble reads at a glance — a closed dusk-violet bud before the
+      // gamble, an open gold bloom (with halo) after a lit night, an ash-grey drooped husk after a
+      // dark one.
+      if (isDuskbell(seedId)) {
+        this._paintDuskbellHead(ctx, crop, x, baseY, size, height);
+        return;
+      }
       const isMoonBloom = seedId === CROP_LIGHT_SPECS.moonBloom.seedIndex;
       const isWickReed = seedId === CROP_LIGHT_SPECS.wickReed.seedIndex;
       const head = Math.max(2, Math.round(size * 0.38));
@@ -477,6 +485,59 @@ export class SceneRenderer {
       ctx.fillStyle = headHi;
       ctx.fillRect(x + Math.round((size - head) / 2), baseY - height - head, head, 1);
     }
+  }
+
+  /**
+   * M19 (Q-197): the Duskbell's head in its three states — ripe bud (closed dusk-violet bell with a
+   * gold lip), bloomed (open gold petals, pale core and a soft halo after a lit night), withered
+   * (bent stalk, ash-grey drooped husk and one fallen petal after the dark took it).
+   */
+  _paintDuskbellHead(ctx, crop, x, baseY, size, height) {
+    const cx = x + Math.round(size * 0.5);
+    const topY = baseY - height;
+    const verdict = crop.gamble;
+    if (verdict === 'withered') {
+      ctx.fillStyle = '#6f6357';
+      ctx.fillRect(cx - 1, topY - 4, 2, 6);
+      ctx.fillRect(cx + 1, topY, 5, 2);
+      const husk = Math.max(2, Math.round(size * 0.18));
+      ctx.fillStyle = '#8a7c6c';
+      ctx.fillRect(cx + 5, topY + 1, husk, Math.max(2, Math.round(size * 0.2)));
+      ctx.fillStyle = '#4a4038';
+      ctx.fillRect(cx + 5, topY + 1 + husk, 1, Math.max(2, Math.round(size * 0.13)));
+      ctx.fillStyle = '#a89a86';
+      ctx.fillRect(x + Math.round(size * 0.28), baseY - 2, Math.max(2, Math.round(size * 0.16)), 1);
+      return;
+    }
+    const head = Math.max(3, Math.round(size * 0.34));
+    const hx = x + Math.round((size - head) / 2);
+    const hy = topY - head;
+    if (verdict === 'bloomed') {
+      const halo = Math.round(size * 0.85);
+      ctx.fillStyle = 'rgba(255,222,140,0.20)';
+      ctx.fillRect(x + Math.round((size - halo) / 2), hy - Math.round(head * 0.5), halo, halo);
+      const petal = Math.max(2, Math.round(head * 0.45));
+      ctx.fillStyle = '#c9a6e8';
+      ctx.fillRect(hx - petal, hy + Math.round(head * 0.35), 1, petal);
+      ctx.fillStyle = '#ffe9a8';
+      ctx.fillRect(hx - petal, hy + Math.round(head * 0.35), petal, petal);
+      ctx.fillRect(hx + head, hy + Math.round(head * 0.35), petal, petal);
+      ctx.fillRect(hx, hy - Math.round(head * 0.3), head, head);
+      ctx.fillStyle = '#fff6d6';
+      ctx.fillRect(hx + Math.round(head * 0.25), hy + Math.round(head * 0.05), Math.max(1, Math.round(head * 0.5)), Math.max(1, Math.round(head * 0.5)));
+      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      ctx.fillRect(hx + 1, hy - Math.round(head * 0.3), Math.max(1, head - 2), 1);
+      return;
+    }
+    // Ripe, still un-gambled: a closed dusk-violet bell with a pale gold lip.
+    ctx.fillStyle = '#b892e0';
+    ctx.fillRect(hx, hy, head, head);
+    ctx.fillStyle = '#e7d2ff';
+    ctx.fillRect(hx + 1, hy, Math.max(1, head - 2), 1);
+    ctx.fillStyle = '#ffe08a';
+    ctx.fillRect(hx, hy + head - 1, head, 1);
+    ctx.fillStyle = '#7f5fae';
+    ctx.fillRect(hx + Math.round(head / 2) - 1, hy + head, 2, 2);
   }
 
   // -------------------------------------------------------------------------

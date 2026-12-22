@@ -164,6 +164,8 @@ const { FAIL_WAKE_STAMINA } = await import('../js/monsters/cozyFail.js');
 // M16 (Q-194): the pure echo rules and the overworld beacon landmarks the New Game+ check reads.
 const { echoCycle } = await import('../js/progression/valleyRemembers.js');
 const { OVERWORLD_KEY, OVERWORLD_LANDMARKS, OVERWORLD_START } = await import('../js/world/overworld.js');
+// M19 (Q-197): the pure paranoia-tell rules the shell's Storm knock / Scarecrow Night checks read.
+const paranoiaModule = await import('../js/monsters/paranoiaTells.js');
 const { titleMenuLayout: titleMenuLayoutForTest } = await import('../games/harvest-hollow/render/OverlayLayers.js');
 const { MineShaft } = await import('../js/locations/MineShaft.js');
 const { COLD_OPEN_STAGES } = await import('../js/progression/coldOpen.js');
@@ -4616,6 +4618,261 @@ check('Overworld tool verbs: the axe fells a scenery tree to a stump, the pickax
     assert.equal(overworld.getObjectAt(79, 88), fallen, 'the Fallen Tree stays on the roadblock');
   } finally {
     keys.up('Space');
+    doc.getElementById = savedGetElementById;
+    doc.documentElement = savedDocumentElement;
+  }
+});
+
+check('M19 Dusk Gamble & Paranoia Tells: Overworld harvest + shipping, Duskbell gamble + harvest verdicts, Storm porch knock, Scarecrow Night, resets', () => {
+  const canvas = makeCanvas({ parentWidth: 2560, parentHeight: 1440 });
+  const savedGetElementById = doc.getElementById;
+  const savedDocumentElement = doc.documentElement;
+  doc.getElementById = (id) => (id === 'game' ? canvas : null);
+  doc.documentElement = { setAttribute() {}, dataset: {} };
+  try {
+    const game = mainModule.startGame({ canvas });
+    const engine = game.engine;
+    const { session, player, world } = game;
+    engine.stop();
+    own(engine);
+    engine.start();
+    keys.down('Enter');
+    keys.up('Enter');
+    drive(engine, 2);
+    assert.equal(game.state.screen, 'playing');
+    const overworld = session.locations.get(OVERWORLD_KEY);
+    const F = OVERWORLD_LANDMARKS.field;
+    const countItem = (id) => (player.items?.asArray?.() ?? []).reduce((n, it) => n + (it?.qualifiedItemId === id ? (it.stack ?? 0) : 0), 0);
+    const pressSpace = () => {
+      keys.down('Space');
+      drive(engine, 1);
+      keys.up('Space');
+      drive(engine, 2);
+    };
+    player.grantStarterChestGear();
+
+    // 1. Overworld harvest: the unified field's mature crop is picked by Space and the smart
+    //    primary reads HARVEST (the M8+ farm loop used to read the legacy FarmWorld only).
+    const tx = F.x0 + 2;
+    const ty = F.y0 + 2;
+    overworld.season = 'fall';
+    const dirt = overworld.setTerrainFeature(new mainModule.HoeDirt(mainModule.DIRT_STATE.WATERED, overworld), tx, ty);
+    assert.equal(dirt.plant('951'), true, 'turnip planted on the Overworld field');
+    dirt.crop.currentPhase = dirt.crop.phaseDays.length - 1;
+    dirt.crop.dayOfCurrentPhase = 0;
+    assert.equal(dirt.readyForHarvest(), true);
+    player.centerOnTile(tx, ty + 1);
+    player.facingDirection = mainModule.FACING.UP;
+    player.selectSlot(0);
+    drive(engine, 1);
+    assert.equal(game.readTouchAction().label, 'HARVEST', 'the smart primary reads HARVEST on the Overworld');
+    const harvestedBefore = world.harvested;
+    pressSpace();
+    assert.equal(dirt.crop ?? null, null, 'the mature turnip left the dirt');
+    assert.equal(countItem('(O)950'), 1, 'the turnip landed in the pack');
+    assert.equal(world.harvested, harvestedBefore + 1, 'the harvest counter moved');
+    assert.match(player.message, /Picked a Turnip/);
+
+    // 2. Overworld shipping: hold the turnip at the bin's front tile and press Space -> it goes
+    //    into the shared bin (the overnight sale path) and leaves the hand.
+    const turnipSlot = player.items.items.findIndex((s) => s?.qualifiedItemId === '(O)950');
+    assert.ok(turnipSlot >= 0);
+    player.selectSlot(turnipSlot);
+    player.centerOnTile(OVERWORLD_LANDMARKS.shippingBin.x, OVERWORLD_LANDMARKS.shippingBin.y + 1);
+    player.facingDirection = mainModule.FACING.UP;
+    drive(engine, 1);
+    pressSpace();
+    assert.equal(world.lastItemShipped?.qualifiedItemId, '(O)950', 'the held turnip shipped into the shared bin');
+    assert.equal(world.sharedShippingBin.items.some((i) => i?.qualifiedItemId === '(O)950'), true);
+    assert.equal(countItem('(O)950'), 0, 'shipped turnip left the pack');
+    assert.match(game.state.toast, /Shipped Turnip/);
+
+    // 3. Duskbell gamble + harvest verdicts through KeyT (a clear Night 3 rollover):
+    //    a torch-lit mature Duskbell blooms (O)972; a dark one withers to (O)973.
+    session.state.daysPlayed = 3;
+    session.state.progression.day1IntroDone = true;
+    session.state.progression.beatIndex = 4;
+    session.state.beacons = { homestead: false, woods: false, mine: false };
+    const litX = F.x0 + 3;
+    const litY = F.y0 + 3;
+    const darkX = F.x1 - 2;
+    const darkY = F.y1 - 1;
+    const plantDuskbell = (x, y) => {
+      const d = overworld.setTerrainFeature(new mainModule.HoeDirt(mainModule.DIRT_STATE.WATERED, overworld), x, y);
+      assert.equal(d.plant('970'), true, `Duskbell planted at ${x},${y}`);
+      d.crop.currentPhase = d.crop.phaseDays.length - 1;
+      d.crop.dayOfCurrentPhase = 0;
+      return d;
+    };
+    const litDirt = plantDuskbell(litX, litY);
+    const darkDirt = plantDuskbell(darkX, darkY);
+    lightRegistryModule.placeLight(session.state.night.lightRegistry, {
+      locationKey: OVERWORLD_KEY, x: litX, y: litY - 1, kind: 'torch', nightsLeft: 2,
+    });
+    game.world.clock = 720;
+    keys.down('KeyT');
+    keys.up('KeyT');
+    drive(engine, 90);
+    assert.equal(game.state.sleeping, false, 'woke from the rollover');
+    assert.equal(litDirt.crop.gamble, 'bloomed', 'torch-lit Duskbell bloomed overnight');
+    assert.equal(darkDirt.crop.gamble, 'withered', 'dark Duskbell withered overnight');
+    assert.equal(game.state.lastDuskGamble.bloomed, 1);
+    assert.equal(game.state.lastDuskGamble.withered, 1);
+    assert.match(game.state.toast, /Duskbells overnight: 1 Duskbell bloomed, 1 withered to husk/);
+    // Harvest the bloomed one and the husk: the verdict picks the item.
+    player.centerOnTile(litX, litY + 1);
+    player.facingDirection = mainModule.FACING.UP;
+    player.selectSlot(0);
+    drive(engine, 1);
+    pressSpace();
+    assert.equal(countItem('(O)972'), 1, 'the bloomed Duskbell yields a Duskbell Bloom');
+    assert.match(player.message, /Duskbell Bloom/);
+    player.centerOnTile(darkX, darkY + 1);
+    player.facingDirection = mainModule.FACING.UP;
+    drive(engine, 1);
+    pressSpace();
+    assert.equal(countItem('(O)973'), 1, 'the withered Duskbell yields a Hollow Husk');
+    assert.match(player.message, /Hollow Husk/);
+    // A Duskbell harvested before the gamble yields the safe (O)971.
+    const safeDirt = plantDuskbell(F.x0 + 5, F.y0 + 3);
+    player.centerOnTile(F.x0 + 5, F.y0 + 4);
+    player.facingDirection = mainModule.FACING.UP;
+    drive(engine, 1);
+    pressSpace();
+    assert.equal(countItem('(O)971'), 1, 'an un-gambled Duskbell yields the safe Duskbell');
+    assert.equal(safeDirt.crop ?? null, null);
+
+    // 4. Storm porch knock: Storm Night 4 at 22:31 starts the knock on the Overworld; the tell line
+    //    matches the deterministic outcome; answering the farmhouse door resolves it (both arms).
+    session.state.daysPlayed = 4;
+    session.state.beacons = { homestead: false, woods: false, mine: false };
+    game.state.scarecrowTonight = null;
+    game.state.scarecrowAttemptedDay = 4; // not a scarecrow night anyway; keep the field clear
+    player.centerOnTile(OVERWORLD_LANDMARKS.farmhouseDoor.x, OVERWORLD_LANDMARKS.farmhouseDoor.y + 1);
+    player.facingDirection = mainModule.FACING.UP;
+    game.world.clock = paranoiaModule.PORCH_KNOCK.startMinute + 1;
+    game.state.audioPrevMinute = game.world.clock;
+    game.state.phase = 'night';
+    drive(engine, 1);
+    const expectedMimic = paranoiaModule.porchKnockOutcomeAt({ daysPlayed: 4, seed: world.seed ?? 0 }).mimic;
+    assert.ok(game.state.porchKnock != null, 'the Storm porch knock started inside the window');
+    assert.equal(game.state.porchKnock.outcome, expectedMimic ? 'mimic' : 'traveller', 'outcome matches the pure rule');
+    assert.match(game.state.toast, /knocks at the farmhouse door/);
+    // The start toast survives the next ticks (the tell pulse is seeded to 0 at start); the first
+    // tell line arrives on the next 3.6 s cycle.
+    drive(engine, 3);
+    assert.match(game.state.toast, /knocks at the farmhouse door/, 'start toast is not clobbered by an instant tell');
+    assert.equal(game.state.porchKnockTellPulse, 0, 'tell pulse seeded so the first tell waits for cycle 1');
+    game.state.porchKnock.elapsedMs = paranoiaModule.PORCH_KNOCK.tellEveryMs + 50;
+    drive(engine, 1);
+    assert.equal(game.state.porchKnockTellPulse, 1, 'the tell lands on cycle 1');
+    assert.match(game.state.toast, expectedMimic ? /No voice/ : /voice under the rain/, 'the tell line names the truth');
+    assert.match(game.state.promptText, /Answer the door/, 'the facing door prompts Answer the door');
+    const bloomsBefore = countItem('(O)972');
+    const seedsBefore = countItem('(O)970');
+    keys.down('KeyE');
+    drive(engine, 1);
+    keys.up('KeyE');
+    drive(engine, 1);
+    assert.equal(game.state.porchKnock, null, 'answering resolved the knock');
+    if (expectedMimic) {
+      const ambush = overworld.characters.filter((c) => c.isMonster === true && c.porchAmbush === true);
+      assert.equal(ambush.length, 2, 'a mimic door spills out two Blight-Crawlers');
+      assert.match(game.state.toast, /Blight-Crawlers spill out/);
+      for (const c of ambush) overworld.removeCharacter(c);
+    } else {
+      assert.equal(countItem('(O)972'), bloomsBefore + 1, 'the traveller gifts a Duskbell Bloom');
+      assert.equal(countItem('(O)970'), seedsBefore + 2, 'the traveller gifts two Duskbell Seeds');
+      assert.match(game.state.toast, /soaked traveller/);
+    }
+    // The other arm, forced for coverage (the deterministic seed only picks one on Night 4).
+    game.state.porchKnock = { outcome: expectedMimic ? 'traveller' : 'mimic', startedMinute: 1351, elapsedMs: 0 };
+    game.state.porchKnockDoneDay = 0;
+    const b2 = countItem('(O)972');
+    const s2 = countItem('(O)970');
+    keys.down('KeyE');
+    drive(engine, 1);
+    keys.up('KeyE');
+    drive(engine, 1);
+    if (expectedMimic) {
+      assert.equal(countItem('(O)972'), b2 + 1);
+      assert.equal(countItem('(O)970'), s2 + 2);
+    } else {
+      const ambush = overworld.characters.filter((c) => c.isMonster === true && c.porchAmbush === true);
+      assert.equal(ambush.length, 2);
+      for (const c of ambush) overworld.removeCharacter(c);
+    }
+    // Unanswered: the window closes at 23:15 and the knock fades.
+    game.state.porchKnock = { outcome: 'mimic', startedMinute: 1351, elapsedMs: 0 };
+    game.state.porchKnockDoneDay = 0;
+    game.world.clock = paranoiaModule.PORCH_KNOCK.endMinute;
+    game.state.audioPrevMinute = game.world.clock;
+    drive(engine, 1);
+    assert.equal(game.state.porchKnock, null, 'the knock stops at 23:15');
+    assert.match(game.state.toast, /knocking stops/);
+    assert.equal(game.state.porchKnockDoneDay, 4, 'the per-night latch closes');
+    // Same night again: no second knock.
+    game.world.clock = paranoiaModule.PORCH_KNOCK.startMinute + 5;
+    game.state.audioPrevMinute = game.world.clock;
+    drive(engine, 2);
+    assert.equal(game.state.porchKnock, null, 'the knock fires once per Storm Night');
+
+    // 5. Scarecrow Night (Night 7): the figure stands on a field-edge socket. Try seeds until both
+    //    the real-guardian and the disguised-mimic arms have been exercised through the shell.
+    session.state.daysPlayed = 7;
+    session.state.beacons = { homestead: false, woods: false, mine: false };
+    const sockets = paranoiaModule.scarecrowSockets(F);
+    const cleanupScarecrow = () => {
+      const s = game.state.scarecrowTonight;
+      if (s == null) return;
+      if (s.mimic === true && s.monster != null) overworld.removeCharacter(s.monster);
+      else if (s.tile != null) overworld.removeObjectAt(s.tile.x, s.tile.y);
+      game.state.scarecrowTonight = null;
+      game.state.scarecrowAttemptedDay = 0;
+    };
+    let sawReal = false;
+    let sawMimic = false;
+    const savedSeed = world.seed;
+    for (let seed = 1; seed <= 4 && !(sawReal && sawMimic); seed++) {
+      cleanupScarecrow();
+      world.seed = seed;
+      game.world.clock = 1200;
+      game.state.audioPrevMinute = game.world.clock;
+      game.state.phase = 'night';
+      drive(engine, 1);
+      const s = game.state.scarecrowTonight;
+      assert.ok(s != null, `seed ${seed}: a scarecrow stood on Night 7`);
+      assert.ok(sockets.some((t) => t.x === s.tile.x && t.y === s.tile.y), 'the figure stands on a field-edge socket');
+      if (s.mimic === true) {
+        sawMimic = true;
+        assert.equal(s.monster?.archetype, 'scarecrowMimic');
+        assert.equal(s.monster.disguised, true);
+        assert.equal(s.monster.outdoorRaid === true, false, 'the mimic never joins the raid cap pool');
+        assert.equal(s.monster.threatTelegraph, 0, 'no danger telegraph while disguised');
+        // A valid kill counts as a night thing turned back.
+        game.noteKilledMonsters([s.monster]);
+        assert.ok(game.state.nightStats.monstersKilled >= 1);
+      } else {
+        sawReal = true;
+        assert.equal(overworld.getObjectAt(s.tile.x, s.tile.y)?.kind, 'scarecrow', 'a real scarecrow is a solid prop');
+        // The real one wards crops: a Crawler AI ctx from the shell would carry its tile as cropWards.
+        assert.equal(paranoiaModule.cropWardCovers([{ x: s.tile.x, y: s.tile.y, radius: paranoiaModule.SCARECROW_NIGHT.wardRadius }], s.tile.x, s.tile.y), true);
+      }
+    }
+    assert.equal(sawReal && sawMimic, true, 'both the real scarecrow and the mimic spawned across seeds');
+    world.seed = savedSeed;
+    cleanupScarecrow();
+    // 6. Resets: KeyR clears the paranoia hints / knock latches and the last gamble readout.
+    game.state.tellHints.wisp = true;
+    game.state.duskbellHinted = true;
+    keys.down('KeyR');
+    keys.up('KeyR');
+    drive(engine, 1);
+    assert.equal(game.state.tellHints.wisp, false, 'KeyR resets the tell hints');
+    assert.equal(game.state.duskbellHinted, false, 'KeyR resets the Duskbell hint latch');
+    assert.equal(game.state.lastDuskGamble, null, 'KeyR clears the last gamble readout');
+    assert.equal(game.state.scarecrowTonight, null, 'KeyR leaves no scarecrow behind');
+  } finally {
     doc.getElementById = savedGetElementById;
     doc.documentElement = savedDocumentElement;
   }

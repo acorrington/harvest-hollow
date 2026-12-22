@@ -127,6 +127,16 @@ export const ITEM_EMBER_BEET_SEEDS = '(O)968';
 /** Ember-beet — the hearty harvest: +45 stamina / +10 health, the mine-dive ration. */
 export const ITEM_EMBER_BEET = '(O)969';
 
+// --- the Milestone-19 Dusk Gamble band: the night-bloom risk crop (demo choices, Q-197) ----------
+/** Duskbell seeds — the gamble crop's sowing item (CROP_DATA key 970); Clara sells them at 55g. */
+export const ITEM_DUSKBELL_SEEDS = '(O)970';
+/** Duskbell — a mature Duskbell's safe harvest before any overnight gamble (70g). */
+export const ITEM_DUSKBELL = '(O)971';
+/** Duskbell Bloom — a Duskbell left overnight under stationary light (220g). */
+export const ITEM_DUSKBELL_BLOOM = '(O)972';
+/** Hollow Husk — a Duskbell that spent a night in the dark and withered (6g). */
+export const ITEM_HOLLOW_HUSK = '(O)973';
+
 // ---------------------------------------------------------------------------
 // Routine boundaries (absolute minutes — the day runs 360..1560)
 // ---------------------------------------------------------------------------
@@ -363,6 +373,10 @@ const CLARA = Object.freeze({
       // the stamina ration — both below Golden Squash's 12g/day cash niche, Q-165).
       [ITEM_WICK_REED_SEEDS]: 35,
       [ITEM_EMBER_BEET_SEEDS]: 50,
+      // M19 (Q-197): the Dusk Gamble seed. 55g -> 70g safe Duskbell over 2 days (a thin margin, the
+      // point of the gamble), 220g Duskbell Bloom if the mature bud is left one lit night, 6g Hollow
+      // Husk if the night is dark or a storm-sputtered lamp lets it down.
+      [ITEM_DUSKBELL_SEEDS]: 55,
       [ITEM_LANTERN_OIL]: 75,
       [ITEM_AMBER_OIL]: 120,
       [ITEM_DUSK_TONIC]: 100,
@@ -379,6 +393,10 @@ const CLARA = Object.freeze({
       // Milestone 9: the survival-coupled harvests (same prices as their itemCatalog rows).
       [ITEM_WICK_REED]: 45,
       [ITEM_EMBER_BEET]: 80,
+      // M19 (Q-197): the Duskbell gamble's three possible harvests.
+      [ITEM_DUSKBELL]: 70,
+      [ITEM_DUSKBELL_BLOOM]: 220,
+      [ITEM_HOLLOW_HUSK]: 6,
       [ITEM_WOOD]: 8,
       [ITEM_STONE]: 15,
     }),

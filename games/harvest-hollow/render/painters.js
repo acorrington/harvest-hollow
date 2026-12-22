@@ -147,6 +147,76 @@ function monsterPx(ctx, x, y, color) {
   ctx.fillRect(x, y, 1, 1);
 }
 
+/**
+ * M19 (Q-197): the scarecrow figure a Scarecrow Mimic wears while disguised — a straw man on a
+ * post with a patched coat, sack head and wide hat. `glint` draws the tell: the head shifts
+ * `headShift` (-1/0/1) toward the farmer and two red eye-lights catch instead of stitched eyes.
+ */
+function paintScarecrowFigure(ctx, { glint = false, headShift = 0 } = {}) {
+  ctx.fillStyle = 'rgba(0,0,0,0.28)';
+  ctx.fillRect(-7, -2, 14, 3);
+  // post + crossbar arms
+  ctx.fillStyle = '#5a4028';
+  ctx.fillRect(-1, -26, 2, 28);
+  ctx.fillRect(-10, -18, 20, 2);
+  // straw at the sleeve ends + neck
+  ctx.fillStyle = '#d9b552';
+  ctx.fillRect(-13, -19, 4, 2); ctx.fillRect(9, -19, 4, 2);
+  ctx.fillRect(-13, -17, 2, 3); ctx.fillRect(11, -17, 2, 3);
+  ctx.fillRect(-4, -22, 8, 2);
+  // patched coat
+  ctx.fillStyle = '#6b5a45';
+  ctx.fillRect(-6, -20, 12, 12);
+  ctx.fillStyle = '#7d6a52';
+  ctx.fillRect(-5, -18, 10, 3);
+  ctx.fillStyle = '#8a7a60';
+  ctx.fillRect(1, -15, 4, 4);
+  ctx.fillStyle = '#4a3d2e';
+  ctx.fillRect(-6, -9, 12, 1);
+  ctx.fillStyle = '#d9b552';
+  for (let i = -5; i <= 5; i += 2) ctx.fillRect(i, -8, 1, 2);
+  // burlap sack head + wide hat
+  const hx = -4 + (Number(headShift) || 0);
+  ctx.fillStyle = '#b89b6a';
+  ctx.fillRect(hx, -31, 8, 9);
+  ctx.fillStyle = '#9c8256';
+  ctx.fillRect(hx, -24, 8, 1);
+  ctx.fillStyle = '#4a3a2a';
+  ctx.fillRect(hx - 3, -32, 14, 2);
+  ctx.fillStyle = '#5c4a36';
+  ctx.fillRect(hx - 1, -36, 10, 4);
+  ctx.fillStyle = '#d9b552';
+  ctx.fillRect(hx, -31, 8, 1);
+  if (glint) {
+    ctx.fillStyle = '#ff4d3a';
+    ctx.fillRect(hx + 1, -28, 2, 2);
+    ctx.fillRect(hx + 5, -28, 2, 2);
+    ctx.fillStyle = '#ffd0c0';
+    monsterPx(ctx, hx + 1, -28, '#ffd0c0');
+    monsterPx(ctx, hx + 5, -28, '#ffd0c0');
+  } else {
+    ctx.fillStyle = '#3a2e20';
+    ctx.fillRect(hx + 1, -28, 2, 2);
+    ctx.fillRect(hx + 5, -28, 2, 2);
+    ctx.fillRect(hx + 2, -23, 4, 1);
+  }
+}
+
+/**
+ * M19 (Q-197): the Wisp-Lure's decoy tell — a broken cold ring and a washed-out flame stub over the
+ * disguised lure while its gutter pulse is up (`monster.wispTell`).
+ */
+function paintWispGutterTell(ctx) {
+  ctx.fillStyle = 'rgba(111,196,216,0.78)';
+  ctx.fillRect(-11, -16, 2, 2); ctx.fillRect(-11, -8, 2, 2);
+  ctx.fillRect(9, -16, 2, 2); ctx.fillRect(9, -8, 2, 2);
+  ctx.fillRect(-4, -20, 2, 1); ctx.fillRect(2, -20, 2, 1);
+  ctx.fillStyle = 'rgba(16,34,44,0.55)';
+  ctx.fillRect(-5, -15, 10, 8);
+  ctx.fillStyle = 'rgba(216,244,248,0.85)';
+  ctx.fillRect(-1, -7, 2, 3);
+}
+
 function paintMonsterArt(ctx, monster, atlases = null) {
   if (monster.isMonster !== true) return; // the nominal tag — the base Character answers false
   if (monster.health <= 0) return; // the dead are removed from `characters` by `onMonsterKilled`; never paint one
@@ -163,6 +233,18 @@ function paintMonsterArt(ctx, monster, atlases = null) {
   ctx.save();
   ctx.translate(Math.round(ax + flinchShift), Math.round(ay));
   ctx.scale(PIXEL_ZOOM, PIXEL_ZOOM);
+
+  // M19 (Q-197): a disguised Scarecrow Mimic IS the scarecrow — the same silhouette as a real
+  // one, with no health bar and no telegraph. Its only tell (`tellGlint` / `tellHeadShift`, tagged
+  // by the shell from `scarecrowTellAt`) is the head turning toward the farmer with red eye-lights.
+  if (monster.archetype === 'scarecrowMimic' && monster.disguised === true) {
+    paintScarecrowFigure(ctx, {
+      glint: monster.tellGlint === true,
+      headShift: Number(monster.tellHeadShift) || 0,
+    });
+    ctx.restore();
+    return;
+  }
 
   // Shadow first, then the body — the same ART-scale primitives as the farmer. The Wisp-Lure
   // floats, so it gets a smaller shadow; everything else plants a full-width one.
@@ -236,6 +318,10 @@ function paintMonsterArt(ctx, monster, atlases = null) {
       ctx.fillRect(-hw - 2, 1, hw * 2 + 4, 2);
       ctx.fillRect(-hw - 3, -1, 2, 2);
       ctx.fillRect(hw + 1, -1, 2, 2);
+    }
+    // M19 (Q-197): the Wisp-Lure decoy tell overlay (disguised + wispTell up).
+    if (monster.archetype === 'wispLure' && monster.disguised === true && monster.wispTell === true) {
+      paintWispGutterTell(ctx);
     }
     ctx.restore();
     return;
@@ -398,6 +484,49 @@ function paintMonsterArt(ctx, monster, atlases = null) {
       barFill = COLORS.healthBar;
       break;
     }
+    case 'scarecrowMimic': {
+      // M19 (Q-197): the disguise is off — a lanky straw thing on splintered post legs, ragged coat
+      // arms flung wide, a lolling sack head with two burning eyes and an askew hat.
+      ctx.fillStyle = '#5a4028';
+      ctx.fillRect(-9, -10, 3, 10); ctx.fillRect(6, -10, 3, 10);
+      ctx.fillRect(-4, -8, 2, 8); ctx.fillRect(2, -8, 2, 8);
+      ctx.fillStyle = '#d9b552';
+      ctx.fillRect(-10, -9, 2, 3); ctx.fillRect(8, -9, 2, 3);
+      ctx.fillRect(-6, -24, 1, 3); ctx.fillRect(-3, -25, 1, 4); ctx.fillRect(2, -25, 1, 4); ctx.fillRect(5, -24, 1, 3);
+      ctx.fillStyle = '#6b5a45';
+      ctx.fillRect(-6, -18, 12, 9);
+      ctx.fillStyle = '#7d6a52';
+      ctx.fillRect(-5, -16, 10, 2);
+      ctx.fillStyle = '#4a3d2e';
+      ctx.fillRect(-6, -11, 3, 3); ctx.fillRect(-1, -10, 2, 2); ctx.fillRect(3, -11, 3, 2);
+      ctx.fillStyle = '#8a7a60';
+      ctx.fillRect(2, -15, 4, 3);
+      ctx.fillStyle = '#b89b6a';
+      ctx.fillRect(-5, -27, 9, 8);
+      ctx.fillStyle = '#9c8256';
+      ctx.fillRect(-5, -20, 9, 1);
+      ctx.fillStyle = '#ff4d3a';
+      ctx.fillRect(-4, -24, 3, 2); ctx.fillRect(1, -24, 3, 2);
+      ctx.fillStyle = '#ffd0c0';
+      monsterPx(ctx, -4, -24, '#ffd0c0'); monsterPx(ctx, 1, -24, '#ffd0c0');
+      ctx.fillStyle = '#2a1c14';
+      ctx.fillRect(-3, -21, 6, 2);
+      ctx.fillStyle = '#f4f0e4';
+      monsterPx(ctx, -2, -21, '#f4f0e4'); monsterPx(ctx, 1, -21, '#f4f0e4');
+      ctx.fillStyle = '#5c4a36';
+      ctx.fillRect(-8, -29, 12, 2);
+      ctx.fillRect(-4, -33, 8, 4);
+      ctx.fillStyle = '#d9b552';
+      ctx.fillRect(-2, -34, 4, 1);
+      ctx.fillStyle = '#8a7a60';
+      ctx.fillRect(-11, -16, 4, 3); ctx.fillRect(7, -16, 4, 3);
+      ctx.fillStyle = '#d9b552';
+      ctx.fillRect(-13, -15, 2, 1); ctx.fillRect(-13, -13, 2, 1);
+      ctx.fillRect(11, -15, 2, 1); ctx.fillRect(11, -13, 2, 1);
+      barTop = -37;
+      barFill = COLORS.healthBar;
+      break;
+    }
     default: {
       // The Phase 13 slime fallback: sickly green blob with asymmetric eyes and a bone shard.
       ctx.fillStyle = COLORS.slimeBody;
@@ -442,6 +571,11 @@ function paintMonsterArt(ctx, monster, atlases = null) {
     ctx.fillRect(-10, 1, 20, 2);
     ctx.fillRect(-11, -1, 2, 2);
     ctx.fillRect(9, -1, 2, 2);
+  }
+
+  // M19 (Q-197): the Wisp-Lure decoy tell overlay (disguised + wispTell up).
+  if (monster.archetype === 'wispLure' && monster.disguised === true && monster.wispTell === true) {
+    paintWispGutterTell(ctx);
   }
 
   ctx.restore();
@@ -684,6 +818,40 @@ function paintProp(ctx, prop, atlases = null) {
       ctx.fillStyle = COLORS.rockHi;
       ctx.fillRect(x + 5 + jitter, y + 1, 4, 2);
     }
+  } else if (prop.kind === 'scarecrow') {
+    // M19 (Q-197): a real Scarecrow Night guardian — the harmless straw man on a post. The
+    // disguised Scarecrow Mimic copies this silhouette (paintScarecrowFigure); only a mimic's head
+    // ever turns toward the farmer with red eye-lights.
+    ctx.fillStyle = 'rgba(0,0,0,0.24)';
+    ctx.fillRect(x + 1, y + 13, 14, 3);
+    ctx.fillStyle = '#5a4028';
+    ctx.fillRect(x + 7, y - 6, 2, 22);
+    ctx.fillRect(x - 1, y + 1, 18, 2);
+    ctx.fillStyle = '#d9b552';
+    ctx.fillRect(x - 4, y, 4, 2); ctx.fillRect(x + 16, y, 3, 2);
+    ctx.fillRect(x - 4, y + 2, 2, 3); ctx.fillRect(x + 17, y + 2, 2, 3);
+    ctx.fillRect(x + 5, y - 4, 6, 2);
+    ctx.fillStyle = '#6b5a45';
+    ctx.fillRect(x + 3, y - 2, 10, 10);
+    ctx.fillStyle = '#7d6a52';
+    ctx.fillRect(x + 4, y, 8, 2);
+    ctx.fillStyle = '#8a7a60';
+    ctx.fillRect(x + 9, y + 2, 3, 3);
+    ctx.fillStyle = '#4a3d2e';
+    ctx.fillRect(x + 3, y + 6, 10, 1);
+    ctx.fillStyle = '#d9b552';
+    for (let i = 4; i <= 12; i += 2) ctx.fillRect(x + i, y + 8, 1, 2);
+    ctx.fillStyle = '#b89b6a';
+    ctx.fillRect(x + 5, y - 11, 6, 7);
+    ctx.fillStyle = '#3a2e20';
+    ctx.fillRect(x + 6, y - 9, 1, 2); ctx.fillRect(x + 9, y - 9, 1, 2);
+    ctx.fillRect(x + 7, y - 5, 2, 1);
+    ctx.fillStyle = '#4a3a2a';
+    ctx.fillRect(x + 2, y - 12, 12, 2);
+    ctx.fillStyle = '#5c4a36';
+    ctx.fillRect(x + 5, y - 16, 6, 4);
+    ctx.fillStyle = '#d9b552';
+    ctx.fillRect(x + 5, y - 12, 6, 1);
   } else if (prop.kind === 'beacon') {
     // Milestone 5: the beacon cairn — a stone stack with a cold crown until `lit` (the shell
     // flips it in `applyBeaconRelight`; the registry light does the darkness carve-out).

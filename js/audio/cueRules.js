@@ -82,6 +82,7 @@ export const AUDIO_CUES = Object.freeze([
   'thunder', // Q-192: Storm Night lightning roll
   'bellEcho', // Q-193: distant echo of the curfew / eve bell
   'beaconChime', // Q-193: music-box arpeggio when a Beacon relights
+  'porchKnock', // M19 (Q-197): three slow knocks at the farmhouse door on a Storm Night
 ]);
 
 // ---------------------------------------------------------------------------

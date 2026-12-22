@@ -62,6 +62,10 @@ import { createLightRegistry, tickPlacedLights, pruneMineShaftLights, seedStatic
 import { createStationsState, greenhouseAdvanceDay } from '../../../js/world/hollowStations.js';
 import { litGrowthKeys, applyLitGrowth } from '../../../js/crops/litGrowth.js';
 import { cropLightsFor } from '../../../js/crops/cropLights.js';
+import { DIRT_STATE } from '../../../js/terrain/HoeDirt.js';
+// M19 (Q-197): the Duskbell night-bloom gamble and the Storm Night calendar it samples.
+import { resolveDuskGamble, applyDuskGamble } from '../../../js/crops/duskGamble.js';
+import { stormNightAt } from '../../../js/monsters/signatureNights.js';
 import { CROP_DATA } from '../constants.js';
 // Milestone 3 (townsfolk, dialogue & errands): the headless errand bag and the townsfolk table.
 // `createErrandState` seeds the notice board's persisted bag; `TOWNSFOLK_IDS` seeds a `{ met,
@@ -776,7 +780,8 @@ export const stardewCommands = {
    * `CopyWeatherFromLocation` netcode fold (L8836-8851) is skipped — one context, nothing to copy.
    * @param {Record<string, never>} command
    * @param {import('../../../engine/GameSession.js').GameSession} session
-   * @returns {{ day: number, farmSummary: object|null }} the new day and the farm's overnight readout
+   * @returns {{ day: number, farmSummary: object|null, duskGamble: { bloomed: number, withered: number } }}
+   *   the new day, the farm's overnight readout and the Duskbell gamble tally
    */
   ADVANCE_DAY(command, session) {
     const { farmer, date } = session.state;
@@ -859,7 +864,10 @@ export const stardewCommands = {
     // Overworld's STATIONARY repel lights in the registry — the carried lantern walks to bed
     // with the farmer and never lights a field.
     const litRegistry = w.night?.lightRegistry ?? null;
-    const overworldLit = litRegistry != null && session.locations.has(OVERWORLD_KEY) ? session.locations.get(OVERWORLD_KEY) : null;
+    // M19 (Q-197): the Overworld location is looked up independently of the night bag so the
+    // overnight readout and the Duskbell gamble still answer for a headless session without night state.
+    const overworldLoc = session.locations.has(OVERWORLD_KEY) ? session.locations.get(OVERWORLD_KEY) : null;
+    const overworldLit = litRegistry != null ? overworldLoc : null;
     // M10: a mature Wick-Reed is a stationary repel light too (daytime snapshot, so `isNight:false`
     // leaves the Moon-Bloom's night-only glow out) and grants the same lit-field bonus day.
     const cropLightsAtRollover = overworldLit != null
@@ -868,6 +876,38 @@ export const stardewCommands = {
     const litKeys = overworldLit != null
       ? litGrowthKeys(overworldLit.terrainFeatures, [...lightsFor(litRegistry, OVERWORLD_KEY), ...cropLightsAtRollover])
       : [];
+    // M19 (Q-197): snapshots taken BEFORE the dayUpdate pass:
+    //   - the Overworld's crop phases, so the overnight readout counts what actually grew on the
+    //     unified field (the legacy `Farm` owns only the shared shipping bin's sale now);
+    //   - the Duskbell gamble verdicts, so a Duskbell that MATURES during this rollover's dayUpdate
+    //     (or lit-field bonus) does not gamble on the same rollover it first becomes ripe — it gets
+    //     its ripe-bud day like every other crop, and only a bud that was already mature at sleep
+    //     is gambled. NIGHT crop lights (a mature Moon-Bloom's glow) are read from this same
+    //     pre-dayUpdate snapshot: a Moon-Bloom that only matures overnight cannot retroactively
+    //     light a Duskbell through the night that just ended.
+    const overworldBefore = new Map();
+    let duskVerdicts = [];
+    if (overworldLoc != null) {
+      for (const dirt of overworldLoc.terrainFeatures.values()) {
+        if (dirt?.crop && !dirt.crop.dead) overworldBefore.set(dirt, dirt.crop.currentPhase);
+      }
+      const night = Math.max(1, (Number(w.daysPlayed) || 2) - 1);
+      const storm = stormNightAt({
+        daysPlayed: night,
+        day1IntroDone: w.progression?.day1IntroDone === true,
+        beacons: w.beacons,
+      }).active;
+      const nightCropLights = cropLightsFor(overworldLoc.terrainFeatures, { isNight: true });
+      const gambleLights = litRegistry != null
+        ? [...lightsFor(litRegistry, OVERWORLD_KEY), ...nightCropLights]
+        : nightCropLights;
+      duskVerdicts = resolveDuskGamble({
+        terrainFeatures: overworldLoc.terrainFeatures,
+        lights: gambleLights,
+        stormNight: storm,
+        daysPlayed: night,
+      });
+    }
     let farmSummary = null;
     for (const [key, loc] of session.locations) {
       const result = loc.dayUpdate?.(w.day);
@@ -877,6 +917,41 @@ export const stardewCommands = {
     // the Greenhouse beds' double-speed, season-proof advance.
     if (litKeys.length > 0 && overworldLit != null) applyLitGrowth(overworldLit.terrainFeatures, litKeys);
     if (w.stations != null) greenhouseAdvanceDay(w.stations, CROP_DATA);
+
+    // M19 (Q-197): the Overworld is the real field once the unified overworld exists, so its
+    // overnight readout (grown / ready / dried) replaces the legacy starter plot's counts while the
+    // legacy `Farm` still supplies `sold` (the shared shipping bin's overnight sale). Without an
+    // Overworld (headless farm-only sessions) `farmSummary` is untouched.
+    if (overworldLoc != null) {
+      let grown = 0;
+      let ready = 0;
+      let dried = 0;
+      for (const dirt of overworldLoc.terrainFeatures.values()) {
+        const crop = dirt?.crop;
+        if (!crop || crop.dead) continue;
+        if (overworldBefore.has(dirt) && crop.currentPhase > overworldBefore.get(dirt)) grown += 1;
+        if (typeof dirt.readyForHarvest === 'function' && dirt.readyForHarvest()) ready += 1;
+        if (dirt.state !== DIRT_STATE.WATERED) dried += 1;
+      }
+      farmSummary = {
+        grown,
+        ready,
+        dried,
+        sold: Math.max(0, Number(farmSummary?.sold) || 0),
+      };
+    }
+
+    // M19 (Q-197): stamp the pre-dayUpdate Duskbell verdicts onto the live crops and tally them for
+    // the dawn readout / DAY_ADVANCED event. A bud that only matured this rollover has no verdict
+    // and will gamble on the next night it is left out.
+    let duskGamble = { bloomed: 0, withered: 0 };
+    if (overworldLoc != null && duskVerdicts.length > 0) {
+      applyDuskGamble(overworldLoc.terrainFeatures, duskVerdicts);
+      for (const verdict of duskVerdicts) {
+        if (verdict.outcome === 'bloomed') duskGamble.bloomed += 1;
+        else duskGamble.withered += 1;
+      }
+    }
 
     // 7. The rain re-wet sweep (Game1.cs L8467-8489): an outdoor location that is raining waters its
     //    soil for free — every HoeDirt whose state is not hidden (2) goes to watered (1). The PetBowl
@@ -915,8 +990,15 @@ export const stardewCommands = {
       pruneMineShaftLights(night.lightRegistry);
     }
 
-    session.emit({ type: 'DAY_ADVANCED', day: w.day, date: { season: date.seasonKey, day: date.dayOfMonth, year: date.year }, torchesBurned });
-    return { day: w.day, farmSummary };
+    session.emit({
+      type: 'DAY_ADVANCED',
+      day: w.day,
+      date: { season: date.seasonKey, day: date.dayOfMonth, year: date.year },
+      torchesBurned,
+      // M19 (Q-197): the Duskbell verdict tally this rollover (`{ bloomed, withered }`).
+      duskGamble,
+    });
+    return { day: w.day, farmSummary, duskGamble };
   },
 
   // -------------------------------------------------------------------------

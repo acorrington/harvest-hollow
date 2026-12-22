@@ -30,6 +30,8 @@ import { FACING } from '../characters/Character.js';
 import { lightsFor, getSafetyState, getSafetyStateExcluding, removeLight } from '../lighting/LightRegistry.js';
 // M18 (Q-196): ember-lines between linked Ember Braziers halt Blight-Crawlers at the line.
 import { emberLineBlocksStep } from '../lighting/lightNetwork.js';
+// M19 (Q-197): a real scarecrow's crop ward / the scarecrow mimic's lunge constant.
+import { cropWardCovers, SCARECROW_NIGHT } from './paranoiaTells.js';
 import { tileKey } from '../constants.js';
 
 /**
@@ -130,7 +132,10 @@ function unlitCropTiles(worldCtx) {
   for (const feature of worldCtx.location.terrainFeatures.values()) {
     if (!feature?.crop || feature.crop.dead || feature.crop.isMature) continue;
     const cover = getSafetyState(worldCtx.registry, worldCtx.locationKey, feature.tile.x, feature.tile.y, worldCtx);
-    if (cover.tier === 'none') tiles.push({ x: feature.tile.x, y: feature.tile.y });
+    if (cover.tier !== 'none') continue;
+    // M19 (Q-197): a real scarecrow's ward keeps the crops around it off the Crawler's menu.
+    if (cropWardCovers(worldCtx.cropWards, feature.tile.x, feature.tile.y)) continue;
+    tiles.push({ x: feature.tile.x, y: feature.tile.y });
   }
   return tiles;
 }
@@ -211,9 +216,11 @@ function tickBlightCrawler(monster, worldCtx, dt, event) {
   const cropFeature = worldCtx.location?.getTerrainFeatureAt?.(tiles.x, tiles.y);
   const crop = cropFeature?.crop;
   // A LIT crop (any light covering its tile) is not blightable — the spec's rush target is an
-  // UNLIT crop, so a lit one resets the episode exactly like a gone or mature crop.
+  // UNLIT crop, so a lit one resets the episode exactly like a gone or mature crop. M19 (Q-197): a
+  // real scarecrow's crop ward protects its neighbourhood the same way.
   const lit = crop != null && !crop.dead && !crop.isMature &&
-    getSafetyState(worldCtx.registry, worldCtx.locationKey, tiles.x, tiles.y, worldCtx).tier !== 'none';
+    (getSafetyState(worldCtx.registry, worldCtx.locationKey, tiles.x, tiles.y, worldCtx).tier !== 'none'
+      || cropWardCovers(worldCtx.cropWards, tiles.x, tiles.y));
   if (!crop || crop.dead || crop.isMature || lit) {
     // Not on a blightable crop: the episode resets (left the tile, or the crop is gone/mature/lit).
     ai.cropEpisodeTile = null;
@@ -348,6 +355,45 @@ function tickWispLure(monster, worldCtx, dt, event) {
 
   // Revealed: chase the player — ungated.
   const player = monster.findPlayer();
+  if (player) {
+    stepToward(monster, player.tile);
+    monster.movePosition(deltaMs);
+  }
+}
+
+/**
+ * M19 (Q-197): the Scarecrow Mimic's tick. Stationary while disguised; the farmer inside
+ * `lungeRangeTiles` (2.0) — or a landed hit that chipped its health — releases the one-shot lunge
+ * (a `scarecrowWoke` event + a `setTrajectory` impulse toward the player, scaled by
+ * `lungeImpulseScale`) and falls through to the chase on the SAME tick. Once revealed it chases
+ * ungated, like the Wisp-Lure.
+ */
+function tickScarecrowMimic(monster, worldCtx, dt, event) {
+  const deltaMs = dt * 1000;
+  const player = monster.findPlayer();
+  if (monster.disguised) {
+    monster.halt();
+    if (!player) return;
+    const dist = Math.hypot(player.tile.x - monster.tile.x, player.tile.y - monster.tile.y);
+    const struck = Number.isFinite(monster.health) && Number.isFinite(monster.maxHealth)
+      && monster.health < monster.maxHealth;
+    if (!struck && dist > (monster.lungeRangeTiles ?? SCARECROW_NIGHT.lungeRangeTiles)) return;
+    monster.disguised = false;
+    monster.tellGlint = false;
+    monster.tellHeadShift = 0;
+    const dx = player.tile.x - monster.tile.x;
+    const dy = player.tile.y - monster.tile.y;
+    const scale = WISP_LUNGE_IMPULSE * (monster.lungeImpulseScale ?? 1.2);
+    // The lunge vector is capped at the lunge range (2.0 tiles) so a ranged hit that wakes the
+    // mimic from across the field still produces a one-lunge hop, never a map-crossing launch.
+    const cap = Math.max(0.5, monster.lungeRangeTiles ?? SCARECROW_NIGHT.lungeRangeTiles);
+    const wakeDist = Math.hypot(dx, dy);
+    const reach = wakeDist > cap ? cap / wakeDist : 1;
+    monster.setTrajectory(dx * reach * scale, -dy * reach * scale);
+    event.push({ type: 'scarecrowWoke', monster, tile: { x: monster.tile.x, y: monster.tile.y } });
+  }
+
+  // Revealed: chase the player — ungated (the Wisp-Lure's revealed behaviour).
   if (player) {
     stepToward(monster, player.tile);
     monster.movePosition(deltaMs);
@@ -500,6 +546,7 @@ function tickWailer(monster, worldCtx, dt, event) {
 const ARCHETYPE_TICKS = Object.freeze({
   blightCrawler: tickBlightCrawler,
   wispLure: tickWispLure,
+  scarecrowMimic: tickScarecrowMimic, // M19 (Q-197)
   hollowed: tickHollowed,
   deepDweller: tickDeepDweller,
   wailer: tickWailer,

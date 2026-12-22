@@ -200,6 +200,24 @@ const CROP_DATA = Object.freeze({
     harvestMethod: 'grab',
     isRaised: false,
   }),
+  // M19 (Q-197): the Dusk Gamble crop. Duskbell is a two-day, all-season, high-risk night-bloom:
+  // picked the moment it matures it is the safe 70g Duskbell (971); left ONE more night it gambles
+  // at the day rollover — under a stationary light it blooms into a 220g Duskbell Bloom (972),
+  // in the dark (or under a Storm Night sputter) it withers to a 6g Hollow Husk (973). The gamble
+  // itself lives in the pure `js/crops/duskGamble.js`; this row only pins the growable stats, and
+  // its `price` is the safe harvest's (the shell reads the verdict's own price at pick time).
+  // Keyed by seed id 970; harvestItemId 971.
+  970: Object.freeze({
+    name: 'Duskbell',
+    daysInPhase: [1, 1], // two watered days
+    seasons: ['spring', 'summer', 'fall', 'winter'],
+    harvestItemId: 971,
+    harvestName: 'Duskbell',
+    price: 70,
+    experience: 10,
+    harvestMethod: 'grab',
+    isRaised: false,
+  }),
 });
 
 // `Crop.tryGetData` reads the static table exactly where the source reads its loaded asset, so this is

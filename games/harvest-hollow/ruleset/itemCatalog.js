@@ -180,6 +180,11 @@ export const DROP_CATALOG = Object.freeze({
   '(O)967': { name: 'Wick-Reed', type: 'Vegetable', price: 45 }, // 2-day fuel crop; 2 press into 2 Lantern Oil at the Old Mill
   '(O)968': { name: 'Ember-Beet Seeds', type: 'Resource', price: 50 }, // stamina crop seed; CROP_DATA key 968, Clara sells them
   '(O)969': { name: 'Ember-Beet', type: 'Vegetable', price: 80 }, // 3-day stamina ration: +45 stamina / +10 health
+  // M19 (Q-197): the Dusk Gamble crop band — the seed, the safe harvest and the two overnight verdicts.
+  '(O)970': { name: 'Duskbell Seeds', type: 'Resource', price: 55 }, // gamble crop seed; CROP_DATA key 970, Clara sells them
+  '(O)971': { name: 'Duskbell', type: 'Vegetable', price: 70 }, // safe harvest the moment it matures
+  '(O)972': { name: 'Duskbell Bloom', type: 'Vegetable', price: 220 }, // left one lit night — the gamble pays
+  '(O)973': { name: 'Hollow Husk', type: 'Vegetable', price: 6 }, // left one dark / storm-sputtered night — the gamble fails
 });
 
 /**
