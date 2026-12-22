@@ -16,6 +16,9 @@
  * @module js/crops/litGrowth
  */
 import { DIRT_STATE } from '../terrain/HoeDirt.js';
+// M18 (Q-196): the lit-field bonus also honours ember-line and reflector-beam structure coverage
+// (the same networkBonusTier LightRegistry folds into getSafetyState).
+import { networkBonusTier } from '../lighting/lightNetwork.js';
 
 /**
  * Does any of these lights cover the tile (Euclidean distance <= radius, the same coverage rule
@@ -31,7 +34,9 @@ export function coveredByRepelLight(lights, tx, ty) {
     if (typeof light.x !== 'number' || typeof light.y !== 'number' || typeof light.radius !== 'number') continue;
     if (Math.hypot(light.x - tx, light.y - ty) <= light.radius) return true;
   }
-  return false;
+  // M18 (Q-196): ember-lines between linked braziers and reflector beam tiles count as stationary
+  // repel light too, matching getSafetyState's networkBonusTier coverage.
+  return networkBonusTier(lights, tx, ty) !== 'none';
 }
 
 /**

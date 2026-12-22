@@ -28,6 +28,8 @@
 
 import { FACING } from '../characters/Character.js';
 import { lightsFor, getSafetyState, getSafetyStateExcluding, removeLight } from '../lighting/LightRegistry.js';
+// M18 (Q-196): ember-lines between linked Ember Braziers halt Blight-Crawlers at the line.
+import { emberLineBlocksStep } from '../lighting/lightNetwork.js';
 import { tileKey } from '../constants.js';
 
 /**
@@ -221,6 +223,13 @@ function tickBlightCrawler(monster, worldCtx, dt, event) {
   }
   // Staying on the episode tile: a no-op — destruction requires leaving and re-arriving.
 
+  // M18 (Q-196): an ember-line between linked Ember Braziers halts a Blight-Crawler at its edge —
+  // probe the dominant-axis next tile toward `target` (emberLineBlocksStep) before any step.
+  const emberBlocked = (target) => target != null && emberLineBlocksStep(
+    lightsFor(worldCtx.registry, worldCtx.locationKey),
+    tiles.x, tiles.y, target.x, target.y,
+  );
+
   // M13 (Q-192) Fog-Wall: a surface Crawler with a lit lantern on the field chases the lantern
   // carrier directly (ungated). The crop-blight episode above still applies, and the M10 fog-wave
   // Crawlers (`fogNightCrawler`) keep their crop/torch targeting so the farm-defense loop holds.
@@ -228,6 +237,10 @@ function tickBlightCrawler(monster, worldCtx, dt, event) {
     const player = monster.findPlayer();
     if (player) {
       ai.channelMs = 0;
+      if (emberBlocked(player.tile)) {
+        monster.halt();
+        return;
+      }
       stepToward(monster, player.tile);
       monster.movePosition(deltaMs);
       return;
@@ -281,6 +294,11 @@ function tickBlightCrawler(monster, worldCtx, dt, event) {
     }
   }
   if (target) {
+    // M18 (Q-196): an ember-line in the way halts the Crawler (it never crosses the line).
+    if (emberBlocked(target)) {
+      monster.halt();
+      return;
+    }
     stepToward(monster, target);
     monster.movePosition(deltaMs);
     // Landing exactly on the torch tile arms the channel for the NEXT tick's check.
@@ -290,6 +308,10 @@ function tickBlightCrawler(monster, worldCtx, dt, event) {
   if (monster.withinPlayerThreshold()) {
     const player = monster.findPlayer();
     if (player) {
+      if (emberBlocked(player.tile)) {
+        monster.halt();
+        return;
+      }
       stepToward(monster, player.tile);
       monster.movePosition(deltaMs);
     }

@@ -167,6 +167,7 @@ const { OVERWORLD_KEY, OVERWORLD_LANDMARKS, OVERWORLD_START } = await import('..
 const { titleMenuLayout: titleMenuLayoutForTest } = await import('../games/harvest-hollow/render/OverlayLayers.js');
 const { MineShaft } = await import('../js/locations/MineShaft.js');
 const { COLD_OPEN_STAGES } = await import('../js/progression/coldOpen.js');
+const { Object: StObject } = await import('../js/objects/Object.js');
 // Milestone 2: the three lighting modules — the day clock's arithmetic, the lantern bag and the
 // per-location light registry. main.js already pulled them in (same specifier resolution, so the
 // very instances the shell runs with); importing them directly lets the checks below pin the pure
@@ -4300,6 +4301,143 @@ check('M17 First 60 Seconds & One-More-Night Loop: live title layers/menu, playa
     assert.equal(game.state.coldOpenActive, false, 'load cancels the cold open');
     assert.equal(game.state.screen, 'playing', 'load under intro lands in live play');
     game.showTitle();
+  } finally {
+    doc.getElementById = savedGetElementById;
+    doc.documentElement = savedDocumentElement;
+  }
+});
+
+check('M18 Light Network & Lantern Sight: layers registered, KeyI toggles sight, KeyJ/KeyU place and rotate with material costs, ember-line + beam safety, resets', () => {
+  const canvas = makeCanvas({ parentWidth: 2560, parentHeight: 1440 });
+  const savedGetElementById = doc.getElementById;
+  const savedDocumentElement = doc.documentElement;
+  doc.getElementById = (id) => (id === 'game' ? canvas : null);
+  doc.documentElement = { setAttribute() {}, dataset: {} };
+  try {
+    const game = mainModule.startGame({ canvas });
+    const engine = game.engine;
+    const { session, player } = game;
+    engine.stop();
+    own(engine);
+    engine.start();
+    keys.down('Enter');
+    keys.up('Enter');
+    drive(engine, 2);
+    assert.equal(game.state.screen, 'playing');
+
+    // 1. Layers: persistent world-space network art (11) + planning overlay (26, CSS-pixel UI).
+    const worldLayer = engine.drawLayers.find((l) => l.id === 'lightNetwork');
+    const sightLayer = engine.drawLayers.find((l) => l.id === 'lanternSight');
+    assert.ok(worldLayer != null && worldLayer.target === 'world' && worldLayer.order === 11, 'lightNetwork world layer registered');
+    assert.ok(sightLayer != null && sightLayer.target === 'ui' && sightLayer.order === 26, 'lanternSight UI layer registered');
+    assert.equal(game.state.lanternSight, false, 'sight starts off');
+
+    // 2. KeyI toggles Lantern Sight (and the toast names the state).
+    keys.down('KeyI');
+    keys.up('KeyI');
+    drive(engine, 1);
+    assert.equal(game.state.lanternSight, true, 'I turns Lantern Sight on');
+    assert.match(game.state.toast, /Lantern Sight on/);
+    keys.down('KeyI');
+    keys.up('KeyI');
+    drive(engine, 1);
+    assert.equal(game.state.lanternSight, false, 'I turns Lantern Sight off');
+    assert.match(game.state.toast, /Lantern Sight off/);
+
+    // 3. Materials: grant 20 Stone + 5 Wood (real StObject stacks in the farmer's pack).
+    player.addItemToInventoryBool(new StObject({ name: 'Stone', qualifiedItemId: '(O)390', stack: 20 }));
+    player.addItemToInventoryBool(new StObject({ name: 'Wood', qualifiedItemId: '(O)388', stack: 5 }));
+    const countItem = (id) => (player.items?.asArray?.() ?? []).reduce((n, it) => n + (it?.qualifiedItemId === id ? (it.stack ?? 0) : 0), 0);
+    assert.equal(countItem('(O)390'), 20);
+    assert.equal(countItem('(O)388'), 5);
+    const reg = session.state.night.lightRegistry;
+    const key = session.activeLocationKey;
+
+    // 4. KeyJ plants an Ember Brazier on the facing tile for 6 Stone + 1 Wood.
+    player.centerOnTile(80, 87);
+    player.facingDirection = mainModule.FACING.RIGHT;
+    keys.down('KeyJ');
+    keys.up('KeyJ');
+    drive(engine, 1);
+    const b1 = reg.lights.find((l) => l.kind === 'brazier' && l.x === 81 && l.y === 87);
+    assert.ok(b1 != null, 'KeyJ placed a brazier on the facing tile');
+    assert.equal(b1.tier, 'small');
+    assert.equal(b1.radius, 3);
+    assert.equal(countItem('(O)390'), 14, 'brazier cost 6 Stone');
+    assert.equal(countItem('(O)388'), 4, 'brazier cost 1 Wood');
+    assert.match(game.state.toast, /Ember brazier set/);
+    // A second brazier within 8 tiles links (ember-line raised).
+    player.centerOnTile(83, 87);
+    player.facingDirection = mainModule.FACING.LEFT;
+    keys.down('KeyJ');
+    keys.up('KeyJ');
+    drive(engine, 1);
+    const b2 = reg.lights.find((l) => l.kind === 'brazier' && l.x === 82 && l.y === 87);
+    assert.ok(b2 != null, 'second brazier placed at 82,87');
+    assert.equal(countItem('(O)390'), 8);
+    assert.equal(countItem('(O)388'), 3);
+    assert.match(game.state.toast, /linked/);
+    // Repeat press on the occupied tile: free no-op.
+    keys.down('KeyJ');
+    keys.up('KeyJ');
+    drive(engine, 1);
+    assert.equal(countItem('(O)390'), 8, 'occupied brazier tile never charges again');
+    assert.match(game.state.toast, /already burns/);
+    // Safety: the brazier tile on the linked ember-line reads HARD at night.
+    assert.equal(
+      lightRegistryModule.getSafetyState(reg, key, 81, 87, { minute: 1320, dark: false, indoor: false }).tier,
+      'hard', 'ember-line brazier tile is hard tier',
+    );
+
+    // 5. KeyU plants a Reflector Post facing the player's facing, for 4 Stone + 1 Wood.
+    player.centerOnTile(90, 87);
+    player.facingDirection = mainModule.FACING.RIGHT;
+    keys.down('KeyU');
+    keys.up('KeyU');
+    drive(engine, 1);
+    const r1 = reg.lights.find((l) => l.kind === 'reflector' && l.x === 91 && l.y === 87);
+    assert.ok(r1 != null, 'KeyU placed a reflector post on the facing tile');
+    assert.equal(r1.facing, mainModule.FACING.RIGHT, 'facing stored from the player');
+    assert.equal(countItem('(O)390'), 4, 'reflector cost 4 Stone');
+    assert.equal(countItem('(O)388'), 2, 'reflector cost 1 Wood');
+    assert.match(game.state.toast, /Reflector post planted/);
+    // Beam safety: 5 tiles in front is SMALL, 11 tiles is NONE, behind is NONE.
+    const coverAt = (x, y) => lightRegistryModule.getSafetyState(reg, key, x, y, { minute: 1320, dark: false, indoor: false }).tier;
+    assert.equal(coverAt(96, 87), 'small', 'reflector beam covers 5 tiles ahead');
+    assert.equal(coverAt(101, 87), 'small', 'reflector beam covers all 10 tiles');
+    assert.equal(coverAt(102, 87), 'none', 'beam stops before tile 11');
+    assert.equal(coverAt(88, 87), 'none', 'behind the reflector post is dark');
+    assert.equal(coverAt(96, 88), 'none', 'off the narrow beam line is dark');
+    // Repeat KeyU on the same tile rotates 90° for free (no material charge).
+    keys.down('KeyU');
+    keys.up('KeyU');
+    drive(engine, 1);
+    assert.equal(r1.facing, (mainModule.FACING.RIGHT + 1) % 4, 'KeyU on an existing post rotates its facing');
+    assert.equal(countItem('(O)390'), 4, 'rotation is free');
+    assert.equal(countItem('(O)388'), 2);
+    assert.match(game.state.toast, /turned to face/);
+
+    // 6. Missing materials: brazier needs 6 Stone but only 4 remain -> refusal toast, no placement.
+    player.centerOnTile(100, 87);
+    player.facingDirection = mainModule.FACING.RIGHT;
+    keys.down('KeyJ');
+    keys.up('KeyJ');
+    drive(engine, 1);
+    assert.equal(reg.lights.some((l) => l.kind === 'brazier' && l.x === 101 && l.y === 87), false, 'no brazier without materials');
+    assert.match(game.state.toast, /ember brazier still wants 2x Stone/);
+    assert.equal(countItem('(O)390'), 4, 'failed placement consumes nothing');
+
+    // 7. Resets: KeyR clears the overlay and strips the placed network lights; showTitle clears the toggle.
+    assert.equal(game.toggleLanternSight(), true, 'toggle seam turns sight on');
+    keys.down('KeyR');
+    keys.up('KeyR');
+    drive(engine, 1);
+    assert.equal(game.state.lanternSight, false, 'KeyR fresh run clears Lantern Sight');
+    assert.equal(session.state.night.lightRegistry.lights.filter((l) => l.placed === true).length, 0, 'KeyR removes placed network lights');
+    assert.equal(game.toggleLanternSight(), true);
+    game.showTitle();
+    assert.equal(game.state.lanternSight, false, 'showTitle clears Lantern Sight');
+    assert.equal(game.toggleLanternSight(), false, 'toggle refuses off the playing screen');
   } finally {
     doc.getElementById = savedGetElementById;
     doc.documentElement = savedDocumentElement;

@@ -41,6 +41,8 @@
  * @module js/lighting/LightRegistry
  */
 import { isNight } from './HollowClock.js';
+// M18 (Q-196): ember-line + reflector-beam coverage, facing normalization and brazier tuning.
+import { LIGHT_NETWORK, networkBonusTier, normalizeFacing } from './lightNetwork.js';
 
 /** The tier ladder, strongest first — `getSafetyState` reports the best covering light's tier. */
 const TIER_RANK = { none: 0, soft: 1, small: 2, hard: 3, absolute: 4 };
@@ -52,6 +54,10 @@ const KIND_DEFAULTS = {
   beacon: { tier: 'absolute', radius: 7.5, repels: true },
   ward: { tier: 'hard', radius: 5.5, repels: true },
   torch: { tier: 'small', radius: 3.0, repels: true },
+  // M18 (Q-196): permanent network placeables (brazier links ember-lines within 8 tiles;
+  // reflector casts a narrow 10-tile beam along its facing — both handled by lightNetwork.js).
+  brazier: { tier: LIGHT_NETWORK.BRAZIER_TIER, radius: LIGHT_NETWORK.BRAZIER_RADIUS, repels: true },
+  reflector: { tier: LIGHT_NETWORK.REFLECTOR_TIER, radius: LIGHT_NETWORK.REFLECTOR_RADIUS, repels: true },
   lantern: { tier: 'soft', radius: 3.5, repels: true },
 };
 
@@ -109,11 +115,12 @@ export function seedStaticLight(registry, locationKey, x, y, kind, radius) {
  * of the same kind on an occupied tile returns the existing light instead of stacking a duplicate
  * (the KeyG/KeyH hotkeys read this so a repeat press can never double-place or waste a torch).
  * @param {{ lights: Array<object> }} registry the registry
- * @param {{ locationKey: string, x: number, y: number, kind: 'torch'|'ward', nightsLeft?: number }} spec
+ * @param {{ locationKey: string, x: number, y: number,
+ *   kind: 'torch'|'ward'|'brazier'|'reflector', nightsLeft?: number, facing?: number }} spec
  * @returns {object|null} the placed (or already-placed) light, or null for a non-placeable kind
  */
 export function placeLight(registry, spec) {
-  if (spec.kind !== 'torch' && spec.kind !== 'ward') return null;
+  if (spec.kind !== 'torch' && spec.kind !== 'ward' && spec.kind !== 'brazier' && spec.kind !== 'reflector') return null;
   const id = `${spec.locationKey}|${spec.kind}|${spec.x}|${spec.y}|placed`;
   const existing = registry.lights.find((l) => l.id === id);
   if (existing) return existing;
@@ -129,6 +136,8 @@ export function placeLight(registry, spec) {
     repels: def.repels,
     placed: true,
     nightsLeft: spec.kind === 'torch' ? (spec.nightsLeft ?? TORCH_NIGHTS) : undefined,
+    // M18 (Q-196): reflector posts are directional; everything else has no facing field.
+    ...(spec.kind === 'reflector' ? { facing: normalizeFacing(spec.facing) } : {}),
   };
   registry.lights.push(light);
   return light;
@@ -213,6 +222,9 @@ export function serializePlacedLights(registry) {
       y: l.y,
       kind: l.kind,
       ...(l.nightsLeft !== undefined ? { nightsLeft: l.nightsLeft } : {}),
+      // M18 (Q-196): a reflector's facing rides its placed row (conditional key: torch/ward rows
+      // are byte-identical to M5-M17; the save version stays v8).
+      ...(l.kind === 'reflector' ? { facing: normalizeFacing(l.facing) } : {}),
     }));
 }
 
@@ -282,6 +294,14 @@ function bestCoverTier(lights, x, y, excludeId = null) {
       bestRank = rank;
       tier = light.tier;
     }
+  }
+  // M18 (Q-196): ember-lines (hard) and reflector beams (small) add structure coverage on top of
+  // the radius loop; identical result for every pre-M18 registry (no brazier/reflector lights).
+  const bonus = networkBonusTier(lights, x, y, excludeId);
+  const bonusRank = TIER_RANK[bonus] ?? 0;
+  if (bonusRank > bestRank) {
+    bestRank = bonusRank;
+    tier = bonus;
   }
   return tier;
 }

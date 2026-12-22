@@ -354,13 +354,14 @@ function createTitleLayer({ world, session, state, uiScale = () => 1, isTouch = 
             'left stick  move (push far to run)  ·  double-tap  dodge',
             'ACTION  talk/open/till/swing   ·   LAMP  light / oil',
             'MAP  road map  ·  II  pause  ·  strip  slots',
-            'Pause: Field Guide · Field Notes · Photo Mode',
+            'Pause: Field Guide · Notes · Photo Mode · Lantern Sight',
           ]
         : [
             'WASD / arrows  move      Shift  run      Q  dodge',
             'Space, E  tool/swing   C  craft   1-6  hotbar   B  forge',
             'Esc  pause   T  sleep   N  notes   L  guide   K  photo   F5/F6  save',
             'X  enter the mine   M  farm/mine   Tab  road map   Z  lantern-bash',
+            'I  lantern sight   J  ember brazier   U  reflector post   G  torch   H  ward',
           ];
       if (won) {
         legend.unshift(touch

@@ -41,6 +41,9 @@ the game straight from the repository.
 | `K` | Photo Mode — postcard snapshot with Save PNG (also Pause → Photo Mode) |
 | `Q` | Dodge-step in the held direction (costs 12 stamina, brief i-frames) |
 | `Z` | Lantern-bash: knock back and stun monsters in front without killing |
+| `I` | Lantern Sight — planning overlay showing night tile coverage, light radii, ember-lines, beams and red raid lanes (also Pause → Lantern Sight) |
+| `J` | Place an Ember Brazier on the facing tile (6 Stone + 1 Wood; pair within 8 tiles for an ember-line that halts Crawlers and resists storms) |
+| `U` | Place (or rotate 90° for free) a Reflector Post (4 Stone + 1 Wood; narrow 10-tile beam along your facing) |
 | `Esc` | Pause menu |
 | `F5` / `F6` | Quick save / quick load (plus autosave on sleep) |
 | `F3` | Performance overlay |
@@ -68,8 +71,8 @@ ES modules need an HTTP origin, so `npm start` runs a 60-line static server
 (`scripts/serve.mjs`) — no install step, no bundler.
 
 ```bash
-npm test           # 1,262 headless checks across 37 verification suites
-npm run audit      # architecture audit (186 files, 0 errors)
+npm test           # 1,268 headless checks across 38 verification suites
+npm run audit      # architecture audit (190 files, 0 errors)
 npm run assets     # regenerate the generated sprite sheets (skips hand-authored ones)
 ```
 
@@ -83,8 +86,8 @@ Three layers, with boundaries enforced by `npm run audit`:
 | [`js/`](js/) | Characters, locations, crops, terrain features, items, inventory, combat, persistence | Strictly **headless**: no DOM, canvas, or Web Audio. Runs under Node for the test suites. |
 | [`games/harvest-hollow/`](games/harvest-hollow/) | Shell, rendering, HUD, DOM overlays, touch controls, audio manager | The only place game content and presentation live. |
 
-- `tests/` holds the headless verification suites; `npm test` runs all 37.
-- [`docs/roadmap.md`](docs/roadmap.md) lays out the seven later milestones (M10–M16) beyond the M1–M9 arc — all implemented — plus the post-roadmap **M17 First 60 Seconds & The One-More-Night Loop** polish pillar.
+- `tests/` holds the headless verification suites; `npm test` runs all 38.
+- [`docs/roadmap.md`](docs/roadmap.md) lays out the seven later milestones (M10–M16) beyond the M1–M9 arc — all implemented — plus the post-roadmap **M17 First 60 Seconds & The One-More-Night Loop** polish pillar and **M18 Light Network & Lantern Sight** tactical pillar.
 - `docs/quirks.md` is the design and engineering quirks catalog: every intentional quirk or
   deliberate divergence is numbered (`Q-###`) and pinned by a test.
 - Type tests are answered **nominally** (rule 4): `feature.isHoeDirt`, `feature.isTree`,
@@ -124,6 +127,7 @@ Three layers, with boundaries enforced by `npm run audit`:
 | M12 Living Town | The town feels alive (`Q-189`): Gideon, Clara, Vance and Marge react to the Beacons you have lit, rain, last night's Wailer and the crops you carry; Clara and Vance walk door-to-door to the Greenhouse and Clinic instead of teleporting; afternoon walkers turn to face each other and chat (six pair conversations) when they pass within earshot; every completed notice-board errand leaves a visible lamp in the world (gate lantern, three streetlamps, Diner doorway lamp, Watchtower lantern); and the Morning Market, Diner Lunch Rush and Evening Rush give each day a rhythm with toasts and temporary warm daylit halos at the west gate / Diner doorway |
 | Field Guide | Harvest Hollow · Field Guide — The Hollow's Monsters in-game (`Q-191`): the web guide is now a searchable-in-a-tap codex card opened with `L` or Pause → Field Guide — Overview stats/glance/mine roster/sword hit table/light cheat-sheet plus five monster tabs with monster-sheet portraits, spawn notes, capabilities, kill tips, drops and per-tier hit counts; also linked from the web page |
 | M13 Signature Nights | A signature set piece every few nights (`Q-192`): **Night 1** the watcher whispers and flinches before vanishing with the dawn; **Night 2** the first distant Wailer cry rings out and torches gutter; **Storm Nights** (every 6th night from Night 4: 4, 10, 16…) bring wind-lashed rain, lightning/thunder and sputtering streetlamps; **Fog-Wall Nights** (every M10 Fog Night) thicken the fog 22% further, swallow Overworld landmarks and make Crawlers ignore crops/torches to chase the lantern; **deeper-mine pressure rooms** — F7 collapsing bridge, F8 pitch-dark chamber, F13 relic room (75g + 2 Shadow Dust once cleared) and F14 light-reactive guardian (1.5× damage in light, 0.5× in shadow) |
+| M18 Light Network & Lantern Sight | Tactical light-network pillar (`Q-196`): **Ember Braziers** (`J`, 6 Stone + 1 Wood) are permanent small lights that pair with their nearest brazier within 8 tiles to raise a **hard-tier ember-line** — it blocks the Hollowed and **halts Blight-Crawlers** at its edge, and linked pairs resist Storm Night sputter (unlinked ones sputter like streetlamps); **Reflector Posts** (`U`, 4 Stone + 1 Wood) throw a narrow **10-tile `small`-tier beam** along your facing (lighting crops, counting as SAFE, steering raids) and a repeated press rotates them free; both get persistent world-space art (bowls/embers, glowing links, beam wedges, glass posts); **Lantern Sight** (`I` or Pause → Lantern Sight) is a planning overlay that paints night tile coverage (dark pockets red, lit tiers coloured), exact light radii, ember/beam lines and red inward **raid approach lanes** for unlit compass sectors at the 10/15/20-tile spawn rings; save stays v8 (reflector rows add conditional `facing`) |
 | M17 First 60 Seconds & The One-More-Night Loop | The post-roadmap conversion + share + "one more day" polish pillar (`Q-195`): **live animated dusk Homestead title** with real **PLAY / CONTINUE / NEW GAME+** buttons and a slimmer legend; a **playable hold-to-play cold open** (road → watcher → lantern sweep → porch lamp → title drop) replaces the slideshow as the fresh-run entry (the storybook stays on Pause → Replay intro, with its Fromville leak fixed); Photo Mode's **Save PNG now exports the baked cream postcard** (frame, snapshot, title, caption, site + seed footer); a **Dusk Forecast** line under the HUD objective (tonight's night from the signature-night rules, also the 5:30 eve-bell / nightfall toast); a **Morning Report** dawn card grading the night (crops blighted/lost, torches snuffed, night things turned back, close calls, goods shipped, notes) with an **auto-captured 4-panel Night Strip** (18:00 / 22:00 / 00:30 / dawn) and a one-click **Save Night Strip** PNG |
 | M16 The Valley Remembers | New Game+ / echo cycles (`Q-194`): a won run can begin again from the credits ("Begin Again"), the title (`N`) or the pause menu, and the valley remembers — **Beacon #1 starts already lit** (crown, topology and static light), **2 midnight Wailers** rise on Echo Cycle 1 and 3 from Cycle 2 on, **Marge remembers your name** on her first conversation (`remembers` dialogue pool), and **fog nights hit harder** (odd nights 3, 5, 7… instead of every third night, +1/+2 Homestead wave Crawlers, fog walls +15%/+30% thicker). Everything derives from one optional `progression.cycle` integer (schema stays v8, ordinary saves unchanged); KeyR stays the plain fresh run |
 | M15 Atmosphere & Showcase | Polish that makes it sing (`Q-193`): layered procedural ambience (wind/fog bed, Diner hum, Beacon music-box chimes near lit flames, distant curfew/eve bell echoes, stereo-panned Wailer screams, lower dusk variation of the day track); weather/time transitions (rain puddles + ripples, chimney smoke, fireflies at dusk, drifting leaves, warm outer light halos); **Photo Mode** (`K` or Pause → Photo Mode) snapshots the live canvas into a captioned postcard card with Save PNG; six contextual first-time tips; refreshed keyboard/touch title legends; and a pulsing gold halo/chevron over the porch chest while Day-1 beat 2 is live |

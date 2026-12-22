@@ -1,8 +1,8 @@
-# Harvest Hollow — Roadmap (Milestones 10–17)
+# Harvest Hollow — Roadmap (Milestones 10–18)
 
 Seven player-facing pillars that take Harvest Hollow from cozy-farm demo to a finished, distinctive
-game, followed by the post-roadmap **M17** conversion/share/feedback pillar from the joint
-next-level brainstorm. Each milestone is gated by the same rules as M1–M9: pure headless logic under `js/`, shell
+game, followed by the post-roadmap **M17** conversion/share/feedback pillar and **M18** tactical
+light-network pillar from the joint next-level brainstorm. Each milestone is gated by the same rules as M1–M9: pure headless logic under `js/`, shell
 presentation under `games/harvest-hollow/`, no save-format bump unless strictly required, every
 deliberate behaviour numbered in `docs/quirks.md` and pinned by a headless test, and the generator
 kept byte-deterministic.
@@ -17,6 +17,7 @@ kept byte-deterministic.
 | **M15 — Atmosphere & Showcase** | 6. Atmosphere and showcase polish | Layered ambience, weather and dusk transitions, a photo mode, an in-game codex and first-time tips | **Implemented (Q-193)** |
 | **M16 — The Valley Remembers** | 7. Optional moonshot | Endless / New Game+ where the valley carries echoes of your last escape | **Implemented (Q-194)** |
 | **M17 — First 60 Seconds & The One-More-Night Loop** | 8. Conversion, share & feedback polish | Live dusk title + playable cold open, baked postcard/Night Strip PNGs, Dusk Forecast and a Morning Report | **Implemented (Q-195)** |
+| **M18 — Light Network & Lantern Sight** | 9. Tactical horror-farm | Paired Ember Braziers (ember-lines that halt Crawlers/block the Hollowed, storm-resistant when paired), directional Reflector Posts (10-tile beams), and a Lantern Sight planning overlay (coverage, radii, raid lanes) | **Implemented (Q-196)** |
 
 ## M10 — Nightfield (item 1: the farm matters after dark)
 
@@ -128,3 +129,24 @@ like a prototype. M17 closes that gap with no save-format change (schema stays v
   (18:00 / 22:00 / 00:30 / dawn); the dawn Morning Report grades the night (rows for crops, torches,
   monsters turned back, close calls, goods shipped + notes) with a 2×2 Night Strip and one-click
   **Save Night Strip** PNG.
+
+## M18 — Light Network & Lantern Sight (post-roadmap pillar 9) — **Implemented (Q-196)**
+
+**Goal:** turn the light registry from a safety checker into an expressive, readable defense
+garden — "cozy tower-defense geometry" layered on the existing tiers with no save-version bump
+(optional reflector `facing` rides placed-light rows; the schema stays v8).
+
+- **Ember Braziers** (`J`, 6 Stone + 1 Wood) — permanent `small` lights (radius 3.0) that pair with
+  their nearest brazier within 8 tiles to raise a `hard`-tier **ember-line**: it blocks the Hollowed
+  and halts Blight-Crawlers at the line's edge; linked pairs resist Storm Night sputter while lone
+  braziers blink like streetlamps.
+- **Reflector Posts** (`U`, 4 Stone + 1 Wood) — permanent `small` posts with a facing (defaults to
+  your facing; press `U` again on the post to rotate 90° for free) that throw a narrow **10-tile
+  beam** at `small` tier: crops under it are lit, tiles count SAFE, raid spawns avoid it, and the
+  Hollowed/Wailer don't treat it as a wall.
+- **Persistent world art** — bowls with embers, glowing ember links, reflector posts with glass
+  diamonds, and translucent beam wedges drawn in logical world space (`LightNetworkLayer`, order 11).
+- **Lantern Sight** (`I`, or Pause → Lantern Sight for touch) — a CSS-pixel planning overlay
+  (`LanternSightLayer`, order 26) that always plans for 20:00 night: dark-pocket vs tier-coloured
+  tile coverage, exact light-radius rings, ember/beam lines, and red inward **raid approach lanes**
+  for unlit compass sectors at the 10 / 15 / 20-tile spawn rings. Reduced motion freezes the pulse.

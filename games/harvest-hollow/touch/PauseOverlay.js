@@ -40,6 +40,10 @@
  *   run (the shell closes this menu and opens IntroOverlay); omitted -> no row is rendered
  * @param {(() => void)|null} [options.onPhotoMode] Q-193: opens Photo Mode / postcard card
  *   (the shell opens PhotoOverlay first, then closes this menu); omitted -> no row
+ * @param {(() => void)|null} [options.onLanternSight] M18 (Q-196): toggles the Lantern Sight
+ *   planning overlay (the shell closes this menu and flips the overlay); omitted -> no row
+ * @param {(() => string)|null} [options.lanternSightLabel] live label for that row (e.g.
+ *   "Lantern Sight: on"); refreshed on open like the settings rows
  * @param {(() => void)|null} [options.onFieldGuide] Q-191: opens the Field Guide monster codex
  *   (the shell opens FieldGuideOverlay first, then closes this menu); omitted -> no row
  * @param {(() => void)|null} [options.onFieldNotes] M11 (Q-188): opens the Field Notes journal
@@ -56,7 +60,7 @@
  *            isOpen: () => boolean, setMuted: (muted: boolean) => void,
  *            destroy: () => void }|null}
  */
-export function createPauseOverlay({ engine, onSaveLoad, onCraftTorch, onMuteToggle, onTitle, onReplayIntro = null, onPhotoMode = null, onFieldGuide = null, onFieldNotes = null, onNewGamePlus = null, canNewGamePlus = null, newGamePlusLabel = null, settings = null }) {
+export function createPauseOverlay({ engine, onSaveLoad, onCraftTorch, onMuteToggle, onTitle, onReplayIntro = null, onPhotoMode = null, onLanternSight = null, lanternSightLabel = null, onFieldGuide = null, onFieldNotes = null, onNewGamePlus = null, canNewGamePlus = null, newGamePlusLabel = null, settings = null }) {
   if (typeof document === 'undefined' || !document.body || typeof document.createElement !== 'function') {
     return null;
   }
@@ -185,6 +189,10 @@ export function createPauseOverlay({ engine, onSaveLoad, onCraftTorch, onMuteTog
 
   // Q-193: Photo Mode / postcard frame (also on the K hotkey), rendered only when wired.
   if (typeof onPhotoMode === 'function') makeRow('Photo Mode', () => onPhotoMode());
+  // M18 (Q-196): Lantern Sight planning overlay (also on the I hotkey), rendered only when wired;
+  // the label refreshes on every open through `lanternSightLabel` when supplied.
+  let lanternSightRow = null;
+  if (typeof onLanternSight === 'function') lanternSightRow = makeRow('Lantern Sight', () => onLanternSight());
   // Q-191: Field Guide - the monster codex (also on the L hotkey), rendered only when wired.
   if (typeof onFieldGuide === 'function') makeRow('Field Guide', () => onFieldGuide());
   // M11 (Q-188): Field Notes - the player's "what now?" journal (also on the N hotkey), rendered
@@ -254,6 +262,10 @@ export function createPauseOverlay({ engine, onSaveLoad, onCraftTorch, onMuteTog
     textRow.textContent = `Text size: ${Math.round((s.textScale ?? 1) * 100)}%`;
     volumeRow.textContent = `Volume − (${Math.round((s.volume ?? 0.8) * 100)}%)`;
     volumeUpRow.textContent = 'Volume +';
+    if (lanternSightRow != null) {
+      const label = typeof lanternSightLabel === 'function' ? lanternSightLabel() : 'Lantern Sight';
+      lanternSightRow.textContent = typeof label === 'string' && label.length > 0 ? label : 'Lantern Sight';
+    }
     // M16 (Q-194): the New Game+ row shows only on a won run and names the next echo cycle.
     if (newGamePlusRow != null) {
       const shown = typeof canNewGamePlus !== 'function' || canNewGamePlus() === true;

@@ -56,6 +56,10 @@ import { createOverlayLayer, createTitleLayer, titleMenuLayout, titleMenuHit } f
 // M17 (Q-195): the live dusk title backdrop, the playable cold open (+ its DOM Skip button), the
 // Morning Report card, and the postcard / Night Strip PNG composers.
 import { createTitleBackdropLayer } from './render/TitleBackdropLayer.js';
+// M18 (Q-196): the expressive light network — persistent ember-line/reflector-beam world art and
+// the Lantern Sight planning overlay.
+import { createLightNetworkLayer } from './render/LightNetworkLayer.js';
+import { createLanternSightLayer } from './render/LanternSightLayer.js';
 import { createColdOpenLayer } from './render/ColdOpenLayer.js';
 import { createColdOpenOverlay } from './render/ColdOpenOverlay.js';
 import { createMorningReportOverlay } from './render/MorningReportOverlay.js';
@@ -125,6 +129,11 @@ import {
   LANTERN_MAX_FUEL, OIL_REFILL,
 } from '../../js/lighting/Lantern.js';
 import { seedStaticLight, placeLight, getSafetyState, lightsFor, removeLight } from '../../js/lighting/LightRegistry.js';
+// M18 (Q-196): light network placement costs / brazier links / reflector facing helpers.
+import {
+  LIGHT_NETWORK, brazierLinkIds, emberLineTiles, missingNetworkMaterials, nextReflectorFacing,
+  normalizeFacing, reflectorBeamTiles,
+} from '../../js/lighting/lightNetwork.js';
 // Milestone 6 (Gate-1 Q2): the headless audio rules — the curfew bell's crossing edge and its
 // re-syncable latch, the dusk cricket ambient's window, and the Hollowed silence radius. Pure state
 // arithmetic: the shell feeds them the clock, the outdoors answer and the live-Hollowed distance,
@@ -249,6 +258,8 @@ const MINE_LOBBY_LANDING = { key: 'Mine', x: 14, y: 3, facing: FACING.DOWN };
 // crafting content block cites Torch.cs L31). `KeyG` spends one carried torch to plant a registry
 // light, so the count and the spend read the id from one place.
 const TORCH_ITEM_ID = '(O)93';
+// M18 (Q-196): facing labels for the reflector placement / rotation toasts.
+const NETWORK_FACING_NAMES = Object.freeze(['north', 'east', 'south', 'west']);
 
 // M12 (Q-189): what counts as "carrying harvested produce" for the townsfolk's harvest-reaction
 // pool — every crop's harvested item (seeds and cooked dishes do not count).
@@ -1067,6 +1078,7 @@ export function registerGame(engine, options = {}) {
       // open / title-intro cancel above already ran before the screen transition).
       morningReportOverlay?.close();
       resetNightLog();
+      state.lanternSight = false; // M18 (Q-196): a load starts with the sight overlay off
       // M17 review fix: reloading mid-night restores tonight's forecast id (the nightfall edge
       // never re-fires), so a Storm / Fog-Wall night's Morning Report keeps its label.
       if (state.phase === 'night') state.nightStats.forecastId = forecastNow().id;
@@ -1243,6 +1255,8 @@ export function registerGame(engine, options = {}) {
     coldOpenActive: false,
     coldOpen: null,
     coldOpenReturn: 'title',
+    // M18 (Q-196): Lantern Sight planning overlay toggle (runtime-only; cleared on title/load/reset).
+    lanternSight: false,
     // M17 (Q-195): runtime-only night log for the Morning Report and the auto-captured Night Strip
     // (never serialized; reset at dawn / fresh run / load).
     nightStats: createNightStats(),
@@ -1762,6 +1776,7 @@ export function registerGame(engine, options = {}) {
     state.swallowUsePress = false;
     state.toast = '';
     state.toastLife = 0;
+    state.lanternSight = false; // M18 (Q-196): the sight overlay never follows the player to the title
     // The mine prompt, the blacksmith, the save menu and the three townsfolk modals are over the
     // scene: returning to the title with any open would leave the card visible and its key listener
     // swallowing the title's keys until Esc. Close all of them first (each resumes its own pause
@@ -2722,6 +2737,86 @@ export function registerGame(engine, options = {}) {
   }
 
   /**
+   * M18 (Q-196): the KeyI / Pause-row Lantern Sight toggle — the planning overlay that paints
+   * night tile coverage, exact light radii, ember-lines, reflector beams and red raid lanes.
+   * Live play only (refused mid-sleep, mid-fade or off the playing screen).
+   * @returns {boolean} the new on/off state (false when refused)
+   */
+  function toggleLanternSight() {
+    if (state.sleeping || state.fadeTarget !== 0 || state.screen !== 'playing') return false;
+    state.lanternSight = state.lanternSight !== true;
+    toast(state.lanternSight
+      ? 'Lantern Sight on — light radii, dark pockets and raid lanes.'
+      : 'Lantern Sight off.');
+    return state.lanternSight;
+  }
+
+  /**
+   * M18 (Q-196): the KeyJ / KeyU placement seam for the two light-network structures.
+   *   - `brazier`: 6 Stone + 1 Wood; permanent `small` light, links with the nearest brazier within
+   *     8 tiles to raise an ember-line (hard tier; halts Crawlers; linked pairs resist storm sputter).
+   *   - `reflector`: 4 Stone + 1 Wood; permanent `small` post + narrow 10-tile beam along the
+   *     player's facing. Pressing again on an existing post rotates it 90° for free.
+   * A repeat press on an occupied brazier tile is a free no-op; missing materials toast the gap.
+   * @param {'brazier'|'reflector'} kind
+   * @returns {boolean} true when something was placed/rotated (or the tile was already occupied)
+   */
+  function placeNetworkLight(kind) {
+    if (state.sleeping || state.fadeTarget !== 0 || state.screen !== 'playing') return false;
+    if (kind !== 'brazier' && kind !== 'reflector') return false;
+    const night = session.state.night;
+    if (night?.lightRegistry == null) return false;
+    const registry = night.lightRegistry;
+    const key = session.activeLocationKey;
+    const tile = player.getToolLocation(null, true);
+    const x = Math.trunc(tile.x / player.tileSize);
+    const y = Math.trunc(tile.y / player.tileSize);
+    const existing = registry.lights.find((l) => l.placed === true && l.locationKey === key
+      && l.kind === kind && l.x === x && l.y === y);
+    if (existing != null) {
+      if (kind === 'reflector') {
+        existing.facing = nextReflectorFacing(existing.facing);
+        toast(`Reflector post turned to face ${NETWORK_FACING_NAMES[normalizeFacing(existing.facing)]}.`);
+      } else {
+        toast('An ember brazier already burns here.');
+      }
+      return true;
+    }
+    const missing = missingNetworkMaterials(kind, (id) => countStacks(player.items, id));
+    if (missing == null) return false;
+    if (missing.length > 0) {
+      const list = missing
+        .map((m) => `${m.need - m.have}x ${DROP_CATALOG[m.itemId]?.name ?? m.itemId}`)
+        .join(', ');
+      toast(`${kind === 'brazier' ? 'An ember brazier' : 'A reflector post'} still wants ${list}.`);
+      return true;
+    }
+    const cost = LIGHT_NETWORK.COSTS[kind];
+    for (const [itemId, need] of Object.entries(cost)) consumeStacks(player.items, itemId, need);
+    const placed = placeLight(registry, {
+      locationKey: key, x, y, kind,
+      ...(kind === 'reflector' ? { facing: normalizeFacing(player.facingDirection) } : {}),
+    });
+    if (placed == null) {
+      // Defensive refund: the cost was consumed above, so a refused placement gives it back via
+      // the same debris-item factory the drops use (full item shape: itemId/type/price).
+      for (const [itemId, need] of Object.entries(cost)) {
+        player.addItemToInventoryBool(createDebrisItem(itemId, need));
+      }
+      return false;
+    }
+    if (kind === 'reflector') {
+      toast(`Reflector post planted — its beam faces ${NETWORK_FACING_NAMES[normalizeFacing(placed.facing)]}.`);
+    } else {
+      const linked = brazierLinkIds(lightsFor(registry, key)).includes(placed.id);
+      toast(linked
+        ? 'Ember brazier set — linked; its ember-line halts Crawlers and holds in storms.'
+        : 'Ember brazier set — place another within 8 tiles to raise an ember-line.');
+    }
+    return true;
+  }
+
+  /**
    * The session-only mute — the F8 arm's body AND the strip's MUTE button. Gate-2 blocker 4:
    * BOTH labels flip here — the pause menu's row through its `setMuted`, the touch strip's
    * top-right button MUTE/SOUND through its own `setMuted`; the serializer never sees the flag
@@ -2946,6 +3041,9 @@ export function registerGame(engine, options = {}) {
     onMuteToggle: () => toggleMute(),
     onReplayIntro: () => replayIntro(),
     onPhotoMode: () => openPhotoMode(),
+    // M18 (Q-196): touch path to the Lantern Sight overlay — close the menu, then flip the sight.
+    onLanternSight: () => { pauseOverlay?.close(); toggleLanternSight(); },
+    lanternSightLabel: () => (state.lanternSight === true ? 'Lantern Sight: on' : 'Lantern Sight: off'),
     onFieldGuide: () => openFieldGuide(),
     onFieldNotes: () => openFieldNotes(),
     // M16 (Q-194): New Game+ row — hidden until the live run is won (gameWon), labelled with the
@@ -3478,6 +3576,7 @@ export function registerGame(engine, options = {}) {
     cancelColdOpen();
     coldOpenOverlay?.close();
     resetNightLog();
+    state.lanternSight = false; // M18 (Q-196): fresh run / New Game+ starts with Lantern Sight off
     // Milestone 5: the Beacons go dark again and the Day-1 story bag rolls back to beat 0 —
     // both IN PLACE, so the bag identities the closures and the serializer hold survive the
     // reset. The fresh `foragedToday` empties with the rest (commands.js's ADVANCE_DAY clears
@@ -4279,6 +4378,28 @@ export function registerGame(engine, options = {}) {
         // action runs the same seam): a carried Lantern Oil (`(O)441`, the forge's
         // supply row) refills `OIL_REFILL` fuel, capped at the lantern's full tank.
         return lanternOil();
+      }
+      case 'KeyI': {
+        // M18 (Q-196): Lantern Sight planning overlay toggle (also a Pause-menu row for touch).
+        // Never swallow browser shortcuts (Ctrl+Shift+I DevTools, Ctrl+U view-source, etc.).
+        if (event.ctrlKey || event.metaKey || event.altKey) return false;
+        event.preventDefault?.();
+        toggleLanternSight();
+        return true;
+      }
+      case 'KeyJ': {
+        // M18 (Q-196): plant an Ember Brazier on the facing tile (6 Stone + 1 Wood).
+        if (event.ctrlKey || event.metaKey || event.altKey) return false;
+        event.preventDefault?.();
+        placeNetworkLight('brazier');
+        return true;
+      }
+      case 'KeyU': {
+        // M18 (Q-196): plant (or rotate) a Reflector Post on the facing tile (4 Stone + 1 Wood).
+        if (event.ctrlKey || event.metaKey || event.altKey) return false;
+        event.preventDefault?.();
+        placeNetworkLight('reflector');
+        return true;
       }
       default:
         return false;
@@ -6969,6 +7090,8 @@ export function registerGame(engine, options = {}) {
         const visibleLights = lightsInViewport(lights, viewport, SIM_TILE, 2);
 
         // 3. Punch each light out of the tint and lay its warm glow over the revealed ground.
+        // M18 (Q-196): linked Ember Braziers resist the Storm Night sputter; unlinked ones blink.
+        const linkedBraziers = new Set(brazierLinkIds(lights));
         const flickerTier = lantern ? lanternTier(lantern) : 'steady';
         for (const light of visibleLights) {
           // The lantern rides with the farmer: its glow follows the exact standing pixel (the camera
@@ -6994,8 +7117,11 @@ export function registerGame(engine, options = {}) {
           if (light.kind === 'torch' && state.torchFlickerMs > 0) {
             radiusPx *= 0.62 + 0.24 * Math.abs(Math.sin(state.drift * 24 + light.x * 1.7));
           }
-          if (light.kind === 'streetlamp' && state.stormActive) {
-            radiusPx *= stormLampRadiusScale({ kind: light.kind, x: light.x, drift: state.drift });
+          if ((light.kind === 'streetlamp' || light.kind === 'brazier') && state.stormActive) {
+            radiusPx *= stormLampRadiusScale({
+              kind: light.kind, x: light.x, drift: state.drift,
+              emberLinked: light.kind === 'brazier' && linkedBraziers.has(light.id),
+            });
           }
           // Punch: solid at the core, soft at the rim — the light fully clears the tint near its centre.
           const punch = ctx.createRadialGradient(c.x, c.y, radiusPx * 0.15, c.x, c.y, radiusPx);
@@ -7017,6 +7143,12 @@ export function registerGame(engine, options = {}) {
           } else if (light.kind === 'wickReed') {
             glow.addColorStop(0, 'rgba(255,176,86,0.36)');
             glow.addColorStop(1, 'rgba(255,176,86,0)');
+          } else if (light.kind === 'brazier') {
+            glow.addColorStop(0, 'rgba(255,150,74,0.34)');
+            glow.addColorStop(1, 'rgba(255,150,74,0)');
+          } else if (light.kind === 'reflector') {
+            glow.addColorStop(0, 'rgba(255,226,150,0.3)');
+            glow.addColorStop(1, 'rgba(255,226,150,0)');
           } else {
             glow.addColorStop(0, 'rgba(255,184,92,0.30)');
             glow.addColorStop(1, 'rgba(255,184,92,0)');
@@ -7036,6 +7168,44 @@ export function registerGame(engine, options = {}) {
             ctx.beginPath();
             ctx.arc(c.x, c.y, haloR, 0, Math.PI * 2);
             ctx.fill();
+          }
+        }
+
+        // 3b. M18 (Q-196): ember-line and reflector-beam tiles are lit for safety, growth and AI
+        //     even beyond the radial cores — punch and glow them in the night pass too.
+        if (night) {
+          const networkLights = lights.filter((l) => l != null && (l.kind === 'brazier' || l.kind === 'reflector') && l.repels !== false);
+          if (networkLights.length > 0) {
+            const lightTile = (tx, ty, radiusTiles, glowAlpha) => {
+              const c = camera.worldToLogical((tx + 0.5) * SIM_TILE, (ty + 0.5) * SIM_TILE);
+              let r = radiusTiles * ART_TILE;
+              if (pressure?.id === 'pitchDark') r *= pressure.lightScale;
+              // Skip tiles wholly outside the logical viewport (a long beam can extend far off-screen).
+              if (c.x + r < 0 || c.y + r < 0 || c.x - r > view.logicalWidth || c.y - r > view.logicalHeight) return;
+              const punch = ctx.createRadialGradient(c.x, c.y, r * 0.15, c.x, c.y, r);
+              punch.addColorStop(0, 'rgba(0,0,0,1)');
+              punch.addColorStop(0.55, 'rgba(0,0,0,0.9)');
+              punch.addColorStop(1, 'rgba(0,0,0,0)');
+              ctx.globalCompositeOperation = 'destination-out';
+              ctx.globalAlpha = 1;
+              ctx.fillStyle = punch;
+              ctx.beginPath();
+              ctx.arc(c.x, c.y, r, 0, Math.PI * 2);
+              ctx.fill();
+              const glow = ctx.createRadialGradient(c.x, c.y, 0, c.x, c.y, r);
+              glow.addColorStop(0, `rgba(255,214,140,${glowAlpha})`);
+              glow.addColorStop(1, 'rgba(255,214,140,0)');
+              ctx.globalCompositeOperation = 'source-over';
+              ctx.fillStyle = glow;
+              ctx.beginPath();
+              ctx.arc(c.x, c.y, r, 0, Math.PI * 2);
+              ctx.fill();
+            };
+            for (const tile of emberLineTiles(networkLights)) lightTile(tile.x, tile.y, 0.95, 0.12);
+            for (const light of networkLights) {
+              if (light.kind !== 'reflector') continue;
+              for (const tile of reflectorBeamTiles(light)) lightTile(tile.x, tile.y, 0.85, 0.09);
+            }
           }
         }
 
@@ -7087,6 +7257,20 @@ export function registerGame(engine, options = {}) {
 
 
   // Step 5: the three UI draw layers, built by their deps-injected factories.
+
+  // M18 (Q-196): the light network's persistent world-space art — brazier bowls + ember links and
+  // reflector posts + narrow beam wedges — drawn at logical resolution right after the world pass.
+  engine.addDrawLayer(createLightNetworkLayer({
+    session, camera, state,
+    reducedMotion: () => reducedMotion(),
+  }), 11);
+  // M18 (Q-196): the Lantern Sight planning overlay — night tile coverage, light radii, network
+  // beams/links and red raid approach lanes — UI order 26 (above signature nights 24, below combat
+  // feel 28 and the HUD 30).
+  engine.addDrawLayer(createLanternSightLayer({
+    session, world, state, camera, player, isDarkLocation,
+    reducedMotion: () => reducedMotion(),
+  }), 26);
 
   // Phase 14: the outdoor rain/snow visual, screen-space over the scene and under the HUD.
   engine.addDrawLayer(createPrecipitationLayer({
@@ -7228,6 +7412,9 @@ export function registerGame(engine, options = {}) {
   game.noteKilledMonsters = noteKilledMonsters;
   game.coldOpenHolding = coldOpenHolding;
   game.titleButtonAtPointer = titleButtonAtPointer;
+  // M18 (Q-196): light network + Lantern Sight seams for QA/tests.
+  game.toggleLanternSight = toggleLanternSight;
+  game.placeNetworkLight = placeNetworkLight;
   game.beginNewRun = beginNewRun;
   // M16 (Q-194): The Valley Remembers — New Game+ seams for QA/tests (pure rules in valleyRemembers.js).
   game.beginNewGamePlus = beginNewGamePlus;

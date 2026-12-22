@@ -133,13 +133,17 @@ export function watcherWhisperPulse({ elapsedMs = 0, distanceTiles = Infinity, s
 }
 
 /**
- * Storm Night streetlamp sputter. Only `streetlamp` statics sputter; every other light is 1.
- * Deterministic over drift + the lamp's tile x so each streetlamp blinks on its own beat.
- * @param {{ kind?: string, x?: number, drift?: number }} [light]
+ * Storm Night light sputter. Streetlamps sputter (and, M18/Q-196, UNLINKED Ember Braziers — a
+ * paired brazier passes `emberLinked: true` and RESISTS the storm sputter, returning 1); every
+ * other light is 1. Deterministic over drift + the lamp's tile x so each lamp blinks on its own
+ * beat.
+ * @param {{ kind?: string, x?: number, drift?: number, emberLinked?: boolean }} [light]
  * @returns {number} radius multiplier (1 normal, 0.42 during a sputter dip)
  */
 export function stormLampRadiusScale(light = {}) {
-  if (light?.kind !== 'streetlamp') return 1;
+  const kind = light?.kind;
+  if (kind !== 'streetlamp' && kind !== 'brazier') return 1;
+  if (kind === 'brazier' && light?.emberLinked === true) return 1;
   const x = Number(light.x) || 0;
   const drift = Number(light.drift) || 0;
   const wave = Math.sin(drift * 13 + x * 1.9);
