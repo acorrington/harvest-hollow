@@ -1,7 +1,8 @@
-# Harvest Hollow — Roadmap (Milestones 10–16)
+# Harvest Hollow — Roadmap (Milestones 10–17)
 
 Seven player-facing pillars that take Harvest Hollow from cozy-farm demo to a finished, distinctive
-game. Each milestone is gated by the same rules as M1–M9: pure headless logic under `js/`, shell
+game, followed by the post-roadmap **M17** conversion/share/feedback pillar from the joint
+next-level brainstorm. Each milestone is gated by the same rules as M1–M9: pure headless logic under `js/`, shell
 presentation under `games/harvest-hollow/`, no save-format bump unless strictly required, every
 deliberate behaviour numbered in `docs/quirks.md` and pinned by a headless test, and the generator
 kept byte-deterministic.
@@ -15,6 +16,7 @@ kept byte-deterministic.
 | **M14 — Combat Feel** | 5. Combat and tactile feel | Hitstop, knockback, dodge-step, distinct weapon rhythm, muted-phone telegraphs and haptics | **Implemented (Q-190)** |
 | **M15 — Atmosphere & Showcase** | 6. Atmosphere and showcase polish | Layered ambience, weather and dusk transitions, a photo mode, an in-game codex and first-time tips | **Implemented (Q-193)** |
 | **M16 — The Valley Remembers** | 7. Optional moonshot | Endless / New Game+ where the valley carries echoes of your last escape | **Implemented (Q-194)** |
+| **M17 — First 60 Seconds & The One-More-Night Loop** | 8. Conversion, share & feedback polish | Live dusk title + playable cold open, baked postcard/Night Strip PNGs, Dusk Forecast and a Morning Report | **Implemented (Q-195)** |
 
 ## M10 — Nightfield (item 1: the farm matters after dark)
 
@@ -105,3 +107,24 @@ Everything the valley remembers is derived from one optional positive `progressi
 - **Showcase** — the title card names the echo cycle and its echoes, the credits card offers
   "Begin Again", the pause menu carries a New Game+ row once won, and starting New Game+ writes the
   new cycle to the `'auto'` slot immediately; KeyR remains the plain cycle-0 fresh run.
+
+## M17 — First 60 Seconds & The One-More-Night Loop (post-roadmap pillar 8) — **Implemented (Q-195)**
+
+**Goal:** Harvest Hollow's depth was already M16; its first 60 seconds and its share loop still felt
+like a prototype. M17 closes that gap with no save-format change (schema stays v8) and no new assets:
+
+- **Live dusk title** — an animated golden-hour Homestead diorama (dusk sky, stars, moon, pines,
+  farmhouse with flickering windows, pulsing porch lamp, chimney smoke, fireflies, drifting fog,
+  lit Beacon #1 crown when earned) behind real **PLAY / CONTINUE / NEW GAME+** buttons and a slimmer
+  legend, hit-tested with the same pure layout the title layer draws.
+- **Playable cold open** — the browser's fresh-run entry is now three hold-to-play beats on the
+  highway at dusk (walk from the stalled car → raise the lantern at the watcher → light the Homestead
+  porch lamp → title drop → Day 1), skippable with Esc or the 44px Skip button. The Q-176 slideshow
+  stays as Pause → Replay intro and its player-facing "Fromville" leak is fixed.
+- **Baked postcard PNG** — Photo Mode's Save PNG now exports the real framed cream postcard
+  (snapshot + title + caption + site/seed footer), not the raw game canvas.
+- **Dusk Forecast + Morning Report + Night Strip** — tonight's night is forecast on the HUD and in
+  the 5:30 eve-bell / nightfall toasts; four thumbnails are auto-captured through the night
+  (18:00 / 22:00 / 00:30 / dawn); the dawn Morning Report grades the night (rows for crops, torches,
+  monsters turned back, close calls, goods shipped + notes) with a 2×2 Night Strip and one-click
+  **Save Night Strip** PNG.

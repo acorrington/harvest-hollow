@@ -52,7 +52,14 @@ import { createHudLayer } from './render/HudLayer.js';
 import { computeZoomPlan, stepZoom, zoomLabel, autoScaleFor, zoomFloorFor, clampShakeOffset, K_MIN, K_MAX } from './render/viewPolicy.js';
 import { lightsInViewport, tileRectInViewport } from './render/culling.js';
 import { createSettings } from './settings.js';
-import { createOverlayLayer, createTitleLayer } from './render/OverlayLayers.js';
+import { createOverlayLayer, createTitleLayer, titleMenuLayout, titleMenuHit } from './render/OverlayLayers.js';
+// M17 (Q-195): the live dusk title backdrop, the playable cold open (+ its DOM Skip button), the
+// Morning Report card, and the postcard / Night Strip PNG composers.
+import { createTitleBackdropLayer } from './render/TitleBackdropLayer.js';
+import { createColdOpenLayer } from './render/ColdOpenLayer.js';
+import { createColdOpenOverlay } from './render/ColdOpenOverlay.js';
+import { createMorningReportOverlay } from './render/MorningReportOverlay.js';
+import { composePostcard } from './render/PostcardComposer.js';
 import { SceneRenderer } from './render/SceneRenderer.js';
 import { shouldPersistPinch } from './touch/pinch.js';
 import { drawEntity } from './render/renderer.js';
@@ -81,6 +88,15 @@ import { createFieldNotesOverlay } from './render/FieldNotesOverlay.js';
 // Q-191: the in-game Field Guide monster codex (L hotkey / pause row).
 import { createFieldGuideOverlay } from './render/FieldGuideOverlay.js';
 import { buildFieldNotes } from '../../js/progression/fieldNotes.js';
+// M17 (Q-195): the one-more-day loop — Dusk Forecast + Morning Report rules, the Night Strip capture
+// schedule and the playable cold-open state machine (all pure/headless).
+import {
+  duskForecastAt, createNightStats, hasMorningReport, morningReportFor, shouldOpenMorningReport,
+} from '../../js/progression/valleyRhythm.js';
+import {
+  NIGHT_STRIP_THUMB, createNightStripState, dueNightStripShots, nightStripPanels,
+} from '../../js/progression/nightStrip.js';
+import { createColdOpenState, coldOpenStep, coldOpenSkip } from '../../js/progression/coldOpen.js';
 import { createPrecipitationLayer } from './render/PrecipitationLayer.js';
 // Q-171: the night fog layer — cool haze bands, creeping edge veils and slow world-space fog banks
 // that roll in as darkness falls (curfew -> nightfall), outdoors only.
@@ -609,6 +625,92 @@ export function registerGame(engine, options = {}) {
     state.tipCooldownMs = 0;
   }
 
+  /** M17 (Q-195): tonight's Dusk Forecast, derived from the same cycle-aware signature-night rules. */
+  function forecastNow() {
+    return duskForecastAt({
+      daysPlayed: session.state.daysPlayed,
+      day1IntroDone: session.state.progression?.day1IntroDone === true,
+      beacons: session.state.beacons,
+      cycle: echoCycle(session.state.progression),
+    });
+  }
+
+  /**
+   * M17 (Q-195): count outdoor raid monsters put down for the Morning Report. Called by the sword
+   * swing report (and exported as a QA seam); a monster without the shell's `outdoorRaid` tag
+   * (mine band monsters) never counts as a night raid kill.
+   * @param {Array<object>|null|undefined} killed
+   * @returns {number} how many were counted
+   */
+  function noteKilledMonsters(killed) {
+    if (!Array.isArray(killed)) return 0;
+    let added = 0;
+    for (const monster of killed) {
+      if (monster?.outdoorRaid === true) {
+        state.nightStats.monstersKilled += 1;
+        added += 1;
+      }
+    }
+    return added;
+  }
+
+  /** M17 (Q-195): clear the runtime-only night log / Night Strip / pending Morning Report. */
+  function resetNightLog() {
+    state.nightStats = createNightStats();
+    state.nightStrip = createNightStripState();
+    state.lastMorningReport = null;
+    state.morningReportSeq = (state.morningReportSeq ?? 0) + 1;
+  }
+
+  /**
+   * M17 (Q-195): capture one small 16:9 thumbnail of the live canvas for the Night Strip. The
+   * capture mark is set first so a missing/headless canvas never retries every frame; a DOM canvas
+   * failure just leaves the panel as a labelled placeholder in the report. Runtime-only.
+   * @param {'dusk'|'threat'|'midnight'|'dawn'} id
+   * @returns {boolean} true when a thumbnail canvas was stored
+   */
+  function captureNightStripShot(id) {
+    if (state.nightStrip == null) state.nightStrip = createNightStripState();
+    if (state.nightStrip.captured[id] === true) return false;
+    state.nightStrip.captured[id] = true;
+    const src = engine.canvas;
+    if (src == null || !(Number(src.width) > 0) || !(Number(src.height) > 0)) return false;
+    try {
+      if (typeof document === 'undefined' || typeof document.createElement !== 'function') return false;
+      const thumb = document.createElement('canvas');
+      if (thumb == null) return false;
+      thumb.width = NIGHT_STRIP_THUMB.width;
+      thumb.height = NIGHT_STRIP_THUMB.height;
+      const ctx = typeof thumb.getContext === 'function' ? thumb.getContext('2d') : null;
+      if (ctx == null || typeof ctx.drawImage !== 'function') return false;
+      const sw = Number(src.width) || 1;
+      const sh = Number(src.height) || 1;
+      const scale = Math.max(thumb.width / sw, thumb.height / sh);
+      const dw = sw * scale;
+      const dh = sh * scale;
+      if ('imageSmoothingEnabled' in ctx) ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(src, (thumb.width - dw) / 2, (thumb.height - dh) / 2, dw, dh);
+      state.nightStrip.thumbs[id] = thumb;
+      if (typeof thumb.toDataURL === 'function') {
+        const url = thumb.toDataURL('image/jpeg', 0.78);
+        if (typeof url === 'string' && url.length > 0) state.nightStrip.previews[id] = url;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** M17 (Q-195): capture every Night Strip clock shot crossed on the edge prev -> minute. */
+  function captureDueNightStripShots(prevMinute, minute) {
+    const due = dueNightStripShots({
+      prevMinute,
+      minute,
+      captured: state.nightStrip?.captured ?? {},
+    });
+    for (const shot of due) captureNightStripShot(shot.id);
+  }
+
   /**
    * Parks every townsfolk actor at the tile its routine says it belongs at this minute: `work`
    * (morning), `errand` (midday, the Crossroads) or `indoor` (evening, behind the locked door).
@@ -890,10 +992,15 @@ export function registerGame(engine, options = {}) {
       // still holds a direction, and a stale edge must never survive the import.
       pauseOverlay?.close();
       touchControls?.suspend();
-      if (state.screen === 'title') {
+      // M17 review fix: a load landing under the cold open / storybook (screen 'intro') cancels it
+      // and still lifts to play instead of leaving the screen stuck on 'intro'.
+      cancelColdOpen();
+      coldOpenOverlay?.close();
+      if (state.screen === 'title' || state.screen === 'intro') {
         state.screen = 'playing';
         state.swallowUsePress = true;
         engine.resume('title');
+        engine.resume('intro');
         engine.gameMode = GameEngine.GameMode.Playing;
       }
       engine.resume('menu');
@@ -956,6 +1063,13 @@ export function registerGame(engine, options = {}) {
       // M13 (Q-192): signature-night / pressure-room transients reset on load.
       resetSignatureNights();
       resetAtmosphereState();
+      // M17 (Q-195): a load closes any pending Morning Report and clears the night log (the cold
+      // open / title-intro cancel above already ran before the screen transition).
+      morningReportOverlay?.close();
+      resetNightLog();
+      // M17 review fix: reloading mid-night restores tonight's forecast id (the nightfall edge
+      // never re-fires), so a Storm / Fog-Wall night's Morning Report keeps its label.
+      if (state.phase === 'night') state.nightStats.forecastId = forecastNow().id;
       // M11 review fix: the runtime-only Long Watch marker never survives a load.
       if (session.state.progression != null) delete session.state.progression.ending;
       // Milestone 5: the zone topology rebuilds IN PLACE off the RESTORED beacon bag — the
@@ -1121,6 +1235,20 @@ export function registerGame(engine, options = {}) {
     // Q-176: runtime latch so the fresh-run story intro plays once per session (skipped on
     // continue/load and never replayed after Return to Title); never serialized.
     introSeen: false,
+    // M17 (Q-195): the title card's inline notice (e.g. "No save to continue…"); cleared on
+    // start/showTitle — HUD toasts do not paint over the title card.
+    titleNotice: '',
+    // M17 (Q-195): the playable cold open replaces the storybook as the browser's fresh-run entry.
+    // Runtime-only; true while the prologue plays, with the pure state machine in `coldOpen`.
+    coldOpenActive: false,
+    coldOpen: null,
+    coldOpenReturn: 'title',
+    // M17 (Q-195): runtime-only night log for the Morning Report and the auto-captured Night Strip
+    // (never serialized; reset at dawn / fresh run / load).
+    nightStats: createNightStats(),
+    nightStrip: createNightStripState(),
+    lastMorningReport: null,
+    morningReportSeq: 0,
     // M11 (Q-188): runtime afterglow marker `{ day, beaconId }` set when a Beacon is relit; town
     // dialogue uses the afterBeacon pool while `daysPlayed - day <= 2`. Runtime-only (a reloaded
     // save just loses the two-day afterglow; no save-format change).
@@ -1653,6 +1781,14 @@ export function registerGame(engine, options = {}) {
     // and the next card that opens is a fresh-run title card again.
     introOverlay?.close();
     introReturn = 'title';
+    // M17 (Q-195): the cold open and Morning Report never survive a title return; bumping the
+    // report token cancels any dawn report still scheduled behind the fade.
+    cancelColdOpen();
+    coldOpenOverlay?.close();
+    morningReportOverlay?.close();
+    state.morningReportSeq = (state.morningReportSeq ?? 0) + 1;
+    state.titleNotice = '';
+    titleSaveCache = null;
     // M11 (Q-188): the Beacon vision and Field Notes cards close with the rest; the runtime
     // two-day afterglow clears on a return to title.
     beaconVisionOverlay?.close();
@@ -1695,6 +1831,7 @@ export function registerGame(engine, options = {}) {
     const resumed = session.state.progression;
     if (resumed?.gameWon === true) resumed.endlessMode = true;
     state.screen = 'playing';
+    state.titleNotice = '';
     // Milestone 6 (Gate-1 Q7): the strip rises with the card on touch devices — the
     // title tap that lifted the card may have flipped the mode on the way in (the
     // capture-phase pointerdown lands before this runs), and the mode-change callback
@@ -1722,27 +1859,36 @@ export function registerGame(engine, options = {}) {
    */
   const continueFromTitle = () => {
     const manager = session.saveManager;
-    if (manager == null || typeof manager.load !== 'function') return false;
+    if (manager == null || typeof manager.load !== 'function') {
+      state.titleNotice = 'No save to continue yet — press PLAY or Space to begin.';
+      return false;
+    }
     let envelope = null;
     try {
       envelope = manager.load('auto');
     } catch (err) {
       // NOT_FOUND means nothing is saved yet; every other typed rejection means a save EXISTS but
       // this build cannot read it (CORRUPT_SAVE, NAMESPACE_MISMATCH, UNSUPPORTED_VERSION) — the
-      // toast should say which, not claim there is nothing to continue.
+      // message says which, not claim there is nothing to continue. M17 review fix: HUD toasts do
+      // not render on the title card, so the same line also lands in `state.titleNotice`, which
+      // the title layer prints in place of the CTA until the player starts or continues.
       const code = err?.code ?? null;
-      if (code != null && code !== 'NOT_FOUND') {
-        toast(`The saved farm could not be read (${code}) — Space starts a fresh one.`);
-      } else {
-        toast('No save to continue — Space starts a fresh farm.');
-      }
+      const note = code != null && code !== 'NOT_FOUND'
+        ? `The saved farm could not be read (${code}) — Space starts a fresh one.`
+        : 'No save to continue — Space starts a fresh farm.';
+      state.titleNotice = note;
+      toast(note);
       return false;
     }
     try {
+      state.titleNotice = '';
       session.importSnapshot(envelope.payload);
+      titleSaveCache = true;
       return true;
     } catch (err) {
-      toast(err?.message ?? 'The save could not be loaded.');
+      const note = err?.message ?? 'The save could not be loaded.';
+      state.titleNotice = note;
+      toast(note);
       return false;
     }
   };
@@ -1819,6 +1965,30 @@ export function registerGame(engine, options = {}) {
     // Everything else is swallowed too: on a title screen a stray `W` should not queue a step the
     // farmer takes the instant the card lifts.
     return true;
+  });
+
+  // M17 (Q-195): the cold-open key fold — registered right after the title listener and before
+  // every modal/hotkey listener, so while the prologue plays it owns every key (Esc skips; hold
+  // keys are read through `engine.input.isKeyDown` and stay held even when consumed).
+  engine.input.addKeyListener((event) => {
+    if (state.coldOpenActive !== true) return false;
+    const code = event.code;
+    if (code === 'Escape') {
+      event.preventDefault?.();
+      skipColdOpen();
+      return true;
+    }
+    // A focused button (the Skip button) keeps native Enter/Space activation and Tab navigation;
+    // no preventDefault here and the key never counts as hold input.
+    const activeTag = typeof document !== 'undefined' && document.activeElement != null
+      ? String(document.activeElement.tagName ?? '').toUpperCase() : '';
+    const onButton = activeTag === 'BUTTON' || activeTag === 'A';
+    if (onButton) return true;
+    if (COLD_OPEN_HOLD_CODES.has(code)) {
+      coldOpenHeldKeys.add(code);
+      if (code === 'Space' || code === 'Enter' || code === 'NumpadEnter') event.preventDefault?.();
+    }
+    return true; // swallow every other key while the prologue plays
   });
 
   // Phase 14: the blacksmith's counter (`KeyB`) — the shell's stand-in for the unported shop menus
@@ -2000,19 +2170,177 @@ export function registerGame(engine, options = {}) {
     },
   });
 
-  /** Title-card "new game" entry: shows the Q-176 intro once per fresh session, else starts play. */
+  // M17 (Q-195): the playable 60-second cold open. It replaces the Q-176 slideshow as the browser's
+  // default fresh-run entry (the slideshow stays on Pause -> Replay intro as the optional storybook
+  // and is still what headless runs skip). The engine stays paused under 'intro' while the
+  // ColdOpenLayer (order 48) draws and drives the pure state machine with real time + held input.
+  const coldOpenOverlay = createColdOpenOverlay({ onSkip: () => skipColdOpen() });
+  let coldOpenPointerHeld = false;
+  // M17 review-proofing: the engine is PAUSED during the cold open, and `InputManager.isKeyDown`
+  // reads the polling set that only updates during simulation steps — so the shell tracks the
+  // held keys itself from the cold-open keydown fold + window keyup/blur (works while paused, and
+  // only counts keys pressed AFTER the prologue begins, never the key that lifted the title).
+  const coldOpenHeldKeys = new Set();
+  // Only gameplay/action keys count as hold-to-play input (modifier/navigation/lock keys such as
+  // Tab, Alt, CapLock or Meta are ignored — CapLock especially can miss keyup and stick).
+  const COLD_OPEN_HOLD_CODES = new Set([
+    'Space', 'Enter', 'NumpadEnter', 'KeyE',
+    'KeyD', 'ArrowRight', 'KeyW', 'ArrowUp', 'KeyS', 'ArrowDown', 'KeyA', 'ArrowLeft',
+  ]);
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('keyup', (event) => {
+      if (event?.code) coldOpenHeldKeys.delete(event.code);
+    });
+    window.addEventListener('blur', () => {
+      coldOpenHeldKeys.clear();
+      coldOpenPointerHeld = false;
+    });
+  }
+
+  /** Is the cold-open hold input down (a press-and-hold key or a touch/click hold on the scene)? */
+  function coldOpenHolding() {
+    if (state.coldOpenActive !== true) return false;
+    if (coldOpenPointerHeld === true) return true;
+    return coldOpenHeldKeys.size > 0;
+  }
+
+  /**
+   * Start the playable cold open (title -> prologue). Keeps the engine paused: swaps the 'title'
+   * pause hold for 'intro' so the world stays frozen while the layer paints. Browser only (the
+   * DOM-free headless harness skips straight to play).
+   * @param {'title'|'playing'} [returnTo='title']
+   * @returns {boolean}
+   */
+  function beginColdOpen(returnTo = 'title') {
+    if (state.coldOpenActive === true) return false;
+    if (returnTo === 'title' && state.screen !== 'title') return false;
+    state.coldOpenReturn = returnTo;
+    state.coldOpen = createColdOpenState();
+    state.coldOpenActive = true;
+    coldOpenPointerHeld = false;
+    coldOpenHeldKeys.clear();
+    engine.pause('intro');
+    if (returnTo === 'title') engine.resume('title');
+    state.screen = 'intro';
+    touchControls?.hide();
+    audio.unlock();
+    coldOpenOverlay?.open();
+    return true;
+  }
+
+  /**
+   * Finish (or skip) the cold open: close the skip button, release 'intro', and hand off to the
+   * normal startPlaying() path (title -> playing) with the intro latch spent.
+   * @param {boolean} [skipped=false]
+   * @returns {boolean}
+   */
+  function finishColdOpen(skipped = false) {
+    if (state.coldOpenActive !== true) return false;
+    state.coldOpenActive = false;
+    state.coldOpen = null;
+    coldOpenPointerHeld = false;
+    coldOpenHeldKeys.clear();
+    state.introSeen = true;
+    coldOpenOverlay?.close();
+    engine.resume('intro');
+    const back = state.coldOpenReturn;
+    state.coldOpenReturn = 'title';
+    if (back === 'playing') {
+      state.screen = 'playing';
+      if (touchMode.isTouch) touchControls?.show();
+      state.swallowUsePress = true;
+      return true;
+    }
+    if (state.screen === 'intro') state.screen = 'title';
+    return startPlaying();
+  }
+
+  /**
+   * Advance the cold open by `dt` seconds (the layer's draw clock calls this; QA/tests can call it
+   * directly). Emits the diegetic cues on the stage edges: the watcher's whisper when the lantern
+   * beat starts and the Beacon chime when the porch lamp catches.
+   * @param {number} dt seconds
+   * @param {boolean} holding
+   * @returns {boolean} true when this step finished the cold open
+   */
+  function advanceColdOpen(dt, holding) {
+    if (state.coldOpenActive !== true || state.coldOpen == null) return false;
+    const result = coldOpenStep(state.coldOpen, { dt, holding: holding === true });
+    state.coldOpen = result.state;
+    if (result.events.includes('stage:watcher')) audio.cue('watcherWhisper');
+    if (result.events.includes('lampLit')) audio.cue('beaconChime');
+    if (result.finished === true) finishColdOpen(result.state.skipped === true);
+    return result.finished === true;
+  }
+
+  /** Skip the cold open (Esc or the Skip button). */
+  function skipColdOpen() {
+    if (state.coldOpenActive !== true || state.coldOpen == null) return false;
+    const result = coldOpenSkip(state.coldOpen);
+    state.coldOpen = result.state;
+    return finishColdOpen(true);
+  }
+
+  /** Drop an in-flight cold open without starting play (title return, load, New Game+). */
+  function cancelColdOpen() {
+    if (state.coldOpenActive !== true) return false;
+    state.coldOpenActive = false;
+    state.coldOpen = null;
+    coldOpenPointerHeld = false;
+    coldOpenHeldKeys.clear();
+    state.coldOpenReturn = 'title';
+    coldOpenOverlay?.close();
+    engine.resume('intro');
+    return true;
+  }
+
+  const coldOpenLayer = createColdOpenLayer({
+    state,
+    tick: (dt, holding) => advanceColdOpen(dt, holding),
+    readHolding: () => coldOpenHolding(),
+    reducedMotion: () => reducedMotion(),
+  });
+
+  /**
+   * M17 (Q-195): cached auto-save probe for the title card's Continue button. Probed AT MOST ONCE
+   * per title-screen visit (showTitle invalidates it) — an idle title screen never re-parses the
+   * save every frame — and any missing/unreadable manager answers false.
+   * @returns {boolean}
+   */
+  let titleSaveCache = null;
+  function hasAutoSave() {
+    if (titleSaveCache !== null) return titleSaveCache;
+    try {
+      const manager = session.saveManager;
+      if (manager == null || typeof manager.load !== 'function') {
+        titleSaveCache = false;
+        return false;
+      }
+      manager.load('auto');
+      titleSaveCache = true;
+    } catch {
+      titleSaveCache = false;
+    }
+    return titleSaveCache;
+  }
+
+  /**
+   * Title-card "new game" entry: browser fresh runs open the M17 playable cold open once per
+   * session (the Q-176 storybook stays on Pause -> Replay intro); headless runs (no document.body)
+   * and returning sessions go straight to startPlaying().
+   */
   function beginNewRun() {
     if (state.screen !== 'title') return false;
     const progression = session.state.progression;
     const freshRun = (progression?.beatIndex ?? 0) === 0
       && progression?.day1IntroDone !== true
       && progression?.starterChestClaimed !== true;
-    if (introOverlay != null && state.introSeen !== true && freshRun) {
+    if (state.introSeen !== true && freshRun) {
       state.introSeen = true;
-      state.screen = 'intro';
-      introReturn = 'title';
-      introOverlay.open();
-      return true;
+      if (typeof document !== 'undefined' && document.body) {
+        return beginColdOpen('title');
+      }
+      return startPlaying();
     }
     return startPlaying();
   }
@@ -2050,6 +2378,12 @@ export function registerGame(engine, options = {}) {
     dialogueOverlay?.close();
     npcShopOverlay?.close();
     noticeBoardOverlay?.close();
+    // M17 (Q-195): a New Game+ never inherits a cold open, pending Morning Report or night log.
+    cancelColdOpen();
+    coldOpenOverlay?.close();
+    morningReportOverlay?.close();
+    state.morningReportSeq = (state.morningReportSeq ?? 0) + 1;
+    resetNightLog();
     resetToFreshRun(next);
     // An echo cycle skips the fresh-run storybook (resetToFreshRun already sets introSeen).
     state.introSeen = true;
@@ -2106,8 +2440,22 @@ export function registerGame(engine, options = {}) {
   const photoOverlay = createPhotoOverlay({
     engine,
     readCaption: readPostcard,
-    capture: () => (typeof engine.canvas?.toDataURL === 'function' ? engine.canvas.toDataURL('image/png') : null),
+    // M17 (Q-195): Save PNG now exports the BAKED postcard — cream frame, title, caption line and
+    // site + seed footer composed onto an offscreen canvas (M15 shipped the raw game canvas only).
+    capture: () => {
+      const caption = readPostcard();
+      const cycleNow = echoCycle(session.state.progression);
+      return composePostcard({
+        document: typeof document !== 'undefined' ? document : null,
+        source: engine.canvas,
+        caption,
+        footerRight: `seed ${world.seed ?? 0}${cycleNow > 0 ? ` · Echo Cycle ${cycleNow}` : ''}`,
+      });
+    },
   });
+  // M17 (Q-195): the Morning Report card — dawn tally + 4-panel Night Strip preview + Save PNG.
+  // DOM-safe null headless, so the sleep callback never pauses under a test harness.
+  const morningReportOverlay = createMorningReportOverlay({ engine });
 
   /** Q-193: open Photo Mode from the pause menu (card first, then close pause). */
   function openPhotoMode() {
@@ -2566,8 +2914,10 @@ export function registerGame(engine, options = {}) {
     const touch = mode === 'touch';
     document.documentElement.dataset.input = touch ? 'touch' : 'fine';
     if (touchControls != null) {
-      if (touch && state.screen !== 'title') touchControls.show();
-      else if (!touch) touchControls.hide();
+      // M17 review fix: the strip belongs to live play only — never over the title card, the
+      // playable cold open or the storybook intro (both use screen 'intro').
+      if (touch && state.screen === 'playing') touchControls.show();
+      else touchControls.hide();
     }
     engine.resize();
     syncViewport(engine);
@@ -2739,22 +3089,73 @@ export function registerGame(engine, options = {}) {
     if (!engine.paused) touchControls?.setEnabled(true);
   });
 
+  /**
+   * M17 (Q-195): which live title-menu button (PLAY / CONTINUE / NEW GAME+) a pointer event hit,
+   * using the same pure layout the title layer draws with (in the layer's scaled CSS-pixel space).
+   * @param {object} event pointer event
+   * @returns {'play'|'continue'|'ngplus'|null}
+   */
+  function titleButtonAtPointer(event) {
+    const view = engine.view;
+    const rect = typeof engine.canvas?.getBoundingClientRect === 'function'
+      ? engine.canvas.getBoundingClientRect()
+      : { left: 0, top: 0, width: view.cssWidth || 1, height: view.cssHeight || 1 };
+    const cssW = Number(view.cssWidth) > 0 ? view.cssWidth : (Number(rect?.width) || 1);
+    const cssH = Number(view.cssHeight) > 0 ? view.cssHeight : (Number(rect?.height) || 1);
+    const rectW = Number(rect?.width) > 0 ? rect.width : cssW;
+    const rectH = Number(rect?.height) > 0 ? rect.height : cssH;
+    const localX = ((Number(event?.clientX) || 0) - (Number(rect?.left) || 0)) * (cssW / rectW);
+    const localY = ((Number(event?.clientY) || 0) - (Number(rect?.top) || 0)) * (cssH / rectH);
+    const s = Math.max(1, Number(settings.get().textScale) || 1);
+    const layout = titleMenuLayout({
+      width: cssW / s,
+      height: cssH / s,
+      touch: touchMode.isTouch === true,
+      won: session.state.progression?.gameWon === true,
+      hasSave: hasAutoSave(),
+    });
+    return titleMenuHit(layout, localX / s, localY / s);
+  }
+
   if (engine.canvas && typeof engine.canvas.addEventListener === 'function') {
     // `pointerdown`, not `click`: the click event arrives after the pointerup, which the engine has
     // already turned into a tool release, so waiting for it would start the game one frame late and
     // leave the release half of the press to confuse the first swing. Only the primary button starts it —
     // a right-click is a cancel everywhere else in this project, and should not mean "new game".
     engine.canvas.addEventListener('pointerdown', (event) => {
+      const primary = (event.button ?? 0) === 0;
+      // M17 (Q-195): during the cold open the canvas is the hold surface (hold to walk / sweep /
+      // light); touch players get the same hold by pressing anywhere on the scene.
+      if (state.coldOpenActive === true) {
+        if (primary) {
+          coldOpenPointerHeld = true;
+          event.preventDefault?.();
+        }
+        return;
+      }
       if (state.screen !== 'title') return;
       // Milestone 6 (Gate-1 Q7): the title card's click unlocks audio too — not only the key path.
       audio.unlock();
-      if ((event.button ?? 0) === 0) {
-        // Q-184: if this tap opens the fresh-run intro card, its trailing click must not hit a
-        // button the card just put under the finger (Next / Skip).
-        armOpeningClickGuard();
-        beginNewRun();
+      if (!primary) return;
+      // Q-184: if this tap opens the fresh-run intro card, its trailing click must not hit a
+      // button the card just put under the finger (Next / Skip).
+      armOpeningClickGuard();
+      const hit = titleButtonAtPointer(event);
+      if (hit === 'continue') {
+        continueFromTitle();
+        return;
       }
+      if (hit === 'ngplus') {
+        if (session.state.progression?.gameWon === true) beginNewGamePlus();
+        return;
+      }
+      beginNewRun();
     });
+    // Releasing / cancelling / leaving the canvas ends the cold-open hold.
+    const releaseColdOpenHold = () => { coldOpenPointerHeld = false; };
+    engine.canvas.addEventListener('pointerup', releaseColdOpenHold);
+    engine.canvas.addEventListener('pointercancel', releaseColdOpenHold);
+    engine.canvas.addEventListener('pointerleave', releaseColdOpenHold);
   }
 
   /**
@@ -2916,6 +3317,8 @@ export function registerGame(engine, options = {}) {
       if (report.killed.some((m) => m.archetype === 'hollowed')) {
         toast('The Hollowed falls — the warded blade was the only key.');
       }
+      // M17 (Q-195): count outdoor raid monsters turned back/put down for the Morning Report.
+      noteKilledMonsters(report.killed);
       // Milestone 5: Beacon #3's guardian gate. The finale chamber is the one floor whose monsters
       // are exactly FINALE_MONSTER_PLAN (the band plan is fixed there and the GreenSlime seam is
       // silenced), so every kill on F15 is a guardian kill. Tag each distinct monster down and,
@@ -3070,6 +3473,11 @@ export function registerGame(engine, options = {}) {
     // M13 (Q-192): signature-night / pressure-room transients clear on the fresh run.
     resetSignatureNights();
     resetAtmosphereState();
+    // M17 (Q-195): a fresh run starts with an empty night log / Night Strip and no pending report.
+    morningReportOverlay?.close();
+    cancelColdOpen();
+    coldOpenOverlay?.close();
+    resetNightLog();
     // Milestone 5: the Beacons go dark again and the Day-1 story bag rolls back to beat 0 —
     // both IN PLACE, so the bag identities the closures and the serializer hold survive the
     // reset. The fresh `foragedToday` empties with the rest (commands.js's ADVANCE_DAY clears
@@ -3441,6 +3849,7 @@ export function registerGame(engine, options = {}) {
       const firstTonight = (state.wailersSpawnedTonight ?? 0) === 0 && state.wailerSpawnedTonight !== true;
       state.wailersSpawnedTonight = (state.wailersSpawnedTonight ?? 0) + 1;
       state.wailerSpawnedTonight = true;
+      state.nightStats.wailerSeen = true; // M17 (Q-195): the Morning Report notes the Wailer's walk
       if (firstTonight) audio.cue('wailerScream', { volume: 0.65 });
       return wailer;
     }
@@ -3506,13 +3915,16 @@ export function registerGame(engine, options = {}) {
       particles.burst(cx, cy, COLORS.torchAsh, 8, 32);
       audio.cue('torchSnuff'); // Gate-2 blocker 2: the snuff cue — the manager implements it; the
       // DAY_ADVANCED burnout cue (its twin) was already wired, this event arm was not.
+      state.nightStats.torchesSnuffed += 1; // M17 (Q-195): Morning Report tally
       toast('A torch was snuffed out — the dark took it.');
     } else if (event.type === 'cropBlighted') {
       particles.burst(cx, cy, COLORS.crawlerBody, 6, 30);
+      state.nightStats.blightedCrops += 1; // M17 (Q-195)
       toast('A blight crawler sickened your crop — its growth slips a day.');
     } else if (event.type === 'cropDestroyed') {
       particles.burst(cx, cy, COLORS.crawlerBody, 12, 45);
       camera.shake = Math.max(camera.shake, 1);
+      state.nightStats.destroyedCrops += 1; // M17 (Q-195)
       toast('The blight crawler destroyed your crop.');
     } else if (event.type === 'wispLunged') {
       particles.burst(cx, cy, COLORS.wispGlow, 10, 40);
@@ -3559,12 +3971,16 @@ export function registerGame(engine, options = {}) {
       // Only placed torches are snuffed (statics, wards and the carried lantern are never touched);
       // the demo's torches are registry-only (Q-149), so removeLight is the whole visual state.
       if (night?.lightRegistry) {
+        let snuffedByWail = 0;
         for (const light of lightsFor(night.lightRegistry, key)) {
           if (light.kind !== 'torch') continue;
           if (Math.hypot(light.x - event.tile.x, light.y - event.tile.y) <= radius) {
             removeLight(night.lightRegistry, light);
+            snuffedByWail += 1;
           }
         }
+        // M17 review fix: Wailer-scream torch snuffs count toward the Morning Report too.
+        if (snuffedByWail > 0) state.nightStats.torchesSnuffed += snuffedByWail;
       }
     }
   }
@@ -3907,6 +4323,8 @@ export function registerGame(engine, options = {}) {
         });
         state.audioBellRungToday = bell.bellRungToday;
         state.audioPrevMinute = minute;
+        // M17 (Q-195): auto-capture the Night Strip at dusk (18:00), 22:00 and 00:30.
+        captureDueNightStripShots(prevMinute, minute);
         if (bell.rung) {
           audio.cue('curfewBell');
           audio.cue('bellEcho'); // Q-193: distant echo of the curfew bell
@@ -3929,16 +4347,9 @@ export function registerGame(engine, options = {}) {
           audio.cue('curfewBell');
           audio.cue('bellEcho'); // Q-193: distant eve-bell echo
           ringBellRipple(); // M14 (Q-190): the 5:30 eve bell gets the same visual ripple
-          // M10/M13: Fog-Wall and Storm Nights get an early warning at the eve bell.
-          if (isStormNightNow()) {
-            toast('The 5:30 bell rings — wind is rising. A storm is coming with the dark; keep your own light close.');
-          } else if (isFogNightNow()) {
-            toast(echoCycle(session.state.progression) > 0
-              ? 'The 5:30 bell rings - the town closes up, and a thicker fog wall is gathering. Light your crops before dark.'
-              : 'The 5:30 bell rings - the town closes up, and fog is gathering into a wall. Light your crops before dark.');
-          } else {
-            toast('The 5:30 bell - the town is closing up. Doors lock at six.');
-          }
+          // M17 (Q-195): the eve-bell warning is the Dusk Forecast's `eve` line (same M10/M13
+          // wording for storm/fog, plus the first-night / first-cry / quiet / lifted lines).
+          toast(forecastNow().eve);
         }
         audio.setCricket(cricketAmbient({ minute, isOutdoors: outdoors, nearestHollowedTiles: nearestLiveHollowedTiles(loc) }));
         // Q-172: The Wailer is due once per night after midnight (Night 2+, outdoors, Beacon #3 unlit).
@@ -4033,15 +4444,11 @@ export function registerGame(engine, options = {}) {
             }
           }
           else if (phase === 'night') {
-            if (isStormNightNow()) {
-              toast('Nightfall — a storm breaks over the valley. Rain lashes the lamps and streetlamps sputter.');
-            } else if (isFogNightNow()) {
-              toast(echoCycle(session.state.progression) > 0
-                ? 'Nightfall — a thicker fog-wall night, remembered from your last run. More Blight-Crawlers crawl for the unlit field and hunt your lantern.'
-                : 'Nightfall — a fog-wall night. Blight-Crawlers will crawl for unlit crops and hunt your lantern.');
-            } else {
-              toast('Nightfall — the dark rolls in, and the fog with it.');
-            }
+            // M17 (Q-195): the forecast names tonight for the Morning Report and its `nightfall`
+            // line is the nightfall toast (storm/fog wording preserved, incl. "Blight-Crawlers").
+            const forecast = forecastNow();
+            state.nightStats.forecastId = forecast.id;
+            toast(forecast.nightfall);
             // Milestone 4 (Q-154): the outdoor raid spawns on the night edge — surface locations
             // only, capped, and cleared again at dawn (the sleep callback) / KeyR / a load.
             spawnNightThreats();
@@ -4898,6 +5305,11 @@ export function registerGame(engine, options = {}) {
         if (Number.isFinite(player.health)) {
           if (state.lastHealth > 0 && player.health < state.lastHealth) {
             const lost = state.lastHealth - player.health;
+            // M17 review fix: only outdoor NIGHT damage belongs to the Morning Report — a daytime
+            // Mine hit (or an indoor stumble) must not trigger a phantom night report or inflate
+            // the night grade.
+            const hurtLoc = session.activeLocation ?? world;
+            if (isNight(world.clock) && hurtLoc.isOutdoors === true) state.nightStats.hitsTaken += 1;
             haptic('hurt');
             state.hitFlash = Math.max(state.hitFlash, 0.65);
             camera.shake = Math.max(camera.shake, Math.min(1.6, 0.9 + lost * 0.02));
@@ -6210,6 +6622,19 @@ export function registerGame(engine, options = {}) {
         // sunrise — no fight, no loot) before despawnNightThreats clears the handle.
         const watcherVanished = state.railWatcher != null;
         const watcherNote = watcherVanished ? ' The watcher is gone with the dawn.' : '';
+        // M17 (Q-195): build the Morning Report from the night's runtime counters BEFORE the dawn
+        // resets wipe them; the card opens once the fade has lifted (browser only — headless keeps
+        // `state.lastMorningReport` for tests and never pauses).
+        const shouldReport = hasMorningReport(state.nightStats, options.fromFail === true);
+        const reportData = shouldReport
+          ? morningReportFor({
+              nightStats: state.nightStats,
+              day,
+              farmSummary,
+              watcherVanished,
+              fromFail: options.fromFail === true,
+            })
+          : null;
         // M14 (Q-190): dawn clears the day's combat-feel transients too (hitstop released).
         resetCombatFeel();
         // M13 (Q-192): dawn clears the signature-night / pressure-room transients.
@@ -6307,6 +6732,44 @@ export function registerGame(engine, options = {}) {
           toast(`Auto-save failed: ${err?.message ?? 'storage refused the write.'}`);
         }
         state.fadeTarget = 0;
+        // M17 (Q-195): hand the Morning Report to the overlay once the morning frame is on screen
+        // (so the dawn Night Strip shot is a real sunrise, not the black fade), then clear the
+        // night's strip. A title return / load / KeyR bumps `morningReportSeq` and cancels this.
+        if (shouldReport && reportData != null) {
+          state.lastMorningReport = {
+            ...reportData,
+            seed: world.seed ?? 0,
+            footerRight: `Night ${reportData.nightNumber} · seed ${world.seed ?? 0}`,
+            strip: nightStripPanels(state.nightStrip),
+          };
+          state.nightStats = createNightStats(); // the new day's counters start clean
+          if (morningReportOverlay != null) {
+            // Every qualifying dawn takes a fresh token so two rollovers can never share one.
+            state.morningReportSeq = (state.morningReportSeq ?? 0) + 1;
+            const seq = state.morningReportSeq;
+            engine.schedule(
+              320,
+              () => {
+                // A warp fade in flight must not be captured as the dawn thumbnail; the pure guard
+                // also rejects a stale token, a title return or a second rollover.
+                if (!shouldOpenMorningReport({
+                  currentSeq: state.morningReportSeq, seq, screen: state.screen,
+                  sleeping: state.sleeping, fadeTarget: state.fadeTarget,
+                })) return;
+                captureNightStripShot('dawn');
+                const withStrip = { ...state.lastMorningReport, strip: nightStripPanels(state.nightStrip) };
+                state.lastMorningReport = withStrip;
+                morningReportOverlay.open(withStrip);
+                state.nightStrip = createNightStripState();
+              },
+              { name: 'morning-report', freeze: false },
+            );
+          } else {
+            state.nightStrip = createNightStripState();
+          }
+        } else {
+          resetNightLog();
+        }
         engine.nextTick(() => {
           state.sleeping = false;
         });
@@ -6663,6 +7126,11 @@ export function registerGame(engine, options = {}) {
       extraLights: () => cropLightsAt(session.activeLocation ?? world),
       beaconTracker: () => ({ total: litBeaconLights().length, near: beaconNear() }),
       objectiveTracker: readObjective,
+      // M17 (Q-195): the Dusk Forecast line under the objective — tonight's night at a glance.
+      forecastTracker: () => {
+        const forecast = forecastNow();
+        return { text: forecast.hud, color: forecast.color };
+      },
       // Milestone 6 (Gate-1 Q4): the canvas hotbar row stands down in touch mode — the
       // DOM strip owns the slots there (44px targets), and the HUD's toast rides higher
       // so it never renders underneath the strip.
@@ -6704,10 +7172,24 @@ export function registerGame(engine, options = {}) {
         saveOverlay?.isOpen() === true ||
         noticeBoardOverlay?.isOpen() === true ||
         minePrompt?.isOpen() === true ||
+        morningReportOverlay?.isOpen() === true ||
+        state.coldOpenActive === true ||
         epilogueOverlay?.isOpen() === true,
     }),
     40,
   );
+
+  // M17 (Q-195): the live golden-hour Homestead behind the title card (order 46).
+  engine.addDrawLayer(createTitleBackdropLayer({
+    state,
+    reducedMotion: () => reducedMotion(),
+    beaconLit: () => {
+      const progression = session.state.progression;
+      return session.state.beacons?.homestead === true || echoCycle(progression) > 0;
+    },
+  }), 46);
+  // M17 (Q-195): the playable cold open (order 48) — full-screen while `state.coldOpenActive`.
+  engine.addDrawLayer(coldOpenLayer, 48);
 
   engine.addDrawLayer(
     createTitleLayer({
@@ -6716,6 +7198,7 @@ export function registerGame(engine, options = {}) {
       state,
       uiScale: () => settings.get().textScale,
       isTouch: () => touchMode.isTouch,
+      hasSave: () => hasAutoSave(),
     }),
     50,
   );
@@ -6731,6 +7214,20 @@ export function registerGame(engine, options = {}) {
   game.noticeBoardOverlay = noticeBoardOverlay;
   game.epilogueOverlay = epilogueOverlay;
   game.introOverlay = introOverlay;
+  game.morningReportOverlay = morningReportOverlay;
+  game.coldOpenOverlay = coldOpenOverlay;
+  // M17 (Q-195): First 60 Seconds & the One-More-Night Loop seams for QA/tests.
+  game.startColdOpen = () => beginColdOpen('title');
+  game.advanceColdOpen = advanceColdOpen;
+  game.skipColdOpen = skipColdOpen;
+  game.coldOpenState = () => state.coldOpen;
+  game.forecastNow = forecastNow;
+  game.captureNightStripShot = captureNightStripShot;
+  game.hasAutoSave = hasAutoSave;
+  game.handleMonsterEvent = handleMonsterEvent;
+  game.noteKilledMonsters = noteKilledMonsters;
+  game.coldOpenHolding = coldOpenHolding;
+  game.titleButtonAtPointer = titleButtonAtPointer;
   game.beginNewRun = beginNewRun;
   // M16 (Q-194): The Valley Remembers — New Game+ seams for QA/tests (pure rules in valleyRemembers.js).
   game.beginNewGamePlus = beginNewGamePlus;

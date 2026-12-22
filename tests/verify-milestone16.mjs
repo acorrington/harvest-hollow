@@ -592,6 +592,7 @@ check('M16 title layer: a won run offers N New Game+, an echo cycle names itself
       font: '', fillStyle: '', strokeStyle: '', lineWidth: 1, textAlign: '', textBaseline: '',
       save() {}, restore() {}, setTransform() {}, scale() {}, fillRect() {}, beginPath() {}, moveTo() {},
       lineTo() {}, quadraticCurveTo() {}, closePath() {}, fill() {}, stroke() {},
+      createLinearGradient() { return { addColorStop() {} }; },
       fillText(text) { texts.push(String(text)); },
       measureText(text) { return { width: String(text).length * 6.5 }; },
     };

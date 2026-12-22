@@ -163,8 +163,10 @@ const { DAY_END_MINUTE } = await import('../games/harvest-hollow/constants.js');
 const { FAIL_WAKE_STAMINA } = await import('../js/monsters/cozyFail.js');
 // M16 (Q-194): the pure echo rules and the overworld beacon landmarks the New Game+ check reads.
 const { echoCycle } = await import('../js/progression/valleyRemembers.js');
-const { OVERWORLD_KEY, OVERWORLD_LANDMARKS } = await import('../js/world/overworld.js');
+const { OVERWORLD_KEY, OVERWORLD_LANDMARKS, OVERWORLD_START } = await import('../js/world/overworld.js');
+const { titleMenuLayout: titleMenuLayoutForTest } = await import('../games/harvest-hollow/render/OverlayLayers.js');
 const { MineShaft } = await import('../js/locations/MineShaft.js');
+const { COLD_OPEN_STAGES } = await import('../js/progression/coldOpen.js');
 // Milestone 2: the three lighting modules — the day clock's arithmetic, the lantern bag and the
 // per-location light registry. main.js already pulled them in (same specifier resolution, so the
 // very instances the shell runs with); importing them directly lets the checks below pin the pure
@@ -4008,6 +4010,295 @@ check('M16 The Valley Remembers: New Game+ rolls a fresh echo cycle (pre-lit Bea
     assert.equal(session.state.progression.cycle, 3);
     assert.equal(game.state.introSeen, true);
     assert.match(game.state.toast, /Echo Cycle 3/);
+    game.showTitle();
+  } finally {
+    doc.getElementById = savedGetElementById;
+    doc.documentElement = savedDocumentElement;
+  }
+});
+
+check('M17 First 60 Seconds & One-More-Night Loop: live title layers/menu, playable cold open, Dusk Forecast HUD, Night Strip captures and Morning Report rollover', () => {
+  const canvas = makeCanvas({ parentWidth: 2560, parentHeight: 1440 });
+  const savedGetElementById = doc.getElementById;
+  const savedDocumentElement = doc.documentElement;
+  doc.getElementById = (id) => (id === 'game' ? canvas : null);
+  doc.documentElement = { setAttribute() {}, dataset: {} };
+  try {
+    const game = mainModule.startGame({ canvas });
+    const engine = game.engine;
+    const { session, player } = game;
+    engine.stop();
+    own(engine);
+    engine.start();
+
+    // 1. Boot: the live title backdrop (46) and cold-open layer (48) are registered; the DOM-only
+    // overlays stay null headless; the canvas title menu draws PLAY / CONTINUE + "to begin".
+    const uiLayers = engine.drawLayers.filter((l) => l.target === 'ui');
+    const backdrop = uiLayers.find((l) => l.id === 'titleBackdrop');
+    const coldLayer = uiLayers.find((l) => l.id === 'coldOpen');
+    assert.ok(backdrop != null && backdrop.order === 46, 'titleBackdrop layer registered at order 46');
+    assert.ok(coldLayer != null && coldLayer.order === 48, 'coldOpen layer registered at order 48');
+    assert.equal(game.coldOpenOverlay, null, 'cold-open Skip overlay is DOM-safe null headless');
+    assert.equal(game.morningReportOverlay, null, 'Morning Report overlay is DOM-safe null headless');
+    assert.equal(game.state.coldOpenActive, false);
+    drive(engine, 2);
+    const titleTexts = engine._bufferSurfaces.get('ui').ctx.calls.fillText.map((c) => String(c[0]));
+    assert.ok(titleTexts.includes('PLAY'), 'title menu draws PLAY');
+    assert.ok(titleTexts.includes('CONTINUE'), 'title menu draws CONTINUE');
+    assert.ok(titleTexts.some((t) => /to begin/.test(t)), 'title card keeps its start hint');
+    assert.ok(titleTexts.some((t) => /tend the valley by day/.test(t)), 'title tagline intact');
+    // Title menu pointer hit-testing shares the pure layout with the title layer.
+    const titleLayout = titleMenuLayoutForTest({
+      width: game.engine.view.cssWidth, height: game.engine.view.cssHeight,
+      touch: false, won: false, hasSave: game.hasAutoSave(),
+    });
+    const titleRect = canvas.getBoundingClientRect?.() ?? { left: 0, top: 0, width: engine.view.cssWidth, height: engine.view.cssHeight };
+    const eventAt = (b) => ({
+      clientX: (b.x + b.w / 2) * (titleRect.width / titleLayout.W),
+      clientY: (b.y + b.h / 2) * (titleRect.height / titleLayout.H),
+      button: 0, pointerType: 'mouse', buttons: 1, pointerId: 1, isPrimary: true, preventDefault() {},
+    });
+    const playRect = titleLayout.buttons.find((b) => b.id === 'play');
+    const continueRect = titleLayout.buttons.find((b) => b.id === 'continue');
+    assert.equal(game.titleButtonAtPointer(eventAt(playRect)), 'play');
+    assert.equal(game.titleButtonAtPointer(eventAt(continueRect)), 'continue');
+    assert.equal(game.titleButtonAtPointer({ clientX: 2, clientY: 2 }), null);
+
+    // 2. Headless fresh Enter skips the DOM cold open and starts play immediately (no document.body).
+    keys.down('Enter');
+    keys.up('Enter');
+    drive(engine, 1);
+    assert.equal(game.state.screen, 'playing', 'headless fresh run lands in play');
+    assert.equal(game.state.coldOpenActive, false, 'headless never engages the cold open');
+
+    // 3. Dusk Forecast: fresh run is the watcher night; the HUD draws the forecast line; every
+    // variant derives through the live seam.
+    assert.equal(game.forecastNow().id, 'watcher');
+    const hudTexts = engine._bufferSurfaces.get('ui').ctx.calls.fillText.map((c) => String(c[0]));
+    assert.ok(hudTexts.some((t) => /forecast: Tonight — the first night/.test(t)),
+      `HUD forecast line drawn: ${JSON.stringify(hudTexts.filter((t) => /forecast/.test(t)))}`);
+    session.state.progression.day1IntroDone = true;
+    session.state.daysPlayed = 4;
+    assert.equal(game.forecastNow().id, 'storm');
+    assert.match(game.forecastNow().eve, /wind is rising/);
+    session.state.daysPlayed = 3;
+    assert.equal(game.forecastNow().id, 'fogWall');
+    session.state.daysPlayed = 5;
+    assert.equal(game.forecastNow().id, 'quiet');
+    session.state.progression.cycle = 1;
+    assert.equal(game.forecastNow().id, 'fogWall', 'echo cycle turns odd Night 5 into a Fog-Wall night');
+    assert.match(game.forecastNow().hud, /1 extra field crawler/);
+    session.state.daysPlayed = 6;
+    assert.equal(game.forecastNow().id, 'quiet');
+    session.state.beacons.mine = true;
+    assert.equal(game.forecastNow().id, 'lifted');
+    delete session.state.progression.cycle;
+    session.state.beacons.mine = false;
+
+    // 4. A clean Night 5: clock edges capture the Night Strip (dusk / 22:00 / 00:30), the eve/nightfall
+    // toasts come from the forecast, the nightfall records the forecast id, and midnight raises the
+    // Wailer (which records wailerSeen).
+    game.resetToFreshRun(0);
+    // M17 review fix: a daytime Mine hit must not count as a night close call (or trigger a
+    // phantom Morning Report on a daytime nap).
+    session.dispatch({ type: 'WARP_LOCATION', key: 'Mine', x: 14, y: 3, facing: 2 });
+    drive(engine, 1);
+    game.state.lastHealth = player.health;
+    player.health = Math.max(1, player.health - 10);
+    drive(engine, 1);
+    assert.equal(game.state.nightStats.hitsTaken, 0, 'daytime Mine damage is not a night close call');
+    player.health = player.maxHealth ?? 100;
+    game.state.lastHealth = player.health;
+    session.dispatch({ type: 'WARP_LOCATION', ...OVERWORLD_START });
+    drive(engine, 1);
+    session.state.progression.day1IntroDone = true;
+    session.state.daysPlayed = 5;
+    session.state.date.dayOfMonth = 5; // keep the calendar in sync with the day counter
+    session.state.day = 5;
+    game.world.day = 5;
+    game.world.clock = 1049.9;
+    game.state.audioPrevMinute = 1049.9;
+    game.state.phase = 'amber';
+    drive(engine, 4);
+    assert.equal(game.state.toast, game.forecastNow().eve, 'the 5:30 eve bell toast is the forecast eve line');
+    game.world.clock = 1079.9;
+    game.state.audioPrevMinute = 1079.9;
+    game.state.phase = 'amber';
+    drive(engine, 4);
+    assert.equal(game.state.phase, 'dusk', 'crossed the 18:00 curfew');
+    assert.equal(game.state.nightStrip.captured.dusk, true, 'dusk shot captured at 18:00');
+    assert.equal(game.state.nightStrip.captured.threat, undefined, 'no later shot yet');
+    assert.match(game.state.toast, /curfew bell rings/);
+    game.world.clock = 1169.9;
+    game.state.audioPrevMinute = 1169.9;
+    game.state.phase = 'dusk';
+    drive(engine, 4);
+    assert.equal(game.state.phase, 'night', 'crossed nightfall');
+    assert.equal(game.state.nightStats.forecastId, 'quiet', 'nightfall records the forecast for the Morning Report');
+    assert.equal(game.state.toast, game.forecastNow().nightfall, 'nightfall toast is the forecast nightfall line');
+    game.world.clock = 1319.9;
+    game.state.audioPrevMinute = 1319.9;
+    game.state.phase = 'night';
+    drive(engine, 4);
+    assert.equal(game.state.nightStrip.captured.threat, true, '22:00 shot captured');
+    game.world.clock = 1469.9;
+    game.state.audioPrevMinute = 1469.9;
+    game.state.phase = 'night';
+    drive(engine, 4);
+    assert.equal(game.state.nightStrip.captured.midnight, true, '00:30 shot captured');
+    assert.equal(game.state.wailerSpawnedTonight, true, 'midnight raised the Wailer');
+    assert.equal(game.state.nightStats.wailerSeen, true, 'the Wailer walk is logged for the report');
+    const wailerCountBefore = game.state.wailersSpawnedTonight;
+    assert.equal(game.state.nightStats.wailerSeen, true);
+    // M17 review fix: the real shell hooks feed the night counters (monster events, Wailer wail
+    // torch snuffs, outdoor-raid kill credit, outdoor-night health-drop close calls).
+    game.state.nightStats.blightedCrops = 0;
+    game.state.nightStats.destroyedCrops = 0;
+    game.state.nightStats.torchesSnuffed = 0;
+    game.state.nightStats.monstersKilled = 0;
+    game.state.nightStats.hitsTaken = 0;
+    game.handleMonsterEvent({ type: 'torchSnuffed', tile: { x: 1, y: 1 } }, session.activeLocation);
+    game.handleMonsterEvent({ type: 'cropBlighted', tile: { x: 1, y: 1 } }, session.activeLocation);
+    game.handleMonsterEvent({ type: 'cropDestroyed', tile: { x: 1, y: 1 } }, session.activeLocation);
+    assert.deepEqual(
+      { torches: game.state.nightStats.torchesSnuffed, blighted: game.state.nightStats.blightedCrops, destroyed: game.state.nightStats.destroyedCrops },
+      { torches: 1, blighted: 1, destroyed: 1 }, 'monster-event hooks feed torches/blighted/destroyed');
+    const reg = session.state.night.lightRegistry;
+    reg.lights.push({ id: 'qa|Overworld|torch|50|50|placed', locationKey: session.activeLocationKey, x: 50, y: 50, kind: 'torch', tier: 'soft', radius: 4, repels: false, placed: true });
+    game.handleMonsterEvent(
+      { type: 'wailerWailed', tile: { x: 50, y: 50 }, radiusTiles: 5, damage: 14, staminaDrain: 0, monster: { tilePoint: { x: 50, y: 50 } } },
+      session.activeLocation,
+    );
+    assert.equal(game.state.nightStats.torchesSnuffed, 2, 'Wailer-scream torch snuff counted');
+    assert.equal(reg.lights.some((l) => l.id === 'qa|Overworld|torch|50|50|placed'), false, 'Wailer snuffed the placed torch');
+    assert.equal(game.noteKilledMonsters([{ outdoorRaid: true }, { outdoorRaid: true }, { mineMonster: true }]), 2, 'only outdoorRaid kills count');
+    assert.equal(game.state.nightStats.monstersKilled, 2);
+    game.state.lastHealth = player.health;
+    player.health = Math.max(1, player.health - 5);
+    drive(engine, 1);
+    assert.equal(game.state.nightStats.hitsTaken, 1, 'outdoor night damage counts as a close call');
+    player.health = player.maxHealth ?? 100;
+    game.state.lastHealth = player.health;
+    // Final report counters (same shape the hooks produced; overwritten so the grade is pinned).
+    game.state.nightStats.blightedCrops = 2;
+    game.state.nightStats.destroyedCrops = 1;
+    game.state.nightStats.torchesSnuffed = 1;
+    game.state.nightStats.monstersKilled = 2;
+    game.state.nightStats.hitsTaken = 1;
+
+    // 5. Sleep -> dawn builds the Morning Report (headless: stored, not popped) and clears the log.
+    keys.down('KeyT');
+    keys.up('KeyT');
+    drive(engine, 90);
+    assert.equal(game.state.sleeping, false, 'woke from the rollover');
+    const report = game.state.lastMorningReport;
+    assert.ok(report != null, 'dawn built the Morning Report');
+    assert.equal(report.nightNumber, 5, 'Night 5 report');
+    assert.equal(report.nightLabel, 'Quiet Night');
+    assert.equal(report.day, 6, 'Day 6 report');
+    // trouble = destroyed 2 + blighted 2 + torches 1 + hits 2 + wailer 2 = 9 -> A Hard Night.
+    assert.equal(report.trouble, 9);
+    assert.equal(report.grade, 'A Hard Night');
+    assert.equal(report.tone, 'warning');
+    assert.equal(report.rows.find((r) => r.key === 'crops').value, 2);
+    assert.equal(report.rows.find((r) => r.key === 'destroyed').value, 1);
+    assert.equal(report.rows.find((r) => r.key === 'monsters').value, 2);
+    assert.equal(report.rows.find((r) => r.key === 'hits').value, 1);
+    assert.ok(report.notes.some((n) => /Wailer walked at midnight/.test(n)));
+    assert.equal(report.strip.length, 4, 'four Night Strip panels (dawn placeholder headless)');
+    assert.deepEqual(report.strip.map((p) => p.id), ['dusk', 'threat', 'midnight', 'dawn']);
+    assert.equal(typeof report.strip[0].label, 'string');
+    assert.equal(game.state.nightStats.forecastId, null, 'night counters reset for the new day');
+    assert.equal(game.state.nightStats.blightedCrops, 0);
+    assert.deepEqual(game.state.nightStrip.captured, {}, 'Night Strip captures reset for the new day');
+    assert.ok(wailerCountBefore >= 1);
+    assert.equal(typeof game.hasAutoSave(), 'boolean', 'title Continue probe is headless-safe');
+
+    // 5b. M17 review fix: reloading a mid-night save restores tonight's forecast id (the nightfall
+    // edge never re-fires) so a Storm / Fog-Wall report keeps its label.
+    session.state.progression.day1IntroDone = true;
+    session.state.daysPlayed = 3;
+    session.state.date.dayOfMonth = 3;
+    session.state.day = 3;
+    game.world.day = 3;
+    game.world.clock = 1320;
+    game.state.phase = 'night';
+    const midNightSnap = session.exportSnapshot();
+    game.resetToFreshRun(0);
+    session.importSnapshot(midNightSnap);
+    drive(engine, 1);
+    assert.equal(game.state.phase, 'night');
+    assert.equal(game.state.nightStats.forecastId, 'fogWall', 'mid-night reload restores tonight’s forecast id');
+
+    // 6. Playable cold open (called directly headless through the QA seam): holds walk the three
+    // beats, the outro auto-plays, and finishing lifts into Day 1 with the intro latch spent.
+    game.showTitle();
+    game.state.introSeen = false;
+    assert.equal(game.startColdOpen(), true, 'cold open starts from the title card');
+    assert.equal(game.state.screen, 'intro');
+    assert.equal(game.state.coldOpenActive, true);
+    assert.equal(engine.paused, true, 'the world stays paused under the cold open');
+    assert.equal(game.coldOpenState().stageIndex, 0);
+    // M17 review fix: only gameplay/action keys count as hold input; non-hold keys (Tab) are
+    // ignored; keyup / pointerup release the hold; a touch hold on the scene counts.
+    assert.equal(game.coldOpenHolding(), false);
+    keys.down('Space');
+    assert.equal(game.coldOpenHolding(), true, 'Space holds the prologue');
+    keys.up('Space');
+    assert.equal(game.coldOpenHolding(), false, 'keyup releases the hold');
+    keys.down('Tab');
+    assert.equal(game.coldOpenHolding(), false, 'Tab/modifier keys never count as hold input');
+    keys.up('Tab');
+    canvas.dispatch('pointerdown', { button: 0, pointerType: 'touch', pointerId: 1, isPrimary: true, clientX: 100, clientY: 200, buttons: 1, preventDefault() {} });
+    assert.equal(game.coldOpenHolding(), true, 'pointer hold on the scene counts');
+    canvas.dispatch('pointerup', { button: 0, pointerType: 'touch', pointerId: 1, isPrimary: true, clientX: 100, clientY: 200, buttons: 0 });
+    assert.equal(game.coldOpenHolding(), false, 'pointerup releases the hold');
+    game.advanceColdOpen(0.1, false);
+    assert.equal(game.coldOpenState().progress, 0, 'not holding does not walk');
+    const hold = (seconds, holding = true) => {
+      let left = seconds;
+      while (left > 1e-9 && game.state.coldOpenActive) {
+        const dt = Math.min(0.1, left);
+        game.advanceColdOpen(dt, holding);
+        left -= dt;
+      }
+    };
+    hold(COLD_OPEN_STAGES[0].holdSeconds);
+    assert.equal(game.state.coldOpenActive, true);
+    assert.equal(game.coldOpenState().stageIndex, 1, 'road beat -> watcher beat');
+    hold(COLD_OPEN_STAGES[1].holdSeconds);
+    assert.equal(game.coldOpenState().stageIndex, 2, 'watcher beat -> lamp beat');
+    hold(COLD_OPEN_STAGES[2].holdSeconds);
+    assert.equal(game.coldOpenState().phase, 'outro', 'lamp lit -> title outro');
+    hold(3, false); // outro plays on its own
+    assert.equal(game.state.coldOpenActive, false, 'cold open finished');
+    assert.equal(game.state.screen, 'playing', 'cold open hands off to Day 1');
+    assert.equal(engine.paused, false, 'the engine resumed for play');
+    assert.equal(game.state.introSeen, true, 'intro latch spent');
+    assert.match(game.state.toast, /Day 1|The farm is yours/);
+
+    // Skip path: starts, Esc/button skip completes immediately.
+    game.showTitle();
+    game.startColdOpen();
+    assert.equal(game.skipColdOpen(), true);
+    assert.equal(game.state.coldOpenActive, false);
+    assert.equal(game.state.screen, 'playing');
+    // Cancel path: showTitle abandons an in-flight cold open without starting play.
+    game.showTitle();
+    game.startColdOpen();
+    game.showTitle();
+    assert.equal(game.state.coldOpenActive, false);
+    assert.equal(game.state.screen, 'title');
+    assert.equal(engine.paused, true);
+    // M17 review fix: a load landing while the cold open is up cancels it and lifts to play.
+    game.state.introSeen = false;
+    game.startColdOpen();
+    assert.equal(game.state.screen, 'intro');
+    const introSnap = session.exportSnapshot();
+    session.importSnapshot(introSnap);
+    drive(engine, 1);
+    assert.equal(game.state.coldOpenActive, false, 'load cancels the cold open');
+    assert.equal(game.state.screen, 'playing', 'load under intro lands in live play');
     game.showTitle();
   } finally {
     doc.getElementById = savedGetElementById;

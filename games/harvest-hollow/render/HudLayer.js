@@ -72,6 +72,8 @@ import { ERRANDS } from '../../../js/errands/errandDefs.js';
  * @param {() => number} [deps.touchStripLift] Touch layout: CSS px the hint line must lift from the
  *   HUD's desktop baseline to clear the measured DOM hotbar strip (strip height + gap + glyph height).
  *   Only read when `hideCanvasHotbar` answers true; 0/omitted falls back to TOUCH_STRIP_TOAST_LIFT.
+ * @param {() => { text: string, color?: string }|null} [deps.forecastTracker] M17 (Q-195): tonight's
+ *   Dusk Forecast line, drawn under the objective in its tone colour (wrapped). Omitted -> nothing.
  * @returns {{ id: string, target: string, order: number, draw: (ctx: CanvasRenderingContext2D, eng: object) => void }}
  */
 /**
@@ -82,7 +84,7 @@ import { ERRANDS } from '../../../js/errands/errandDefs.js';
  */
 const TOUCH_STRIP_TOAST_LIFT = 48;
 
-function createHudLayer({ world, player, session, state, isDarkLocation, beaconTracker, objectiveTracker, hideCanvasHotbar, touchStripLift, uiScale, extraLights = null }) {
+function createHudLayer({ world, player, session, state, isDarkLocation, beaconTracker, objectiveTracker, forecastTracker = null, hideCanvasHotbar, touchStripLift, uiScale, extraLights = null }) {
   /** M10: extraLights may be a callback (the shell's live read) or a plain array of lights. */
   const readExtraLights = () => {
     if (typeof extraLights === 'function') return extraLights();
@@ -111,9 +113,9 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
       if (s !== 1) ctx.scale(s, s);
       const W = hud.w / s;
       const H = hud.h / s;
-      // The day/time/energy panel belongs to the day, and the day has not started yet: the title card holds
-      // the engine paused at Spring 1, 6:00 am, and a HUD over the card is a HUD over a title screen.
-      if (state.screen === 'title') {
+      // The HUD belongs to live play only: no HUD over the title card, the playable cold open or
+      // the storybook intro (M17 review fix — skips the whole HUD pass behind ColdOpenLayer).
+      if (state.screen !== 'playing') {
         hud.restore();
         return;
       }
@@ -524,6 +526,19 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
         ctx.textAlign = 'left';
       }
 
+      // M17 (Q-195): the Dusk Forecast line sits under the objective — what tonight will be,
+      // derived from the same signature-night rules that run the night (tone-coloured, wrapped).
+      const forecast = typeof forecastTracker === 'function' ? forecastTracker() : null;
+      if (forecast != null && typeof forecast.text === 'string' && forecast.text.length > 0) {
+        ctx.font = '11px ui-monospace, "Cascadia Mono", Consolas, monospace';
+        ctx.fillStyle = typeof forecast.color === 'string' ? forecast.color : '#c9a66b';
+        const forecastY = objectiveLastY + 15;
+        const forecastText = `forecast: ${forecast.text}`;
+        const fLines = wrapText(forecastText, W - 24, W - 24);
+        fLines.forEach((line, i) => ctx.fillText(fitText(line, W - 24), 12, forecastY + i * objectiveLineH));
+        objectiveLastY = forecastY + (fLines.length - 1) * objectiveLineH;
+      }
+
       // Milestone 6 (Gate-1 Q4): touch mode swaps this row for the shell's DOM hotbar strip —
       // `canvasHotbarHidden` (read at the top of the draw, Q-180) answers true while the touch
       // overlay owns slot selection, so the canvas row stays clean under the 44px tappable slots.
@@ -621,7 +636,13 @@ function createHudLayer({ world, player, session, state, isDarkLocation, beaconT
         const lineH = 15;
         const toastH = 28 + (toastLines.length - 1) * lineH;
         const toastX = (W - w) / 2;
-        const toastY = canvasHotbarHidden ? objectiveLastY + 20 : H - 36 - toastH;
+        // M17 (Q-195): the forecast row extends `objectiveLastY`; keep the touch toast panel clear
+        // of its descenders (panel starts at toastY, so +32 leaves the 11px forecast line breathing).
+        // M17 review fix: also clamp so a long toast on a short landscape screen never runs over
+        // the [E] prompt row (rowY - 32 = H - 132) or the lifted bottom hint strip.
+        const toastY = canvasHotbarHidden
+          ? Math.min(objectiveLastY + 32, Math.max(40, H - 146 - toastH))
+          : H - 36 - toastH;
         panel(ctx, toastX, toastY, w, toastH, 0.6);
         ctx.fillStyle = '#f4ecdd';
         ctx.textAlign = 'center';

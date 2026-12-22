@@ -1,12 +1,15 @@
 /**
- * PhotoOverlay.js — M15 (Q-193): Photo Mode / postcard frame.
+ * PhotoOverlay.js — M15/M17 (Q-193, Q-195): Photo Mode / postcard frame.
  *
- * A centred DOM postcard card showing a snapshot of the live game canvas (`canvas.toDataURL`)
- * inside a warm cream postcard border, captioned with the pure `postcardCaption` line
- * ("Autumn 1 · 6:00 AM · The Valley"). Buttons: Save PNG (download the data URL) and Close; holds
- * the engine paused under `'photo'`; closes on Escape / K / backdrop / Close. DOM-safe null
- * without `document.body`; a canvas without `toDataURL` shows a gentle fallback note instead of
- * throwing.
+ * Shows the live postcard preview on a dark viewer card. Since M17 the injected `capture()`
+ * returns the BAKED postcard PNG (cream border, dark mat, snapshot, title, caption and site/seed
+ * footer — see PostcardComposer), so the modal is a pure dark photo-viewer: the baked postcard
+ * image itself fills the frame, with no second cream card/frame/title/caption duplicated around
+ * it. If capture is unavailable the viewer falls back to a gentle note + the plain title/caption.
+ *
+ * Buttons: Save PNG (downloads the baked postcard data URL under the caption filename), Close;
+ * holds the engine paused under `'photo'`; closes on Escape / K / backdrop / Close (Enter/Space
+ * activate a focused button and otherwise close). DOM-safe null without `document.body`.
  *
  * @module render/PhotoOverlay
  */
@@ -21,31 +24,32 @@ export function createPhotoOverlay({ engine, readCaption, capture }) {
   const root = document.createElement('div');
   Object.assign(root.style, {
     position: 'fixed', inset: '0', display: 'none', alignItems: 'center', justifyContent: 'center',
-    background: 'rgba(6,8,6,0.78)', zIndex: '63', padding: '12px', boxSizing: 'border-box',
+    background: 'rgba(6,8,6,0.82)', zIndex: '63', padding: '12px', boxSizing: 'border-box',
     overflow: 'auto', userSelect: 'none', touchAction: 'auto',
   });
   root.className = 'hh-photo-root';
 
+  // Dark photo-viewer shell (not a second cream postcard — the baked PNG is the postcard).
   const card = document.createElement('div');
   Object.assign(card.style, {
-    width: 'min(720px, calc(100vw - 24px))', maxHeight: 'calc(100dvh - 24px)', overflowY: 'auto',
-    boxSizing: 'border-box', padding: '14px', background: '#f4ead8', color: '#2a2118',
-    border: '1px solid rgba(60,44,26,0.4)', borderRadius: '8px',
-    boxShadow: '0 24px 70px rgba(0,0,0,.65)', font: '13px ui-monospace, "Cascadia Mono", Consolas, monospace',
+    width: 'min(740px, calc(100vw - 24px))', maxHeight: 'calc(100dvh - 24px)', overflowY: 'auto',
+    boxSizing: 'border-box', padding: '12px', background: 'rgba(12,15,12,0.94)',
+    border: '1px solid rgba(240,230,214,0.22)', borderRadius: '10px',
+    boxShadow: '0 24px 70px rgba(0,0,0,.7)', color: '#e8dcc4',
+    font: '13px ui-monospace, "Cascadia Mono", Consolas, monospace',
   });
   root.appendChild(card);
 
   const frame = document.createElement('div');
   Object.assign(frame.style, {
-    background: '#1a1612', border: '6px solid #fffaf0', borderRadius: '4px', overflow: 'hidden',
-    boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.2)', minHeight: '120px',
-    display: 'flex', alignItems: 'center', justifyContent: 'center',
+    background: '#0e120e', border: '1px solid rgba(240,230,214,0.14)', borderRadius: '8px',
+    overflow: 'hidden', minHeight: '120px', display: 'flex', alignItems: 'center', justifyContent: 'center',
   });
   card.appendChild(frame);
 
   const img = document.createElement('img');
   img.alt = 'Harvest Hollow postcard snapshot';
-  Object.assign(img.style, { display: 'block', width: '100%', height: 'auto', imageRendering: 'pixelated' });
+  Object.assign(img.style, { display: 'none', width: '100%', height: 'auto' });
   frame.appendChild(img);
 
   const fallback = document.createElement('div');
@@ -53,13 +57,16 @@ export function createPhotoOverlay({ engine, readCaption, capture }) {
   Object.assign(fallback.style, { display: 'none', padding: '26px 16px', color: '#cbbfae', textAlign: 'center' });
   frame.appendChild(fallback);
 
+  // Plain caption shown only with the fallback note (the baked postcard carries its own).
+  const meta = document.createElement('div');
+  Object.assign(meta.style, { display: 'none', marginTop: '8px' });
+  card.appendChild(meta);
   const title = document.createElement('div');
-  Object.assign(title.style, { marginTop: '10px', fontWeight: 'bold', letterSpacing: '2px', fontSize: '15px', color: '#5a3d1f' });
-  card.appendChild(title);
-
+  Object.assign(title.style, { fontWeight: 'bold', letterSpacing: '2px', fontSize: '14px', color: '#f0e6d6' });
+  meta.appendChild(title);
   const line = document.createElement('div');
-  Object.assign(line.style, { marginTop: '3px', fontSize: '12px', color: '#6b543a' });
-  card.appendChild(line);
+  Object.assign(line.style, { marginTop: '3px', fontSize: '12px', color: '#b7ab9a' });
+  meta.appendChild(line);
 
   const actions = document.createElement('div');
   Object.assign(actions.style, { display: 'flex', gap: '10px', marginTop: '12px', flexWrap: 'wrap', justifyContent: 'flex-end' });
@@ -70,7 +77,7 @@ export function createPhotoOverlay({ engine, readCaption, capture }) {
   saveBtn.textContent = 'Save PNG';
   Object.assign(saveBtn.style, {
     minHeight: '44px', padding: '10px 16px', borderRadius: '8px', border: '1px solid #5a3d1f',
-    background: '#5a3d1f', color: '#fff6e4', font: 'bold 13px ui-monospace, "Cascadia Mono", Consolas, monospace', cursor: 'pointer',
+    background: '#e8b45a', color: '#20180c', font: 'bold 13px ui-monospace, "Cascadia Mono", Consolas, monospace', cursor: 'pointer',
   });
   saveBtn.addEventListener('click', (event) => {
     event.stopPropagation();
@@ -79,7 +86,7 @@ export function createPhotoOverlay({ engine, readCaption, capture }) {
       const a = document.createElement('a');
       a.href = currentDataUrl;
       a.download = currentCaption.filename;
-      // M15 review fix: attach the anchor briefly for Firefox/Safari download reliability.
+      // Attach the anchor briefly for Firefox/Safari download reliability.
       document.body.appendChild(a);
       a.click?.();
       a.remove?.();
@@ -93,8 +100,8 @@ export function createPhotoOverlay({ engine, readCaption, capture }) {
   closeBtn.type = 'button';
   closeBtn.textContent = 'Close';
   Object.assign(closeBtn.style, {
-    minHeight: '44px', padding: '10px 16px', borderRadius: '8px', border: '1px solid #8a745a',
-    background: '#efe2c8', color: '#2a2118', font: 'bold 13px ui-monospace, "Cascadia Mono", Consolas, monospace', cursor: 'pointer',
+    minHeight: '44px', padding: '10px 16px', borderRadius: '8px', border: '1px solid rgba(240,230,214,0.32)',
+    background: 'rgba(240,230,214,0.08)', color: '#e8dcc4', font: 'bold 13px ui-monospace, "Cascadia Mono", Consolas, monospace', cursor: 'pointer',
   });
   closeBtn.addEventListener('click', (event) => { event.stopPropagation(); close(); });
   actions.appendChild(closeBtn);
@@ -116,12 +123,15 @@ export function createPhotoOverlay({ engine, readCaption, capture }) {
     if (currentDataUrl != null) {
       img.src = currentDataUrl;
       img.style.display = 'block';
+      img.alt = `Harvest Hollow postcard — ${currentCaption.line || currentCaption.title}`;
       fallback.style.display = 'none';
+      meta.style.display = 'none';
       saveBtn.disabled = false;
       saveBtn.style.opacity = '';
     } else {
       img.style.display = 'none';
       fallback.style.display = 'block';
+      meta.style.display = 'block';
       saveBtn.disabled = true;
       saveBtn.style.opacity = '0.5';
     }
@@ -155,8 +165,7 @@ export function createPhotoOverlay({ engine, readCaption, capture }) {
   const removeKeyListener = engine?.input?.addKeyListener?.((event) => {
     if (!open_) return false;
     const code = event.code;
-    // M15 review fix: let Enter/Space activate a focused postcard button (Save PNG) instead of
-    // closing the card; Escape/K always close.
+    // Let Enter/Space activate a focused viewer button (Save PNG / Close); Escape/K always close.
     const activeTag = typeof document !== 'undefined' && document.activeElement != null
       ? String(document.activeElement.tagName ?? '').toUpperCase() : '';
     const onButton = activeTag === 'BUTTON' || activeTag === 'A';

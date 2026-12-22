@@ -1,8 +1,10 @@
 /**
  * IntroOverlay.js — Q-176: the "New Game" story intro. A skippable full-screen storybook shown
- * between the title card and the fresh run in the browser: what happened on the highway out of
- * Fromville, how the Fallen Tree came down, the fog and its watchers, the three Beacons that open
- * the road, and the watchman waiting at the crash site.
+ * between the title card and the fresh run in the browser (M17: now the optional Pause -> Replay
+ * intro storybook, and the fallback for headless runs; the default first entry is the playable
+ * ColdOpenLayer): what happened on the highway into the hollow, how the Fallen Tree came down, the
+ * fog and its watchers, the three Beacons that open the road, and the watchman waiting at the
+ * crash site.
  *
  * DOM-safe factory like the other modal cards: without a real `document.body` (Node tests, a stub
  * document) it returns null, so headless runs go straight from the title card to play with no
@@ -19,7 +21,7 @@
 export const INTRO_SLIDES = Object.freeze([
   Object.freeze({
     kicker: 'BEFORE THE CRASH SITE',
-    title: 'The highway out of Fromville',
+    title: 'The highway into the hollow',
     body: 'You were driving the old highway out of town when the fog rolled across the road. No signs. No other cars. Just pines, headlights, and a valley that was not on any map.',
     art: `<svg viewBox="0 0 480 200" preserveAspectRatio="xMidYMid slice" shape-rendering="crispEdges" aria-hidden="true">
       <rect width="480" height="200" fill="#1b2636"/>
